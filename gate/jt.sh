@@ -22,7 +22,8 @@ if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
     esac
   done
   if [ -z "$_jt_has_target" ]; then
-    echo "jt: refused: no test file or path pattern given, so jest would run the whole suite. Pass the test files (find them with npx jest --listTests --roots . ../server/src --findRelatedTests <src file>, run from tests/); the full suite runs only in gate.sh." >&2
+    . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+    echo "jt: refused: no test file or path pattern given, so jest would run the whole suite. Pass the test files or a path pattern (${TEAM_JT_FIND_HINT:-find them with the list command of your test runner, e.g. npx jest --listTests --findRelatedTests <src file>}); the full suite runs only in gate.sh." >&2
     exit 2
   fi
 fi

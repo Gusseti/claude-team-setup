@@ -2,7 +2,7 @@
 # Set GitHub's native issue status (the Status field on the issue, new in 2026).
 # Usage: bash ~/.claude/gate/issue-status.sh <backlog|todo|progress|review> <issue number>...
 # Closing an issue sets Done / Not planned / Duplicate by itself; do not set those here.
-# Run from inside the repo. Labels (`status: in-progress`, `gusseti-claude-local`) stay: backlog.sh and issue-ledger.sh read them.
+# Run from inside the repo. Labels (`status: in-progress` and the claim label, TEAM_CLAIM_LABEL) stay: backlog.sh and issue-ledger.sh read them.
 set -euo pipefail
 want="${1:?status: backlog|todo|progress|review}"; shift
 case "$want" in

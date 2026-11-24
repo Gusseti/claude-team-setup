@@ -40,5 +40,5 @@ for pkg in "" server client admin tests; do
     && echo "junction ${pkg:-root} -> $s"
 done
 n=$(git -C "$REPO" worktree list | wc -l)
-[ "$n" -gt 25 ] && echo "WARNING: $n worktrees exist. Merged ones must be removed with tools/gate/clean-worktrees.sh --apply."
+[ "$n" -gt 25 ] && echo "WARNING: $n worktrees exist. Merged ones must be removed with ~/.claude/gate/clean-worktrees.sh --apply."
 echo "READY: $WT on $branch (base $base)"

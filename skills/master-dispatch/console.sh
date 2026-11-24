@@ -5,8 +5,9 @@
 #           OPEN BUT IN A PR MERGED IN THE LAST 3 DAYS, WAITING ON THE OWNER, TOTALS
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
-BASE="${CONSOLE_BASE:-origin/staging}"
-T=/tmp/master-console; mkdir -p "$T"
+BASE="${CONSOLE_BASE:-origin/${TEAM_INTEGRATION_BRANCH:-staging}}"
+CLAIMED="agent: claude|${TEAM_CLAIM_LABEL:-claude-local}|${TEAM_CLAIM_LABEL_CLOUD:-claude-cloud}"
+T="${TEAM_TMP_DIR:-/tmp}/master-console-$$"; mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
 WEEK=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M); RECENT=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M)
 
 gh issue list --state open --limit 500 --json number,title,labels \
@@ -42,7 +43,7 @@ if [ -f "$LEDGER" ]; then
     if   [ -n "$o" ]; then s="OPEN, in PR $o"
     elif [ -n "$m" ]; then s="OPEN, but merged in $m(close or note what is left)"
     elif [ -n "$b" ]; then s="OPEN, branch pushed without a PR: $b"
-    elif printf '%s' "$labels" | grep -qE "agent: claude|gusseti-claude-local|gusseti-claude-cloud"; then s="OPEN, claimed, nothing pushed"
+    elif printf '%s' "$labels" | grep -qE "$CLAIMED"; then s="OPEN, claimed, nothing pushed"
     else s="OPEN, not started"; fi
     echo "#$n	$th	$when	$s	$title"
   done
@@ -55,7 +56,7 @@ echo "== BRANCHES WITHOUT A PR (pushed, not in $BASE)"
 [ -s "$T/nopr.tsv" ] && cat "$T/nopr.tsv" || echo "(none)"
 
 echo "== CLAIMED WITHOUT AN OPEN PR (agent label): issue, hint, title"
-grep -E "agent: claude|gusseti-claude-local|gusseti-claude-cloud" "$T/open.tsv" | while IFS=$'\t' read -r n labels title; do
+grep -E "$CLAIMED" "$T/open.tsv" | while IFS=$'\t' read -r n labels title; do
   [ -n "$(prs_for "$n" OPEN)" ] && continue
   m=$(prs_for "$n" MERGED "$WEEK"); b=$(branch_for "$n")
   if [ -n "$m" ]; then h="merged in $m: close or note"; elif [ -n "$b" ]; then h="branch $b"; else h="nothing pushed"; fi
@@ -63,7 +64,7 @@ grep -E "agent: claude|gusseti-claude-local|gusseti-claude-cloud" "$T/open.tsv" 
 done
 
 echo "== OPEN BUT IN A PR MERGED IN THE LAST 3 DAYS (not claimed): issue, PRs, title"
-grep -vE "agent: claude|gusseti-claude-local|gusseti-claude-cloud" "$T/open.tsv" | grep -v "type: epic" | while IFS=$'\t' read -r n labels title; do
+grep -vE "$CLAIMED" "$T/open.tsv" | grep -v "type: epic" | while IFS=$'\t' read -r n labels title; do
   m=$(prs_for "$n" MERGED "$RECENT"); [ -n "$m" ] && echo "#$n	$m	$title"
 done
 
@@ -71,4 +72,4 @@ echo "== WAITING ON THE OWNER: issue, kind, title"
 awk -F'\t' '$2 ~ /status: owner-(action|decision)/ { k = ($2 ~ /owner-decision/) ? "decision" : "action"; print "#" $1 "\t" k "\t" $3 }' "$T/open.tsv"
 
 echo "== TOTALS"
-echo "open issues: $(wc -l < "$T/open.tsv" | tr -d ' ')   claimed: $(grep -cE "agent: claude|gusseti-claude-local|gusseti-claude-cloud" "$T/open.tsv")   open PRs: $(wc -l < "$T/openprs.tsv" | tr -d ' ')   branches without a PR: $(wc -l < "$T/nopr.tsv" | tr -d ' ')"
+echo "open issues: $(wc -l < "$T/open.tsv" | tr -d ' ')   claimed: $(grep -cE "$CLAIMED" "$T/open.tsv")   open PRs: $(wc -l < "$T/openprs.tsv" | tr -d ' ')   branches without a PR: $(wc -l < "$T/nopr.tsv" | tr -d ' ')"

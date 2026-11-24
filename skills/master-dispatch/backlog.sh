@@ -10,6 +10,7 @@
 #           N = normal, S = small (docs, chore)
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
+TB="${TEAM_TMP_DIR:-/tmp}/master-dispatch-$$"; trap 'rm -f "$TB"-backlog.tsv "$TB"-routed.tsv' EXIT
 OWNER=$(gh repo view --json owner --jq .owner.login) || exit 1
 NAME=$(gh repo view --json name --jq .name) || exit 1
 
@@ -26,8 +27,8 @@ query($owner:String!,$name:String!,$endCursor:String){
 | ([.labels.nodes[].name]) as $l
 | ($l | index("risk: critical") != null) as $crit
 | (if   ($l|index("type: epic"))                                        then "SKIP:epic"
-   elif ($l|index("gusseti-claude-cloud")) then "SKIP:cloud"
-   elif ($l|index("agent: claude")) or ($l|index("gusseti-claude-local")) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
+   elif ($l|index("'"${TEAM_CLAIM_LABEL_CLOUD:-claude-cloud}"'")) then "SKIP:cloud"
+   elif ($l|index("agent: claude")) or ($l|index("'"${TEAM_CLAIM_LABEL:-claude-local}"'")) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
    elif ($l|index("status: blocked"))                                    then "SKIP:blocked"
    elif ($l|index("status: owner-action"))                               then "SKIP:owner-action"
    elif ($l|index("status: owner-decision"))                             then "GO"
@@ -41,21 +42,21 @@ query($owner:String!,$name:String!,$endCursor:String){
     $sev,
     (if .parent then "E\(.parent.number)" else "-" end),
     ($l | map(select(test("^(type|priority|risk|status|agent|area)")) | sub("^type: ";"") | sub("^priority: ";"p:") | sub("^risk: ";"r:") | sub("^status: ";"s:") | sub("^area: ";"a:")) | join(",")),
-    .title[0:80] ] | @tsv' > /tmp/master-dispatch-backlog.tsv || exit 1
+    .title[0:80] ] | @tsv' > $TB-backlog.tsv || exit 1
 
 # Mark issues the master thread already sent in the last 48 hours.
 CUTOFF=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M)
 LEDGER="$LEDGER" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
 BEGIN { ledger = ENVIRON["LEDGER"]; while ((getline line < ledger) > 0) { n = split(line, f, " "); if (f[1] < cutoff) continue
           for (i = 3; i <= n; i++) if (f[i] ~ /^#[0-9]+$/) sent[f[i]] = f[1] " " f[2] } }
-{ if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' /tmp/master-dispatch-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > /tmp/master-dispatch-routed.tsv
-cat /tmp/master-dispatch-routed.tsv
+{ if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' $TB-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > $TB-routed.tsv
+cat $TB-routed.tsv
 
 echo "--"
-cut -f2 /tmp/master-dispatch-routed.tsv | sed 's/\*$//; s/:.*//' | sort | uniq -c | tr '\n' ' '; echo
+cut -f2 $TB-routed.tsv | sed 's/\*$//; s/:.*//' | sort | uniq -c | tr '\n' ' '; echo
 
 # Ready issues grouped by area label (or epic when unlabelled): one batch = one group (owner rule 2026-11-16).
 echo "-- GO by area/epic (count: issues)"
 awk -F'\t' '$2=="GO"{g="";n=split($5,l,",");for(i=1;i<=n;i++)if(l[i]~/^a:/){g=l[i];break}
   if(g=="")g=($4!="-")?"epic "$4:"no-area";grp[g]=grp[g]" "$1;cnt[g]++}
-  END{for(g in grp)printf "%3d  %-28s%s\n",cnt[g],g,grp[g]}' /tmp/master-dispatch-routed.tsv | sort -rn
+  END{for(g in grp)printf "%3d  %-28s%s\n",cnt[g],g,grp[g]}' $TB-routed.tsv | sort -rn

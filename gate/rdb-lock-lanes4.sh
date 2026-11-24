@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Repo copy of ~/.claude/gate/rdb-lock-lanes3.sh (the live gate calls it through a small forwarder named rdb-lock.sh). Copy to ~/.claude/gate/rdb-lock.sh.
-# rdb-lock-lanes3.sh - run a command while holding a machine-wide real-DB test lock, four lanes.
-# Called by rdb-lock.sh (a forwarder). Usage: bash ~/.claude/gate/rdb-lock.sh <command> [args...]
+# rdb-lock-lanes4.sh - run a command while holding a machine-wide real-DB test lock, four lanes.
+# Called by rdb-lock.sh (a forwarder; install.sh puts both in ~/.claude/gate/). Usage: bash ~/.claude/gate/rdb-lock.sh <command> [args...]
 # Example: bash ~/.claude/gate/rdb-lock.sh npx jest --selectProjects server-real-db path/to/file.test.ts
 #
 # Only one real-database jest run may use ONE local test MySQL at a time: parallel runs on the same server make the
@@ -10,7 +9,7 @@
 # (example: 3308:6380 3309:6381 3310:6382 3311:6383); TEAM_RDB_START_DB / TEAM_RDB_START_REDIS start lane A.
 # A run takes the first free lane (A, B, C, D) whose MySQL and Redis answer (lane A is always eligible), else waits.
 # On lanes B-D the script sets TEST_DATABASE_URL (the caller's URL with the lane A port <lane A MySQL port> replaced, database name and
-# query string kept; default mysql://root@127.0.0.1:<port>/inventro_test) and TEST_REDIS_URL for the command. Callers keep
+# query string kept; default mysql://root@127.0.0.1:<port>/$TEAM_RDB_DB_NAME) and TEST_REDIS_URL for the command. Callers keep
 # passing the lane A URLs. RDB_LANES=N limits the lanes to the first N (1 = lane A only). RDB_FORCE_LANE=C pins a lane.
 # Process ids are always paired with the process start time (/proc/<pid>/stat), so a reused pid does not look like the owner.
 # Each lane lock is a directory (mkdir is atomic, Git Bash included) with files pid (this wrapper), child (the workload),
@@ -21,7 +20,7 @@
 # 9.7 experiment server in docs/DATABASE-VERSIONS.md, which must not be taken for lane B. If TEST_DATABASE_URL is set it
 # must point at 127.0.0.1:<lane A MySQL port> (the lane A URL) or the run is refused with exit 2 on lanes B-D.
 # A forced lane B-D skips the availability check (used by tests) and prints a warning when its servers do not answer.
-# Lane A also sets TEST_DATABASE_URL (caller value kept when it is a loopback MySQL URL, else mysql://root@127.0.0.1:<lane A MySQL port>/inventro_test)
+# Lane A also sets TEST_DATABASE_URL (caller value kept when it is a loopback MySQL URL, else mysql://root@127.0.0.1:<lane A MySQL port>/$TEAM_RDB_DB_NAME)
 # and TEST_REDIS_URL (default redis://127.0.0.1:<lane A Redis port>); an unusable value is refused with exit 2.
 # For a jest run the output is also copied to <lock>/output; a run that exits 0 but prints no "Tests:" line, or whose
 # tests were all skipped (unless RDB_ALLOW_SKIPPED=1), exits 3 with a message. A failing child keeps its own exit code.
@@ -207,7 +206,7 @@ trap 'forward HUP' HUP
 # The caller's database name and query string are kept. Lanes B-D move the caller's lane A URL to the lane's ports;
 # lane A keeps a caller URL that points at a loopback MySQL (the 9.7 server on 3309 is used that way) and defaults to :<lane A MySQL port>.
 MP="${MPORTS[$LANE_I]}"
-DBURL="${TEST_DATABASE_URL:-mysql://root@127.0.0.1:${MPORTS[0]}/inventro_test}"
+DBURL="${TEST_DATABASE_URL:-mysql://root@127.0.0.1:${MPORTS[0]}/${TEAM_RDB_DB_NAME}}"
 if [ "$LANE_I" -gt 0 ]; then
   # Validate the authority (user info + host:port) and replace only its port; a <lane A MySQL port> in the path or query is left alone.
   # Accepted: mysql://[userinfo@]127.0.0.1:<lane A MySQL port>[/path][?query]. localhost and other hosts are refused.
