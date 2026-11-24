@@ -29,6 +29,7 @@
 - **`jt.sh` stops a jest that does not exit** (learn G47). **Behaviour change:** when jest is still alive `JT_EXIT_WAIT` seconds (default 30) after it wrote its result file, `jt.sh` stops it and its child processes, returns the run's own result and prints `jt: jest did not exit after the run ...`. Before, such a run held its queue slot and its real-database lane until someone stopped it by hand (14 minutes in the reported case). The run is not turned red (a new red-making check ships in warn mode first); the line names the leak.
 - **`rdb-lock.sh` names lanes that are down** (learn G48): a run that waits for a real-database lane prints which configured lanes do not answer. Nothing is started by the script; a start command per lane is a question for the weekly review.
 - **Expected results that say "stays as it is"** (learn R122): written `E<n> (regression guard). ...`. The builder maps such a line to a test that asserts the behaviour (it need not fail without the change), and the reviewer does not block on that. Only the issue or the brief sets the mark. **Fix:** `issue-lint.sh` did not count a line with a mark after its number; it does now.
+- **`jt.sh` shows jest's open-handle report** (follow-up to learn G47, from a batch that could not name its leak): with `--detectOpenHandles` the first 20 lines of the report are part of the summary, and the "did not exit" line ends with the path of the raw log.
 
 ## 0.5.0 - 2026-11-24
 

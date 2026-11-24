@@ -317,6 +317,7 @@ cat > "$T/jtbin/npx" <<'EOF'
 for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done
 [ -n "${FAKE_ARGS:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS"
 [ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
+[ -n "${FAKE_LOG:-}" ] && printf '%s\n' "$FAKE_LOG"
 [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 printf "%s" "$FAKE_JSON" > "$f"
 if [ -n "${FAKE_HANG:-}" ]; then sleep "$FAKE_HANG"; fi
@@ -388,6 +389,11 @@ out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="${jhung/\"success\":true/\"succes
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: jest did not exit after the run'; ok "jt.sh: a stopped runner whose result is a failure stays red" $?
 out="$(FAKE_JSON="$jhung" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'did not exit'; ok "jt.sh: a runner that exits by itself gets no such line" $?
+
+out="$(FAKE_LOG=$'PASS a.test.js\nJest has detected the following 1 open handle potentially keeping Jest from exiting:\n\n  \033[1m●  Timeout\033[22m\n\n      at Object.<anonymous> (a.test.js:1:31)' FAKE_JSON="$jhung" jt a.test.js --detectOpenHandles)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^jt: open handles reported by jest:$' && echo "$out" | grep -q '^  ●  Timeout$' && echo "$out" | grep -q 'a.test.js:1:31'; ok "jt.sh shows the open-handle report of the runner in its summary" $?
+out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="$jhung" jt a.test.js --runInBand)"
+echo "$out" | grep -q '^jt: jest did not exit after the run .* Full log .*jest\.log$' && ! echo "$out" | grep -q 'open handles reported'; ok "jt.sh names the raw log next to the did-not-exit line" $?
 
 # 8m rdb-lock (learn G48): a run that waits names the configured lanes whose servers do not answer (the lane script
 # is called directly, so no queue slot is taken; lane A is held by this shell, the other ports are closed)

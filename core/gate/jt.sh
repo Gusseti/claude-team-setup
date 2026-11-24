@@ -273,6 +273,10 @@ case " $* " in *" -t "*|*" -t="*|*" --testNamePattern"*)
   fi ;;
 esac
 
+# learn G47: with --detectOpenHandles jest names the open handles in its log; the summary would hide that report, so a
+# batch could not name the leak. Its first 20 lines are printed.
+OPENH="$(sed -E $'s/\033\\[[0-9;]*m//g' "$LOG" | grep -m1 -A 19 'Jest has detected the following')"
+
 # learn R109: a file of --files-from that did not run (no such file, or not a test of this config) is a red run.
 NOTRUN=""
 if [ -n "$JT_FILTER" ]; then NOTRUN="$(node "$JT_FILTER" --not-run "$JSONP")" || { [ "$CODE" -eq 0 ] && CODE=1; }; fi
@@ -305,7 +309,8 @@ fi
 [ -n "$LATE" ] && echo "$LATE"
 [ -n "$NOMATCH" ] && echo "$NOMATCH"
 [ -n "$NOTRUN" ] && echo "$NOTRUN"
-[ -n "$JT_HUNG" ] && echo "jt: jest did not exit after the run (a test left a handle open: a timer, a socket or a server) and was stopped after ${JT_EXIT_WAIT:-30} s. The result above is the run's own; find the handle with --detectOpenHandles and close it."
+[ -n "$JT_HUNG" ] && echo "jt: jest did not exit after the run (a test left a handle open: a timer, a socket or a server) and was stopped after ${JT_EXIT_WAIT:-30} s. The result above is the run's own; find the handle with --detectOpenHandles and close it. Full log $LOG"
+[ -n "$OPENH" ] && { echo "jt: open handles reported by jest:"; echo "$OPENH"; }
 [ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
 } | tee "$DIR/summary.txt"
 
