@@ -55,6 +55,27 @@ Guards applied in the same round:
 |---|---|---|---|
 | G3, G11 | B272, S23 | `core/gate/nits-lint.sh`: a read-only check of the open lines of the rolling nits issue. It prints a line without a reason tag (G11) and a line whose cited file is gone from the integration branch or whose cited line is past the end (G3). Tested by the selftest on seven sample lines; not yet run against a real issue. It does not check that a tag is the right one for the item. | 5ecaa79 |
 
+## Applied on 2026-11-24, third round (owner: "Apply all" and "Dry-run diff first, stop at round 2")
+
+The full text and evidence of each row is in the history of `learning/proposals-open.md` (last version with these rows: commit 274aadc).
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R74, R77, R78, R81 | S34, B325, B327 | After a wait loop a test asserts the terminal state and fails with a message at the deadline; a race test fails its red run by an assertion within seconds, not by the test timeout; a flag or output mode the change touches has a test of that mode's output; an allow-list or baseline test fails on an addition and every row of a test table can fail. | `orchestrate.md` self-check (6) | eca056a |
+| R84, R90 | B326, B328 | Before a codemod or scanner runs: a list of the call shapes it must handle with one fixture per shape, then a run over the whole target tree with its old and new output diffed. | `orchestrate.md` self-check (9) | b5e9142 |
+| R73 | B322 | The builder greps the touched files and their test folder for a second copy of a predicate, query text or helper it edits. | `orchestrate.md` self-check (7) | 5ccdf86 |
+| R85 | B326 (more evidence: R92, B328) | The changed behaviour (a limit, a default, a name, an exit code, a count) is grepped in the comments, file headers and docs of the touched folders, again after every fix round. | `orchestrate.md` self-check (14) | 062421c |
+| R86 | B326 | A shared helper that gets a new cap or default: every caller that stores the result is listed with its column limit, and one longer text per stored column is tested. | `orchestrate.md` self-check (17) | 48959a4 |
+| R75, R76 | S35 | A PR of docs and release-note fragments only runs no jest suite; a sweep report names the sections or lines of the small-problems issue it did not open. | `briefs.md` | 3a7acdf |
+| R87, R91 | B326, B328 | A codemod batch gets a 120-minute box and its output is reviewed as a dry-run diff before it is applied; a batch stops and reports when a second fix round on a hand-written parser, tokenizer or scanner starts; the nudge also fires 2 boxes after the claim; a drain names a hard stop time (owner decision). | `briefs.md`, `orchestrate.md` step 6, `SKILL.md` learn rule (2) | 2a48e68 |
+| R83 | B327 learn step | The nit ledger stays a pure table: guard lines go into the learn report only. | `learn.md` step 6b and weekly step 4b | 32668fa |
+
+Guards applied in the same round:
+
+| # | From | Guard | Commit |
+|---|---|---|---|
+| G32 | S34 | `core/gate/late-log.sh`: a jest log with the line "Cannot log after tests are done" fails. `jt.sh` turns a green run red on it and prints the place; the `jest`, `full-jest` and `scoped-jest` lanes of `gate.sh` fail too. Tested by three selftest cases and by `jt.sh` end to end against a stand-in jest; not yet seen on a real late log. The first full gate after the install can turn red on a suite that has logged late for some time. | b48ae3b |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
