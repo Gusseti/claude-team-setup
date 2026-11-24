@@ -22,6 +22,16 @@
 // `warn` (default) lets the merge pass and says so, `block` refuses it, `off` skips the question. Every answer is one line
 // in merge-guard-check.log in the project's reports folder, so a week of warn mode shows what block mode would refuse.
 //
+// Latest verdict per reviewer (learn G16, 2026-11-24): the first question passes on ANY approving verdict on the head, so
+// a PR merged while another reviewer's last verdict still asked for changes. With the machine key TEAM_REVIEWERS (comma
+// list of the names the verdict comments use, e.g. "Opus,Terra") every listed reviewer that has a verdict on the PR needs
+// its LATEST verdict to approve the head (or a commit the head only merges the base onto). A verdict comment belongs to
+// the listed name that comes first in its text; a comment that holds both an approve and a request for changes counts as
+// a request for changes. The exception is a comment that names the head: the waiver above, or `Ruling (head <sha>):
+// <reason>` for the fix-loop exception of orchestrate.md step 6. Mode: TEAM_MERGE_GUARD_REVIEWERS (or the environment's
+// MERGE_GUARD_REVIEWERS), `warn` (default), `block` or `off`; logged to the same file with the word "reviewers:".
+// Without TEAM_REVIEWERS the question is not asked.
+//
 // Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
 // Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO of the project file of the directory the
 // hook runs in (<project root>/.claude/team-setup.env) AND of ~/.claude/gate/team-setup.env together (the union: a branch that
@@ -102,18 +112,54 @@ function judgeCheck(pr, sameChange = () => false) {
   return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
 }
 
-/** { mode: 'warn' | 'block' | 'off', log: path or '' } for a directory. The checked-in project file cannot set the mode. */
+/**
+ * { ok, reason }: does the latest verdict of every listed reviewer approve the PR head (learn G16)? `names` is the list of
+ * TEAM_REVIEWERS; a reviewer without a verdict on the PR is not asked for one. Same `sameChange` as judge().
+ */
+function judgeReviewers(pr, names, sameChange = () => false) {
+  const head = String(pr.headRefOid || '').toLowerCase();
+  const short = head.slice(0, 9);
+  const res = names.map((n) => [n, new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')]);
+  const latest = new Map();
+  let waiver = null;
+  for (const c of pr.comments || []) {
+    waiver = parseWaiver(c.body, head) || parseWaiver(c.body, head, 'Ruling') || waiver;
+    const v = parseVerdict(c.body);
+    if (!v) continue;
+    const text = String(c.body).slice(0, 800);
+    const who = res.map(([n, re]) => [n, text.search(re)]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1])[0];
+    if (who) latest.set(who[0], { sha: v.sha, verdict: /\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) ? 'changes' : v.verdict });
+  }
+  if (waiver) return { ok: true, reason: `waiver or ruling for head ${short}: ${waiver}` };
+  const how = `or, when the orchestrator ruled its open points below the blocking bar (orchestrate.md step 6), post the comment "Ruling (head ${short}): <reason>".`;
+  for (const [n, v] of latest) {
+    const at = v.sha.slice(0, 9);
+    if (v.verdict === 'changes') return { ok: false, reason: `the latest verdict of ${n} (on ${at}) is REQUEST CHANGES. Get its delta review of the head ${short} as a comment with one verdict, ${how}` };
+    if (!head.startsWith(v.sha) && !sameChange(v.sha, head)) return { ok: false, reason: `the latest verdict of ${n} covers ${at}, and the head ${short} has changes of its own after it. Get its delta review of ${at}..${short}, ${how}` };
+  }
+  return { ok: true, reason: latest.size ? `the latest verdict of ${[...latest.keys()].join(' and ')} approves the head ${short}` : `no listed reviewer has a verdict on this PR (head ${short})` };
+}
+
+/**
+ * { mode, log, rmode, names } for a directory: `mode` (check receipt) and `rmode` (latest verdict per reviewer) are
+ * 'warn' | 'block' | 'off', `log` a path or '', `names` the reviewer list. The checked-in project file cannot set them.
+ */
 async function checkSetup(cwd) {
+  const pick = (m) => (['block', 'off'].includes(m) ? m : 'warn');
   let mode = process.env.MERGE_GUARD_CHECK || '';
+  let rmode = process.env.MERGE_GUARD_REVIEWERS || '';
+  let names = '';
   let log = '';
   try {
     const { teamConfig } = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
     const team = teamConfig(cwd || process.cwd());
     mode = mode || team('TEAM_MERGE_GUARD_CHECK');
+    rmode = rmode || team('TEAM_MERGE_GUARD_REVIEWERS');
+    names = team('TEAM_REVIEWERS') || '';
     const dir = team('TEAM_REPORTS_DIR') || (team('TEAM_REPO') && path.join(team('TEAM_REPO'), '.claude', 'reports'));
     if (dir) log = path.join(dir, 'merge-guard-check.log');
-  } catch { /* no config: warn mode, no log */ }
-  return { mode: ['block', 'off'].includes(mode) ? mode : 'warn', log };
+  } catch { /* no config: warn mode, no log, no reviewer list */ }
+  return { mode: pick(mode), log, rmode: pick(rmode), names: String(names).split(',').map((s) => s.trim()).filter(Boolean) };
 }
 
 /**
@@ -180,18 +226,27 @@ function sameChangeIn(cwd, pr) {
 }
 const judgeIn = (cwd, pr) => judge(pr, sameChangeIn(cwd, pr));
 
-/** The check-receipt answer for a PR: { ok, mode, reason }, logged as one line. `ok` false with mode `block` refuses the merge. */
+/**
+ * The answers that have a warn mode, for a PR: [{ ok, mode, reason, what }] with `what` 'check' (the check receipt) and
+ * 'reviewers' (the latest verdict per reviewer, only with a reviewer list). Each is logged as one line; `ok` false with
+ * mode `block` refuses the merge.
+ */
 async function checkIn(cwd, pr) {
-  const { mode, log } = await checkSetup(cwd);
-  if (mode === 'off') return { ok: true, mode, reason: 'check receipt not asked for (off)' };
-  const r = judgeCheck(pr, sameChangeIn(cwd, pr));
-  if (log) {
+  const { mode, log, rmode, names } = await checkSetup(cwd);
+  const same = sameChangeIn(cwd, pr);
+  const out = [];
+  const add = (what, m, r) => {
+    out.push({ ...r, mode: m, what });
+    if (!log) return;
     try {
       fs.mkdirSync(path.dirname(log), { recursive: true });
-      fs.appendFileSync(log, `${new Date().toISOString()} ${r.ok ? 'PASS' : mode === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} head ${String(pr.headRefOid || '').slice(0, 9)}: ${r.reason}\n`);
+      fs.appendFileSync(log, `${new Date().toISOString()} ${r.ok ? 'PASS' : m === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} head ${String(pr.headRefOid || '').slice(0, 9)}: ${what === 'check' ? '' : `${what}: `}${r.reason}\n`);
     } catch { /* a log that cannot be written never stops a merge */ }
-  }
-  return { ...r, mode };
+  };
+  if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
+  else add('check', mode, judgeCheck(pr, same));
+  if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
+  return out;
 }
 
 const repoOfUrl = (url) => (/github\.com\/([^/]+\/[^/]+)\/pull\//i.exec(url || '') || [])[1] || '';
@@ -223,9 +278,9 @@ async function main() {
     try { pr = readPr(process.argv[3], process.argv[4]); } catch (err) { console.error(`merge-guard: could not read the PR: ${String(err.stderr || err.message).trim()}`); process.exit(2); }
     const r = judgeIn(process.cwd(), pr);
     console.log(`${r.ok ? 'PASS' : 'REFUSE'} #${pr.number}: ${r.reason}`);
-    const c = await checkIn(process.cwd(), pr);
-    console.log(`${c.ok ? 'PASS' : c.mode === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} check: ${c.reason}`);
-    process.exit(r.ok && (c.ok || c.mode !== 'block') ? 0 : 1);
+    const cs = await checkIn(process.cwd(), pr);
+    for (const c of cs) console.log(`${c.ok ? 'PASS' : c.mode === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} ${c.what}: ${c.reason}`);
+    process.exit(r.ok && cs.every((c) => c.ok || c.mode !== 'block') ? 0 : 1);
   }
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
@@ -245,12 +300,13 @@ async function main() {
   if (!GUARDED.includes(repoOfUrl(pr.url).toLowerCase()) || (pr.state && pr.state !== 'OPEN')) process.exit(0);
   const r = judgeIn(cwd, pr);
   if (!r.ok) deny(`PR #${pr.number}: ${r.reason}`);
-  const c = await checkIn(cwd, pr);
-  if (!c.ok && c.mode === 'block') deny(`PR #${pr.number}: ${c.reason}`);
+  const bad = (await checkIn(cwd, pr)).filter((c) => !c.ok);
+  const block = bad.find((c) => c.mode === 'block');
+  if (block) deny(`PR #${pr.number}: ${block.reason}`);
   // Warn mode: the merge goes through and the orchestrator is told what block mode would have refused.
-  if (!c.ok) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): PR #${pr.number}: ${c.reason}` } }));
+  if (bad.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): PR #${pr.number}: ${bad.map((c) => c.reason).join(' Also: ')}` } }));
   process.exit(0);
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, sameOwnChange, mergeTarget, guardedRepos };
+module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, mergeTarget, guardedRepos };

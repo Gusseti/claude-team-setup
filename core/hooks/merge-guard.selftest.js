@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -69,6 +69,38 @@ assert.strictEqual(parseWaiver('No-review (head 164e17809): docs only, Master', 
 assert.strictEqual(judge(pr('No-review (head 164e17809): dependabot patch bump')).ok, true);
 assert.strictEqual(judge(pr('No-review (head 52c5f1470): docs only')).ok, false);
 assert.strictEqual(judge(pr('No-review: docs only')).ok, false);
+
+// Latest verdict per reviewer (learn G16). Reviewer names as the verdict comments write them.
+const WHO = ['Opus', 'Terra'];
+const opusOk = 'Review: Opus 5.5 (high), reviewed head 164e17809. Verdict: APPROVE.';
+const terraNo = '**Review verdict: GPT Terra (medium), REQUEST CHANGES.** Head reviewed: 52c5f1470. Blocking: 1';
+// The B301 case: the strong model approves the head while the second reviewer's last verdict still asks for changes.
+assert.strictEqual(judge(pr(terraNo, opusOk)).ok, true, 'the first question passes on any approve of the head');
+assert.strictEqual(judgeReviewers(pr(terraNo, opusOk), WHO).ok, false);
+assert.match(judgeReviewers(pr(terraNo, opusOk), WHO).reason, /latest verdict of Terra \(on 52c5f1470\) is REQUEST CHANGES.*Ruling \(head 164e17809\)/);
+// The B312 case: the same reviewer approves the fix afterwards.
+assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, '**Delta review verdict: GPT Terra (medium), APPROVE.** Reviewed `52c5f1470..164e17809`.'), WHO).ok, true);
+// The order of the comments decides, not the order of the list: an approve followed by a request for changes is a request.
+assert.strictEqual(judgeReviewers(pr('Review: Terra, reviewed head 164e17809. Verdict: APPROVE.', 'Review: Terra, delta review of head 164e17809. Verdict: REQUEST CHANGES.', opusOk), WHO).ok, false);
+// The B304 case: one comment with two verdicts counts as a request for changes.
+assert.strictEqual(judgeReviewers(pr('Review: Terra, reviewed head 164e17809. Verdict: APPROVE.\n\nSecond pass: REQUEST CHANGES, one blocking item.'), WHO).ok, false);
+// The B305 case: a reviewer whose latest approve covers an older commit does not cover a head with changes of its own.
+const oldOpus = 'Review: Opus, reviewed head 52c5f1470. Verdict: APPROVE.';
+const newTerra = 'Review: Terra, delta review of head 164e17809. Verdict: APPROVE.';
+assert.match(judgeReviewers(pr(oldOpus, newTerra), WHO).reason, /latest verdict of Opus covers 52c5f1470.*delta review of 52c5f1470\.\.164e17809/);
+assert.strictEqual(judgeReviewers(pr(oldOpus, newTerra), WHO, (reviewed, head) => reviewed === '52c5f1470' && head === HEAD).ok, true, 'a head that only merges the base');
+// A comment belongs to the listed name that comes first in it; a comment that names no listed reviewer is not counted.
+assert.strictEqual(judgeReviewers(pr('Review: Opus (high), reviewed head 164e17809, after the Terra points were fixed. Verdict: APPROVE.'), WHO).ok, true);
+assert.strictEqual(judgeReviewers(pr('Review: reviewed head 52c5f1470. Verdict: REQUEST CHANGES.', opusOk), WHO).ok, true);
+// A reviewer without a verdict on the PR is not asked for one, and the name is a whole word.
+assert.strictEqual(judgeReviewers(pr(opusOk), WHO).ok, true);
+assert.match(judgeReviewers(pr(), WHO).reason, /no listed reviewer has a verdict/);
+assert.strictEqual(judgeReviewers(pr('Review: Opussum, reviewed head 52c5f1470. Verdict: REQUEST CHANGES.'), WHO).ok, true);
+// The exceptions name the head: the fix-loop ruling and the review waiver.
+assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 164e17809): round 2, the open point is below the blocking bar; Opus approved the head'), WHO).ok, true);
+assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 52c5f1470): round 2'), WHO).ok, false, 'a ruling for another commit');
+assert.strictEqual(judgeReviewers(pr(terraNo, 'No-review (head 164e17809): docs only'), WHO).ok, true);
+assert.strictEqual(judge(pr('Ruling (head 164e17809): round 2')).ok, false, 'a ruling does not replace the approving verdict of the first question');
 
 // Which tool calls are merges.
 assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'acme/widgets', expectedHeadSha: HEAD } }), { number: 3036, repo: 'acme/widgets' });
@@ -145,6 +177,13 @@ try {
     fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\n');
     process.env.MERGE_GUARD_REPOS = 'a/b, C/d';
     assert.deepStrictEqual(await guardedRepos(proj), ['a/b', 'c/d'], 'MERGE_GUARD_REPOS beats every file');
+    // The reviewer list and its mode come from the machine file; the checked-in project file cannot set them.
+    let s = await checkSetup(proj);
+    assert.deepStrictEqual([s.names, s.rmode], [[], 'warn'], 'no list: the reviewer question is not asked');
+    fs.writeFileSync(machine, 'TEAM_GH_REPO="mach/two"\nTEAM_REVIEWERS="Opus, Terra"\nTEAM_MERGE_GUARD_REVIEWERS="block"\n');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\nTEAM_REVIEWERS=""\nTEAM_MERGE_GUARD_REVIEWERS="off"\n');
+    s = await checkSetup(proj);
+    assert.deepStrictEqual([s.names, s.rmode], [['Opus', 'Terra'], 'block']);
   } finally {
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     fs.rmSync(d, { recursive: true, force: true });

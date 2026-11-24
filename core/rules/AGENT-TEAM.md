@@ -35,7 +35,7 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 
 ## Hooks and scripts
 - `hooks/agent-model-announce.js` (PreToolUse on `Agent`): prints agent, model (frontmatter or override) and task at dispatch. Warns on drift only when an Output template hardcodes a model name; the current templates use a placeholder, so agents report the model they really run as. `FALLBACK_MODELS` in the hook is used only when a file has no `model:` line.
-- `hooks/merge-guard.js` (PreToolUse on Bash and the T3 merge tool): refuses a PR merge without an approving review verdict on the head; warns (or, in block mode, refuses) without a check receipt of `gate/check-receipt.sh`.
+- `hooks/merge-guard.js` (PreToolUse on Bash and the T3 merge tool): refuses a PR merge without an approving review verdict on the head; warns (or, in block mode, refuses) without a check receipt of `gate/check-receipt.sh` and, with a reviewer list (`TEAM_REVIEWERS`), when a reviewer's latest verdict does not approve the head.
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
 - `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
 - `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
