@@ -14,3 +14,5 @@ Read this file before you write a batch or sweep brief (`SKILL.md`, Dispatch ste
 ## Lines by kind of work
 
 Add the lines of every kind that fits the batch.
+
+- **Every batch.** "Nothing is dropped as low value: every finding you do not fix is a line in your nits comment, and your report links that comment" (learn B305).
