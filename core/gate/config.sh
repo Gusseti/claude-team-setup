@@ -43,6 +43,13 @@ if [ -n "$_ts_pf" ] && [ -r "$_ts_pf" ]; then
     _ts_v="${_ts_v//\$\{HOME\}/$HOME}"; _ts_v="${_ts_v//\$HOME/$HOME}"
     _ts_v="${_ts_v//\$\{USERPROFILE\}/${USERPROFILE:-$HOME}}"; _ts_v="${_ts_v//\$USERPROFILE/${USERPROFILE:-$HOME}}"
     _ts_v="${_ts_v//\$\{TEAM_REPO\}/$_ts_repo}"; _ts_v="${_ts_v//\$TEAM_REPO/$_ts_repo}"
+    # A project value that could become a git option, a refspec or a path outside the worktrees folder is dropped (the line is skipped).
+    case "$_ts_k" in
+      TEAM_INTEGRATION_BRANCH) case "$_ts_v" in ""|-*|*..*|*[!A-Za-z0-9._/-]*) continue ;; esac ;;
+      TEAM_GATE_WORKTREE|TEAM_SHARED_INSTALL_WORKTREE) case "$_ts_v" in ""|-*|.|..|*[!A-Za-z0-9._-]*) continue ;; esac ;;
+      TEAM_RDB_LANES) case "$_ts_v" in *[!0-9:\ ]*) continue ;; esac ;;
+      TEAM_RDB_DB_NAME) case "$_ts_v" in *[!A-Za-z0-9_]*) continue ;; esac ;;
+    esac
     printf -v "$_ts_k" '%s' "$_ts_v"
   done < "$_ts_pf"
 fi

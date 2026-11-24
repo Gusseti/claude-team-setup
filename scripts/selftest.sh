@@ -73,12 +73,13 @@ cat > "$T/proj/.claude/team-setup.env" <<'X'
 # project file: checked in
 TEAM_CLAIM_LABEL="proj"
 export TEAM_INTEGRATION_BRANCH=develop # trailing comment
-TEAM_RDB_DB_NAME="$(touch pwned-marker)"
+TEAM_RDB_DB_NAME="projdb"
+TEAM_JT_FIND_HINT="$(touch pwned-marker)"
 TEAM_GATE_WORKTREE="wp"
 X
 printf 'TEAM_GATE_WORKTREE="wp"\r\n' >> "$T/proj/.claude/team-setup.env"
 export TEAM_SETUP_ENV="$TW/m.env" TEAM_CLAIM_LABEL=env TEAM_NITS_ISSUE=env TEAM_GH_REPO=env TEAM_RDB_START_DB=envcmd
-same_cfg "project beats machine beats environment beats default (bash and node)" 'proj|2|mach/repo|envcmd|develop|$(touch pwned-marker)|wp|' "$T/proj" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_GATE_WORKTREE
+same_cfg "project beats machine beats environment beats default (bash and node)" 'proj|2|mach/repo|envcmd|develop|projdb|wp|$(touch pwned-marker)|' "$T/proj" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_GATE_WORKTREE TEAM_JT_FIND_HINT
 [ ! -e "$T/proj/pwned-marker" ]; ok "the project file is parsed, never run" $?
 same_cfg "outside the project the machine file answers" "mach|2|mach/repo|envcmd|" "$T/plain" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
 TEAM_REPO="$TW/proj" same_cfg "outside a repository the project file is found through TEAM_REPO" "proj|" "$T/plain" TEAM_CLAIM_LABEL
@@ -96,10 +97,13 @@ TEAM_PROJECT_ENV="%s/evil.env"
 TEAM_REPO="/evil"
 TEAM_WORKTREES_DIR="/evil/wt"
 TEAM_RDB_START_DB="evilcmd"
+TEAM_INTEGRATION_BRANCH="+a:refs/heads/main"
+TEAM_SHARED_INSTALL_WORKTREE=".."
 ' "$TW" "$TW" >> "$T/proj/.claude/team-setup.env"
 printf 'TEAM_GATE_WORKTREE="wm"
 ' > "$T/m2.env"; export TEAM_SETUP_ENV="$TW/m2.env"
 same_cfg "the project file cannot set machine keys; a fill-in key yields to the machine file" "$exp||wm|proj|" "$T/proj" TEAM_REPO TEAM_RDB_START_DB TEAM_GATE_WORKTREE TEAM_CLAIM_LABEL
+same_cfg "a project value shaped like a refspec or a parent folder is dropped (the earlier valid line stays)" "develop||" "$T/proj" TEAM_INTEGRATION_BRANCH TEAM_SHARED_INSTALL_WORKTREE
 [ "$(cfg_sh "$T/proj" TEAM_SETUP_ENV TEAM_WORKTREES_DIR)" = "$TW/m2.env|$exp/.claude/worktrees|" ]; ok "TEAM_SETUP_ENV and TEAM_WORKTREES_DIR ignore the project file" $?
 unset TEAM_SETUP_ENV
 printf 'TEAM_RDB_LANES=""\n' > "$T/empty.env"
@@ -231,8 +235,18 @@ if MSYS=winsymlinks:nativestrict ln -s "$T/elsewhere" "$CLAUDE_HOME/skills/$vs" 
   [ "$(I --check 2>/dev/null | tail -1)" = "0 file(s) differ" ]; ok "--check skips a linked skill and still counts 0" $?
   rm -f "$CLAUDE_HOME/skills/$vs"
 else
-  rm -rf "$CLAUDE_HOME/skills/$vs"   # ln -s fell back to a plain copy here (no symlink right): drop it, the guard is not tested
-  ok "a vendored skill whose target is a link is skipped (symbolic links unavailable here: not tested)" 0
+  rm -rf "$CLAUDE_HOME/skills/$vs"   # ln -s fell back to a plain copy here (no symlink right): drop it and try a junction, which needs no right
+  if command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1 \
+     && powershell.exe -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w "$CLAUDE_HOME/skills/$vs")' -Target '$(cygpath -w "$T/elsewhere")'" >/dev/null 2>&1; then
+    out="$(I --apply --only skills)"; rc=$?
+    [ $rc -eq 0 ] && echo "$out" | grep -q "^linked .*skills/$vs  (linked elsewhere, skipped)" && [ -d "$CLAUDE_HOME/skills/$vs" ] && [ "$(cat "$T/elsewhere/SKILL.md")" = keep ] && [ "$(ls "$T/elsewhere" | wc -l | tr -d ' ')" = 1 ]
+    ok "a vendored skill whose target is a junction is skipped with one line, never written through or replaced" $?
+    [ "$(I --check 2>/dev/null | tail -1)" = "0 file(s) differ" ]; ok "--check skips a junction skill and still counts 0" $?
+    cmd //c rmdir "$(cygpath -w "$CLAUDE_HOME/skills/$vs")" >/dev/null 2>&1   # removes the junction only, never rm -rf through it
+    [ ! -e "$CLAUDE_HOME/skills/$vs" ] && [ "$(cat "$T/elsewhere/SKILL.md")" = keep ]; ok "the junction is removed and its target is untouched" $?
+  else
+    echo "SKIP: link guard not tested (no symbolic link and no junction can be made here)"
+  fi
 fi
 mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
 I --check >/dev/null; ok "the install matches the repo again after the link test" $?

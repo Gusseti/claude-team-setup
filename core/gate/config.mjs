@@ -14,12 +14,24 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fwd = s => s.replaceAll(String.fromCharCode(92), '/');
 
-function parse(file) {
+// Project values that could become a git option, a refspec or a path outside the worktrees folder are dropped (same patterns as config.sh).
+const wtName = v => /^[A-Za-z0-9._-]+$/.test(v) && !v.startsWith('-') && v !== '.' && v !== '..';
+const VALID = {
+  TEAM_INTEGRATION_BRANCH: v => /^[A-Za-z0-9._\/-]+$/.test(v) && !v.startsWith('-') && !v.includes('..'),
+  TEAM_GATE_WORKTREE: wtName,
+  TEAM_SHARED_INSTALL_WORKTREE: wtName,
+  TEAM_RDB_LANES: v => /^[0-9: ]*$/.test(v),
+  TEAM_RDB_DB_NAME: v => /^[A-Za-z0-9_]*$/.test(v),
+};
+const validProject = (k, v) => !VALID[k] || VALID[k](v);
+
+function parse(file, accept = () => true) {
   const vals = {};
   try {
     for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
       const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
-      if (m) vals[m[1]] = m[2] ?? m[3] ?? m[4] ?? '';
+      const v = m ? m[2] ?? m[3] ?? m[4] ?? '' : '';
+      if (m && accept(m[1], v)) vals[m[1]] = v;
     }
   } catch { /* no file: the next layer answers */ }
   return vals;
@@ -46,7 +58,7 @@ export function teamConfig(cwd = process.cwd()) {
   const repoRaw = machine.TEAM_REPO ?? process.env.TEAM_REPO ?? main;
   const root = top || (repoRaw ? expandWith(repoRaw, main) : '');
   const projFile = process.env.TEAM_PROJECT_ENV || (root ? path.join(root, '.claude', 'team-setup.env') : '');
-  const project = projFile ? parse(projFile) : {};
+  const project = projFile ? parse(projFile, validProject) : {};
   // The project file is checked in to a branch: it beats the machine file only for PROJECT_FIRST keys, fills in FILL_IN keys
   // when the machine file and the environment have none, and is ignored for every other key (same rule as config.sh).
   const raw = k => (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
