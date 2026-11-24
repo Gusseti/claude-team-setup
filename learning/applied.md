@@ -148,6 +148,19 @@ Marked `Weekly:` instead of applied: the second half of G48 (a start command per
 | R123 | B346 | A flake nobody has reproduced is not a batch item next to a critical issue. It gets a capture-only item: the builder adds the capture, the issue stays open, and it closes on the first capture that names the cause or after the number of green runs the item states. Placed in `briefs.md`, not `SKILL.md` (21 bytes free there). | `core/skills/master-dispatch/briefs.md` ("Lines by kind of work") | 00efe0c |
 | R125 | B337, B338, B346 | The duplicate-logic point of the Builder self-check is widened, not doubled: point (7) already named a second copy of a predicate, guard or helper that is edited or comes from another file. It now also covers new code, the same file, statements, serialisers and responders, the folder of the touched files, and asks for the copy and the reason in the PR body. | `core/commands/orchestrate.md` Builder self-check (7) | ec55f2e |
 
+## Applied on 2026-11-24, ninth round (automatic; rows sent by the Master after B348)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R126 | B348 | On a shared test database a test that renames or re-keys a row the cleanup finds by a prefix or a tracked id keeps that prefix or restores the row first, and a leak check counts what the suite created, not only the tracked ids. | `core/commands/orchestrate.md` Builder self-check (13), `core/agents/tester.md` | 9a5b7d1 |
+| R127 | B348 | A fix brief for a red that puts the place of the cause out of scope (the test harness, a shared script) names the issue that owns the cause, or the issue is filed before the launch; the PR body says "cause stays open in #<n>". | `core/skills/master-dispatch/briefs.md` ("Lines by kind of work") | 85aa0eb |
+
+Scripts and guards of the same round:
+
+| # | From | What | Where | Commit | Tested how | Not tested |
+|---|---|---|---|---|---|---|
+| G47 (follow-up) | Master, a batch that ran with `--detectOpenHandles` and could not name its leak | The summary of `jt.sh` hid the open-handle report of the runner. It now prints the first 20 lines of that report under `jt: open handles reported by jest:`, and the "did not exit" line ends with the path of the raw log. Print only: no exit code changes. | `core/gate/jt.sh`, `core/gate/README.md` | f843911 | selftest 8l (2 more checks, a stand-in runner that prints a report) and one live run with the real runner: a test that leaves a timer open printed the report with the file and line of the timer | a report longer than 20 lines (the rest stays in the raw log, whose path a hung run prints) |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
