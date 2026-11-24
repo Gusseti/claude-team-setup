@@ -15,7 +15,9 @@ sid="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o
   --jq ".data.repository.planningStatuses.nodes[] | select(.name==\"$name\") | .id")"
 [ -n "$sid" ] || { echo "status '$name' not found in $owner/$rname" >&2; exit 3; }
 for n in "$@"; do
-  iid="$(gh api "repos/$owner/$rname/issues/$n" --jq '.node_id')"
+  # A status set on a closed issue reopens it (seen on #3040, 2026-11-24): a closed issue keeps the status its close gave it.
+  read -r iid state < <(gh api "repos/$owner/$rname/issues/$n" --jq '.node_id + " " + .state')
+  if [ "$state" != "open" ]; then echo "#$n is $state: status not changed"; continue; fi
   gh api graphql -f query='mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){issue{number status{name}}}}' -f i="$iid" -f s="$sid" \
     --jq '"#\(.data.setIssueStatus.issue.number) -> \(.data.setIssueStatus.issue.status.name)"'
 done
