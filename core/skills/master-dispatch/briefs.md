@@ -5,6 +5,9 @@ Read this file before you write a batch or sweep brief (`SKILL.md`, Dispatch ste
 ## Before you write any brief
 
 - **Stale items.** Before a nits-issue brief, grep each cited `file:line` on `origin/staging` and drop stale items (learn B265).
+- **Premise.** Run each item's own grep on `origin/staging`: an item with zero hits, or whose fix would change nothing, is ticked or sent back, never sent to a builder. Counts in a brief come from that grep output, never from a guessed glob or an earlier report. A claim about behaviour is checked by reading or running the test that would show it, not by grepping the cited lines (learn S20, B276, B298).
+- **Paste text.** Text you hand a builder to paste (a doc cell, a comment, a note) carries only a claim you checked against the row it changes and the newest dispatch-ledger run for that item (learn S23).
+- **Same shape.** When an item names a bug shape at `file:line`, grep that shape across the folder and write the count into the brief. Before a brief for "N call sites", read the function they all call: one change there may cover them all (learn B313, B316).
 - **Colour questions.** An owner question about a colour or token quotes the current CSS value (learn B265).
 - **Migrations.** A migration brief says "scope first": a migration is named only after a read-only check shows it is needed (learn B270).
 
