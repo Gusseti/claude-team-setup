@@ -94,6 +94,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_TMP_DIR` | machine | jest cache and gate output | `%LOCALAPPDATA%/Temp` on Windows, else `$TMPDIR` or `/tmp` |
 | `TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS` | machine | commands that start test lane A (only printed in a "not running" message) | none |
 | `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
+| `TEAM_MERGE_GUARD_CHECK` | machine | what `hooks/merge-guard.js` does when no check receipt (`gate/check-receipt.sh`) covers the PR head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |
 | `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | none: required by `backlog.sh`, `console.sh`, `issue-ledger.sh` (a wrong label would show claimed issues as free) |

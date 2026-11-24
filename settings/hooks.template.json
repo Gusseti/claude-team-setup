@@ -25,6 +25,12 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/delivery-check.js\"" }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           { "type": "command", "command": "node \"$HOME/.claude/hooks/railway-watch.js\"" }

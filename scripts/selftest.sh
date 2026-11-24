@@ -37,7 +37,8 @@ bad=0
 for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { echo "bash -n: $f"; bad=1; }; done
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
-node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file)" $?
+node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file and the check receipt)" $?
+node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 
 # 4 config: two layers (project file > machine file > environment > default), bash and node agree
 W() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
@@ -256,6 +257,29 @@ nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOM
 out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^NO-TAG ')" = 1 ] && [ "$(echo "$out" | grep -c '^NO-FILE ')" = 1 ] && [ "$(echo "$out" | grep -c '^PAST-END ')" = 1 ]; ok "nits-lint flags a missing tag, a missing file and a line past the end, and nothing else" $?
 printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
+
+# 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
+mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in "pr view") echo "$FAKE_PR_HEAD" ;; "pr comment") cat > "$FAKE_GH_OUT" ;; esac
+EOF
+chmod +x "$T/bin/gh"
+crg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/cr" "$@"; }
+crg init -q; echo one > "$T/cr/a.txt"; crg add a.txt; crg commit -q -m one; crh="$(crg rev-parse HEAD)"
+cr() { ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r FAKE_GH_OUT="$T/cr.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
+out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo "Tests:       3 passed, 3 total"' 'true')"; rc=$?
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && echo "$out" | grep -q '^- PASS: `echo .*Tests:       3 passed' && [ ! -e "$T/cr.posted" ]; ok "check-receipt --dry-run prints the receipt and posts nothing" $?
+FAKE_PR_HEAD="$crh" cr 7 'true' >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(head -1 "$T/cr.posted")" = "Check: PASS (head $crh)" ]; ok "check-receipt posts the receipt when every command passes" $?
+rm -f "$T/cr.posted"; out="$(FAKE_PR_HEAD="$crh" cr 7 'true' 'exit 3')"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/cr.posted" ] && echo "$out" | grep -q '^- FAIL (exit 3): `exit 3`'; ok "check-receipt posts nothing when a command fails" $?
+FAKE_PR_HEAD="0000000000000000000000000000000000000000" cr 7 'touch ran.txt' >/dev/null; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt refuses, and runs nothing, when HEAD is not the PR head" $?
+echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ]; ok "check-receipt refuses a modified tracked file" $?
+crg checkout -q -- a.txt; FAKE_PR_HEAD="$crh" cr 7 'echo changed > a.txt' >/dev/null; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt gives no receipt when the check changed a tracked file" $?
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"

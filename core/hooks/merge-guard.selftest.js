@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -27,6 +27,26 @@ assert.deepStrictEqual(parseVerdict('Review: GPT-6.1 Terra (medium), delta revie
 assert.strictEqual(parseVerdict('Master note: commit dc4b4db2c landed after the verdicts and was merged without a delta review. No further review.'), null);
 assert.strictEqual(parseVerdict('Review looks fine to me: APPROVE'), null);
 assert.strictEqual(parseVerdict('Combined check on head 9f6840348 (all green): jest 145 suites'), null);
+
+// Check receipts (the comment gate/check-receipt.sh posts) and their waiver.
+const receipt = (sha) => `Check: PASS (head ${sha})\n\n- PASS: \`cd tests && bash ~/.claude/gate/jt.sh review-APPROVE-flow.test.ts\`: Tests: 12 passed, 12 total\n`;
+assert.strictEqual(parseCheck(receipt(HEAD)), HEAD);
+assert.strictEqual(parseCheck('Check: FAIL (head 164e17809), nothing posted'), null, 'only a pass is a receipt');
+assert.strictEqual(parseCheck('Combined check on head 9f6840348 (all green): jest 145 suites'), null, 'free text is not a receipt');
+assert.strictEqual(parseVerdict(receipt(HEAD)), null, 'a receipt is never a review verdict, whatever its test names say');
+assert.strictEqual(judgeCheck(pr(receipt(HEAD))).ok, true);
+assert.strictEqual(judgeCheck(pr(receipt('164e17809'))).ok, true, 'a short sha of the head');
+assert.strictEqual(judgeCheck(pr('Review: Opus, reviewed head 164e17809. Verdict: APPROVE.')).ok, false, 'a review verdict is not a check receipt');
+assert.match(judgeCheck(pr()).reason, /no check receipt names a commit of this PR \(head 164e17809\).*check-receipt\.sh/);
+// A receipt of an older commit covers the head only when the head adds merges of the base and nothing else.
+assert.strictEqual(judgeCheck(pr(receipt('52c5f1470'))).ok, false);
+assert.match(judgeCheck(pr(receipt('52c5f1470'))).reason, /after the last checked commit 52c5f1470/);
+assert.strictEqual(judgeCheck(pr(receipt('52c5f1470')), (checked, head) => checked === '52c5f1470' && head === HEAD).ok, true);
+// The waiver names the head; the review waiver does not waive the check, nor the other way round.
+assert.strictEqual(judgeCheck(pr('No-check (head 164e17809): docs only, no code')).ok, true);
+assert.strictEqual(judgeCheck(pr('No-check (head 52c5f1470): docs only')).ok, false, 'a waiver for another commit');
+assert.strictEqual(judgeCheck(pr('No-review (head 164e17809): dependabot')).ok, false);
+assert.strictEqual(judge(pr('No-check (head 164e17809): docs only')).ok, false);
 
 // Head covered by an approving verdict.
 assert.strictEqual(judge(pr('Review: Terra, delta review of head 164e17809 (`9c7aaa8ae..164e17809`). Verdict: APPROVE.')).ok, true);

@@ -15,6 +15,13 @@
 // "head <sha>", "Head SHA: <sha>", "Head reviewed: <sha>", "verdict on <sha>", "review of <sha>", or a range `a..b`.
 // Recommended line: `Review: <model> (<effort>), reviewed head <sha>. Verdict: APPROVE.`
 //
+// Check receipt (2026-11-24): the same question for the combined check. `gate/check-receipt.sh` posts the comment
+// "Check: PASS (head <sha>)" after the check passed on the PR head. A head is covered by a receipt that names it, by a
+// receipt of an older commit when the head adds only merges of the base, or by the waiver "No-check (head <sha>): <reason>".
+// What a missing receipt does is the machine key TEAM_MERGE_GUARD_CHECK (or the environment's MERGE_GUARD_CHECK):
+// `warn` (default) lets the merge pass and says so, `block` refuses it, `off` skips the question. Every answer is one line
+// in merge-guard-check.log in the project's reports folder, so a week of warn mode shows what block mode would refuse.
+//
 // Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
 // Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO of the project file of the directory the
 // hook runs in (<project root>/.claude/team-setup.env) AND of ~/.claude/gate/team-setup.env together (the union: a branch that
@@ -52,7 +59,8 @@ const first = (re, text) => (re.exec(text) || [])[1] || null;
 function parseVerdict(body) {
   const text = String(body || '').slice(0, 800);
   const m = VERDICT.exec(text);
-  if (!m || !/review|verdict/i.test(text)) return null;
+  // A check receipt lists commands and test names: it is never a verdict, whatever words they hold.
+  if (!m || !/review|verdict/i.test(text) || /^Check: /.test(text)) return null;
   const ranges = [...text.matchAll(new RegExp(`(${SHA})\\.\\.\\.?(${SHA})`, 'gi'))];
   const sha = first(new RegExp(`\\bhead(?:\\s+(?:sha|reviewed))?\\W{0,4}(${SHA})\\b(?!\\.\\.)`, 'i'), text)
     || first(new RegExp(`\\bverdict\\s+on\\W{0,3}(${SHA})\\b(?!\\.\\.)`, 'i'), text)
@@ -62,10 +70,50 @@ function parseVerdict(body) {
   return { verdict: /^REQUEST/i.test(m[1]) ? 'changes' : 'approve', sha: sha.toLowerCase() };
 }
 
-/** The reason of a waiver comment for this head, else null. */
-function parseWaiver(body, head) {
-  const m = new RegExp(`^No-review\\b[^\\n:]*?(${SHA})[^\\n:]*:\\s*(\\S.*)$`, 'mi').exec(String(body || ''));
+/** The reason of a waiver comment (`No-review`, or `No-check` for the check receipt) for this head, else null. */
+function parseWaiver(body, head, word = 'No-review') {
+  const m = new RegExp(`^${word}\\b[^\\n:]*?(${SHA})[^\\n:]*:\\s*(\\S.*)$`, 'mi').exec(String(body || ''));
   return m && head.startsWith(m[1].toLowerCase()) ? m[2].trim() : null;
+}
+
+/** The commit a check receipt comment covers ("Check: PASS (head <sha>)", posted by gate/check-receipt.sh), else null. */
+function parseCheck(body) {
+  const sha = first(new RegExp(`^Check: PASS \\(head (${SHA})\\)`, 'mi'), String(body || ''));
+  return sha && sha.toLowerCase();
+}
+
+/** { ok, reason }: does a check receipt cover the PR head? Same shape and same `sameChange` as judge(). */
+function judgeCheck(pr, sameChange = () => false) {
+  const head = String(pr.headRefOid || '').toLowerCase();
+  const short = head.slice(0, 9);
+  const checked = [];
+  let waiver = null;
+  for (const c of pr.comments || []) {
+    waiver = parseWaiver(c.body, head, 'No-check') || waiver;
+    const sha = parseCheck(c.body);
+    if (sha) checked.push(sha);
+  }
+  if (checked.some((sha) => head.startsWith(sha))) return { ok: true, reason: `head ${short} has a check receipt` };
+  if (waiver) return { ok: true, reason: `check waiver for head ${short}: ${waiver}` };
+  const last = checked.length ? checked[checked.length - 1] : null;
+  if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
+  const how = `Run the combined check on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
+    + `or, for a PR that needs no check, post the comment "No-check (head ${short}): <reason>".`;
+  return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
+}
+
+/** { mode: 'warn' | 'block' | 'off', log: path or '' } for a directory. The checked-in project file cannot set the mode. */
+async function checkSetup(cwd) {
+  let mode = process.env.MERGE_GUARD_CHECK || '';
+  let log = '';
+  try {
+    const { teamConfig } = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
+    const team = teamConfig(cwd || process.cwd());
+    mode = mode || team('TEAM_MERGE_GUARD_CHECK');
+    const dir = team('TEAM_REPORTS_DIR') || (team('TEAM_REPO') && path.join(team('TEAM_REPO'), '.claude', 'reports'));
+    if (dir) log = path.join(dir, 'merge-guard-check.log');
+  } catch { /* no config: warn mode, no log */ }
+  return { mode: ['block', 'off'].includes(mode) ? mode : 'warn', log };
 }
 
 /**
@@ -119,16 +167,31 @@ function readPr(number, repo, cwd) {
   return JSON.parse(execFileSync('gh', args, { cwd: cwd || process.cwd(), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
-/** judge() with the git check wired to a checkout of the PR's repository (fetches the base and the PR head first). */
-function judgeIn(cwd, pr) {
-  return judge(pr, (reviewed, head) => {
+/** The `sameChange` of judge() and judgeCheck(), wired to a checkout of the PR's repository (fetches the base and the PR head first). */
+function sameChangeIn(cwd, pr) {
+  return (reviewed, head) => {
     try {
       execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
     } catch {
       return false;
     }
     return sameOwnChange(cwd, `origin/${pr.baseRefName}`, reviewed, head);
-  });
+  };
+}
+const judgeIn = (cwd, pr) => judge(pr, sameChangeIn(cwd, pr));
+
+/** The check-receipt answer for a PR: { ok, mode, reason }, logged as one line. `ok` false with mode `block` refuses the merge. */
+async function checkIn(cwd, pr) {
+  const { mode, log } = await checkSetup(cwd);
+  if (mode === 'off') return { ok: true, mode, reason: 'check receipt not asked for (off)' };
+  const r = judgeCheck(pr, sameChangeIn(cwd, pr));
+  if (log) {
+    try {
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      fs.appendFileSync(log, `${new Date().toISOString()} ${r.ok ? 'PASS' : mode === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} head ${String(pr.headRefOid || '').slice(0, 9)}: ${r.reason}\n`);
+    } catch { /* a log that cannot be written never stops a merge */ }
+  }
+  return { ...r, mode };
 }
 
 const repoOfUrl = (url) => (/github\.com\/([^/]+\/[^/]+)\/pull\//i.exec(url || '') || [])[1] || '';
@@ -160,7 +223,9 @@ async function main() {
     try { pr = readPr(process.argv[3], process.argv[4]); } catch (err) { console.error(`merge-guard: could not read the PR: ${String(err.stderr || err.message).trim()}`); process.exit(2); }
     const r = judgeIn(process.cwd(), pr);
     console.log(`${r.ok ? 'PASS' : 'REFUSE'} #${pr.number}: ${r.reason}`);
-    process.exit(r.ok ? 0 : 1);
+    const c = await checkIn(process.cwd(), pr);
+    console.log(`${c.ok ? 'PASS' : c.mode === 'block' ? 'REFUSE' : 'WARN'} #${pr.number} check: ${c.reason}`);
+    process.exit(r.ok && (c.ok || c.mode !== 'block') ? 0 : 1);
   }
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
@@ -180,8 +245,12 @@ async function main() {
   if (!GUARDED.includes(repoOfUrl(pr.url).toLowerCase()) || (pr.state && pr.state !== 'OPEN')) process.exit(0);
   const r = judgeIn(cwd, pr);
   if (!r.ok) deny(`PR #${pr.number}: ${r.reason}`);
+  const c = await checkIn(cwd, pr);
+  if (!c.ok && c.mode === 'block') deny(`PR #${pr.number}: ${c.reason}`);
+  // Warn mode: the merge goes through and the orchestrator is told what block mode would have refused.
+  if (!c.ok) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): PR #${pr.number}: ${c.reason}` } }));
   process.exit(0);
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget, guardedRepos };
+module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, sameOwnChange, mergeTarget, guardedRepos };
