@@ -36,7 +36,10 @@ No agent is needed: read the last lines of the output file when the single notif
 ## Builder worktrees
 `bash ~/.claude/gate/new-worktree.sh <name> <branch> [base]` creates the worktree and the node_modules junctions before a builder is dispatched, and refuses an existing name. Never remove a worktree with git worktree remove (it follows the junctions).
 
+Self-check of `clean-worktrees.ps1`: `node ~/.claude/gate/clean-worktrees.selftest.js` (Windows only; a throwaway repository with a free, a locked, a held and a dirty worktree).
+
 ## Real-DB test lanes (2026-11-12)
+Example configs and start scripts for the lanes, with setup notes: `config/test-lanes/` in the claude-team-setup repository.
 `rdb-lock.sh` now has two lanes, so two real-database jest runs can go at once:
 - lane A: MySQL 127.0.0.1:3308 + Redis 127.0.0.1:6380 (`TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS`)
 - lane B: MySQL 127.0.0.1:3309 + Redis 127.0.0.1:6381 (`sh /d/Workspace/mysql-test-b/start-testdb-b.sh`, `sh /d/Workspace/redis-test/start-redis-b.sh`; data in `D:/Workspace/mysql-test-b/data`, reset by deleting it and running mysqld `--initialize-insecure` with `D:/Workspace/mysql-test-b/my.ini`)

@@ -1,0 +1,33 @@
+# Test lanes: local MySQL and Redis for real-database test runs
+
+Examples, not installed files: `install.sh` does not copy this folder. They are the configs and start scripts of the first machine this setup ran on, kept here so a new machine has something to copy. The paths inside them (`D:/Workspace/mysql-test...`, `/d/Workspace/redis-test/...`) are that machine's: replace them with yours.
+
+Real-database test runs create throwaway databases on a local MySQL and use a local Redis. One MySQL serves only one run at a time (two runs at once make the harness drop each other's databases and load the CPU), so the gate scripts know four independent lanes. `rdb-lock.sh` gives each run a free lane; the full gate (`gate.sh`) keeps lane A.
+
+| Lane | MySQL | Redis | Files here |
+|---|---|---|---|
+| A | 127.0.0.1:3308 | 127.0.0.1:6380 | `my.ini.example` (the start commands are `TEAM_RDB_START_DB` and `TEAM_RDB_START_REDIS` in the machine file) |
+| B | 127.0.0.1:3309 | 127.0.0.1:6381 | `start-testdb-b.sh`, `start-redis-b.sh`, `my-b.ini` |
+| C | 127.0.0.1:3310 | 127.0.0.1:6382 | `start-testdb-c.sh`, `start-redis-c.sh`, `my-c.ini` |
+| D | 127.0.0.1:3311 | 127.0.0.1:6383 | `start-testdb-d.sh`, `start-redis-d.sh`, `my-d.ini` |
+
+The ports are the machine key `TEAM_RDB_LANES` (four `<mysql>:<redis>` pairs); the name of the test database on each lane is the project key `TEAM_RDB_DB_NAME`.
+
+## Set up one lane
+
+Any install works (native, portable zip, container). With a portable MySQL 8.4 zip:
+
+```bash
+mysqld --defaults-file=<path to the ini> --initialize-insecure   # once: creates the data folder, user root, empty password
+mysqld --defaults-file=<path to the ini> --console               # each session (the start scripts do this)
+```
+
+Lanes B to D use the same server binaries as lane A, each with its own data folder and a 512 MB buffer pool. The start scripts read the ini next to them.
+
+Redis (any 7+ build): `redis-server --port <port> --bind 127.0.0.1 --save "" --appendonly no --maxmemory 512mb --protected-mode yes`.
+
+Check a lane: `(echo > /dev/tcp/127.0.0.1/3308) && (echo > /dev/tcp/127.0.0.1/6380) && echo up`.
+
+## Settings that matter
+
+`max_connections=1500`: every test worker holds pools against several test databases. The durability settings (`innodb_flush_log_at_trx_commit=0`, `innodb_doublewrite=OFF`, `sync_binlog=0`, no binary log) are safe only because the data can be thrown away: reset a lane by stopping the server, emptying its data folder and running `--initialize-insecure` again. With these settings a query costs about 0.25 ms; a remote database over a tunnel costs 30 ms or more, which makes a suite unusably slow, so never point a test run at a remote server.

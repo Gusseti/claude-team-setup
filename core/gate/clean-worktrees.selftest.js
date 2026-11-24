@@ -1,0 +1,90 @@
+// Self-check for clean-worktrees.ps1: node clean-worktrees.selftest.js (Windows only; no network).
+// A worktree git reports as locked, or whose folder a live process holds (a session with its cwd there), is skipped and
+// left whole; tracked edits to CLAUDE.md and .claude/settings.json do not make a worktree dirty; the shared install
+// survives. Everything runs on a throwaway repository under the temp folder (GATE_REPO), never on a real one.
+const assert = require('assert');
+const { execFileSync, spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+if (process.platform !== 'win32') { console.log('clean-worktrees selftest: skipped (the script and its folder-held check are Windows only)'); process.exit(0); }
+
+const SCRIPT = path.join(__dirname, 'clean-worktrees.ps1');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanwt-'));
+const origin = path.join(root, 'origin.git');
+const repo = path.join(root, 'repo');
+const wt = (name) => path.join(repo, '.claude', 'worktrees', name);
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', ...args], { cwd, stdio: 'pipe' }).toString();
+const run = (apply) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...(apply ? ['-Apply'] : [])], {
+  cwd: repo,
+  stdio: 'pipe',
+  // No machine file: the keys come from the environment. A stand-in gh keeps the run offline.
+  env: { ...process.env, GATE_REPO: repo, TEAM_SETUP_ENV: path.join(root, 'none.env'), TEAM_SHARED_INSTALL_WORKTREE: 'wshared', TEAM_GATE_WORKTREE: '', TEAM_WORKTREES_DIR: '', TEAM_INTEGRATION_BRANCH: 'staging', PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` },
+}).toString();
+
+let held;
+try {
+  fs.mkdirSync(origin);
+  git(origin, 'init', '--bare', '-b', 'staging');
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-b', 'staging');
+  fs.mkdirSync(path.join(repo, '.claude'));
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'a\n');
+  fs.writeFileSync(path.join(repo, '.claude', 'settings.json'), '{}\n');
+  fs.writeFileSync(path.join(repo, 'code.txt'), 'a\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-m', 'init');
+  // The script derives owner/repo from a github.com origin; a url rewrite keeps the real remote local.
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/scratch-owner/scratch.git');
+  git(repo, 'config', `url.${origin}.insteadOf`, 'https://github.com/scratch-owner/scratch.git');
+  fs.mkdirSync(path.join(root, 'bin'));
+  fs.writeFileSync(path.join(root, 'bin', 'gh.cmd'), '@exit /b 1\r\n');
+  git(repo, 'push', '-u', 'origin', 'staging');
+  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
+  const sharedInstall = path.join(wt('wshared'), 'tests', 'node_modules', 'typescript'); // the shared install the script checks
+  fs.mkdirSync(sharedInstall, { recursive: true });
+  fs.writeFileSync(path.join(sharedInstall, 'keep.txt'), 'x');
+  git(repo, 'worktree', 'lock', wt('wlocked'));
+  fs.writeFileSync(path.join(wt('wclaude'), 'CLAUDE.md'), 'edited\n');
+  fs.writeFileSync(path.join(wt('wclaude'), '.claude', 'settings.json'), '{"x":1}\n');
+  fs.writeFileSync(path.join(wt('wcode'), 'code.txt'), 'edited\n');
+  // A node_modules junction in the held worktree: it must survive (an older order unlinked it before failing to delete).
+  const shared = path.join(root, 'shared-nm');
+  fs.mkdirSync(shared);
+  fs.writeFileSync(path.join(shared, 'pkg.txt'), 'x');
+  fs.symlinkSync(shared, path.join(wt('wheld'), 'node_modules'), 'junction');
+  held = spawn('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 300'], { cwd: wt('wheld'), stdio: 'ignore' });
+
+  // Dry run: free and CLAUDE.md-only worktrees would go; locked, held and code-dirty ones are skipped.
+  let out = run(false);
+  assert.match(out, /WOULD REMOVE wfree /);
+  assert.match(out, /WOULD REMOVE wclaude .*ignoring tracked edits: .*CLAUDE\.md/);
+  assert.match(out, /WOULD REMOVE wclaude .*ignoring tracked edits: .*\.claude\/settings\.json/);
+  assert.match(out, /wlocked SKIPPED \(locked\)/);
+  assert.match(out, /wheld SKIPPED \(live session cwd\)/);
+  assert.match(out, /wcode tracked-changes/);
+  assert.ok(!/wshared/.test(out.replace(/shared install[^\n]*/g, '')), 'the shared-install worktree is never a candidate');
+  assert.ok(fs.existsSync(wt('wfree')), 'a dry run leaves every folder (the probe renames back)');
+  assert.ok(!fs.existsSync(`${wt('wfree')}.probe`));
+
+  // Apply: removed ones are gone whole; skipped ones keep every file and the junction.
+  out = run(true);
+  assert.match(out, /^REMOVED wfree\s*$/m);
+  assert.match(out, /^REMOVED wclaude /m);
+  assert.ok(!fs.existsSync(wt('wfree')));
+  assert.ok(!fs.existsSync(`${wt('wfree')}.deleting`));
+  assert.ok(!fs.existsSync(wt('wclaude')));
+  for (const kept of ['wlocked', 'wheld', 'wcode', 'wshared']) assert.ok(fs.existsSync(path.join(wt(kept), 'code.txt')), `${kept} is left whole`);
+  assert.ok(fs.existsSync(path.join(wt('wheld'), 'node_modules', 'pkg.txt')), 'the junction of the held worktree is still linked');
+  assert.ok(fs.existsSync(path.join(sharedInstall, 'keep.txt')), 'the shared install is intact');
+  assert.match(out, /wlocked SKIPPED \(locked\)/);
+  assert.match(out, /wheld SKIPPED \(live session cwd\)/);
+  console.log('clean-worktrees selftest: ok');
+} finally {
+  if (held) held.kill();
+  // Unlink the junction before the recursive delete: never let a recursive delete walk into a linked folder.
+  try { fs.unlinkSync(path.join(wt('wheld'), 'node_modules')); } catch { /* already gone */ }
+  try { git(repo, 'worktree', 'unlock', wt('wlocked')); } catch { /* not created */ }
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+}
