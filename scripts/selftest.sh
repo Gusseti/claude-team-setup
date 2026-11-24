@@ -317,6 +317,7 @@ for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; d
 [ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
 [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 printf "%s" "$FAKE_JSON" > "$f"
+[ -n "${FAKE_HANG:-}" ] && sleep "$FAKE_HANG"
 EOF
 chmod +x "$T/jtbin/npx"
 jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
@@ -376,6 +377,15 @@ out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; rc=$?; wait "$jpid"
 out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; n2="$(wc -l < "$T/jt.count" | tr -d ' ')"; out2="$(jtd a.test.js)"
 ! echo "$out" | grep -q 'cached\|joined' && [ "$n2" = 2 ] && echo "$out2" | grep -q '^jt: (cached ' && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 2 ]; ok "jt.sh: a no-cache run does not read the stored result, and stores its own for later cached runs" $?
 kill "$bpid" 2>/dev/null
+
+# 8l jt.sh (learn G47): a runner that stays alive after it wrote its result is stopped, and the run keeps its own result
+jhung='{"success":true,"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"testResults":[]}'
+SECONDS=0; out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="$jhung" jt a.test.js --runInBand)"; rc=$?; took=$SECONDS
+[ "$rc" = 0 ] && [ "$took" -lt 60 ] && echo "$out" | grep -q '^jt: jest did not exit after the run .* stopped after 2 s' && echo "$out" | grep -q '^Tests:       1 passed'; ok "jt.sh stops a runner that does not exit after its run, keeps the green result and says so (${took}s)" $?
+out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="${jhung/\"success\":true/\"success\":false}" jt a.test.js --runInBand)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^jt: jest did not exit after the run'; ok "jt.sh: a stopped runner whose result is a failure stays red" $?
+out="$(FAKE_JSON="$jhung" jt a.test.js)"; rc=$?
+[ "$rc" = 0 ] && ! echo "$out" | grep -q 'did not exit'; ok "jt.sh: a runner that exits by itself gets no such line" $?
 
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?

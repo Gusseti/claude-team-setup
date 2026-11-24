@@ -10,7 +10,8 @@
 # Output: one line per failing test "FAIL <file> > <test>: <first error line>" (max 30), suites that failed to run,
 # then jest-style "Tests:" and "Test Suites:" lines. The raw log path is printed for drill-down with grep/sed.
 # Exit code: jest's; 1 also when a green run logged after its tests were done (late-log.sh) or when a name filter
-# (-t) matched no test, or when a file of --files-from did not run.
+# (-t) matched no test, or when a file of --files-from did not run. A jest that does not exit after its run is stopped
+# after JT_EXIT_WAIT seconds (default 30) and the run keeps its own result (learn G47).
 set -u
 JT_LIST=""; _jt_prev=""
 for _a in "$@"; do
@@ -199,9 +200,53 @@ if [ -n "${TD_TICKET:-}" ]; then
   case " $* " in *" --reporters"*) ;; *) set -- --reporters=default "$@";; esac
 fi
 
+# learn G47: a test that leaves a handle open (a timer, a socket, a server) keeps jest alive after it wrote its result
+# ("Jest did not exit one second after the test run has completed"). One such run held a real-database lane and a queue
+# slot for 14 minutes while three other runs waited. _jt_run stops jest JT_EXIT_WAIT seconds (default 30) after the result
+# file exists and sets JT_HUNG; the exit code is then the result's own. Warn mode (learn R119): the run keeps its result
+# and the summary names the leak.
+JT_HUNG=""
+# _jt_kill_tree <pid>: the process and its descendants (jest runs under npx, so the top process alone is not enough).
+_jt_kill_tree() {
+  local w="" c
+  { read -r w < "/proc/$1/winpid"; } 2>/dev/null
+  if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /T /F >/dev/null 2>&1
+  else
+    for c in $(ps -o pid= --ppid "$1" 2>/dev/null); do _jt_kill_tree "$c"; done
+  fi
+  kill "$1" 2>/dev/null
+}
+# _jt_run <result file> <log file> <jest args...>: runs jest and returns its exit code.
+_jt_run() {
+  local json="$1" log="$2" pid watch rc
+  shift 2
+  npx jest "$@" > "$log" 2>&1 &
+  pid=$!
+  # The watcher writes nowhere: a process that holds the caller's pipe open would delay every captured run.
+  (
+    n=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ -s "$json" ]; then
+        n=$((n + 2))
+        if [ "$n" -gt "${JT_EXIT_WAIT:-30}" ]; then : > "$json.hung"; _jt_kill_tree "$pid"; exit 0; fi
+      fi
+      sleep 2
+    done
+  ) >/dev/null 2>&1 </dev/null &
+  watch=$!
+  wait "$pid"; rc=$?
+  kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+  if [ -e "$json.hung" ]; then
+    rm -f "$json.hung"; JT_HUNG=1
+    if grep -q '"success":true' "$json"; then rc=0; else rc=1; fi
+  fi
+  return "$rc"
+}
+
 while :; do
 [ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON"
-npx jest --json --outputFile="$JSONP" "$@" > "$LOG" 2>&1
+_jt_run "$JSON" "$LOG" --json --outputFile="$JSONP" "$@"
 CODE=$?
 [ -n "${TD_TICKET:-}" ] && _jt_requeue "$CODE" || break
 done
@@ -260,6 +305,7 @@ fi
 [ -n "$LATE" ] && echo "$LATE"
 [ -n "$NOMATCH" ] && echo "$NOMATCH"
 [ -n "$NOTRUN" ] && echo "$NOTRUN"
+[ -n "$JT_HUNG" ] && echo "jt: jest did not exit after the run (a test left a handle open: a timer, a socket or a server) and was stopped after ${JT_EXIT_WAIT:-30} s. The result above is the run's own; find the handle with --detectOpenHandles and close it."
 [ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
 } | tee "$DIR/summary.txt"
 
@@ -293,7 +339,7 @@ _jt_after() {
     for s in "${failing[@]}"; do td_in_list "$s" "$flaky" || { flaky=""; break; }; done
     if [ -n "$flaky" ]; then
       rj="$DIR/rerun.json"; rjp="$rj"; command -v cygpath >/dev/null 2>&1 && rjp="$(cygpath -w "$rj")"
-      npx jest --json --outputFile="$rjp" --runInBand "${cfg[@]}" --runTestsByPath "${failing[@]}" > "$DIR/rerun.log" 2>&1
+      _jt_run "$rj" "$DIR/rerun.log" --json --outputFile="$rjp" --runInBand "${cfg[@]}" --runTestsByPath "${failing[@]}"
       # Only a suite the rerun lists as passed counts as passed; a missing result file or a suite that did not run
       # counts as failed twice.
       [ -s "$rj" ] && mapfile -t passed < <(_jt_failed "$rjp" passed)
