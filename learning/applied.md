@@ -77,6 +77,13 @@ Guards applied in the same round:
 |---|---|---|---|
 | G32 | S34 | `core/gate/late-log.sh`: a jest log with the line "Cannot log after tests are done" fails. `jt.sh` turns a green run red on it and prints the place; the `jest`, `full-jest` and `scoped-jest` lanes of `gate.sh` fail too. Tested by three selftest cases and by `jt.sh` end to end against a stand-in jest; not yet seen on a real late log. The first full gate after the install can turn red on a suite that has logged late for some time. | b48ae3b |
 
+## Applied on 2026-11-24, fourth round (owner, question dialog in the Master thread: "Approve all five")
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R107 | B330 | After a commit that only merges the integration branch into a pull request branch, the orchestrator reruns the suites that import a file the merge changed plus the type check, not the whole combined check. The review rule for a commit after the last verdict is unchanged. | `orchestrate.md` step 4 | 9e14026 |
+| R110 | B338 | A batch whose open point is an owner question about a switch may merge into the integration branch with the recommended choice and says so in line one of its report; it waits for the answer when the change reaches production without a further gate. | `orchestrate.md` (Tracker), `briefs.md` | d9ff624 |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
