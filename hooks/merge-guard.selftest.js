@@ -1,0 +1,95 @@
+// Self-check for merge-guard.js: node merge-guard.selftest.js (no network; builds one throwaway git repository).
+const assert = require('assert');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget } = require('./merge-guard.js');
+
+const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
+const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
+const v = (verdict, sha) => ({ verdict, sha });
+
+// Verdict comment shapes seen on real PRs (2026-11-23 and 24).
+assert.deepStrictEqual(parseVerdict('Review: Opus 5.5 (high), reviewed head 5186ecf97. Verdict: APPROVE WITH NITS. Blocking: none.'), v('approve', '5186ecf97'));
+assert.deepStrictEqual(parseVerdict('**Delta review B276 (GPT-6.1 Terra), `6d3d9db64..7c6f63715`: APPROVE.** 0 blocking.'), v('approve', '7c6f63715'));
+assert.deepStrictEqual(parseVerdict('**Review B276 (Opus 5.5, high), head `6d3d9db64`: APPROVE WITH NITS.**'), v('approve', '6d3d9db64'));
+assert.deepStrictEqual(parseVerdict('**Review verdict: GPT Terra (medium), APPROVE.** Head reviewed: c819a821d. Blocking items: none.'), v('approve', 'c819a821d'));
+assert.deepStrictEqual(parseVerdict('**Delta review verdict: GPT Terra (medium), APPROVE.** Reviewed `c819a821d..89c3c4d2a`. Blocking items: none'), v('approve', '89c3c4d2a'));
+assert.deepStrictEqual(parseVerdict('**Terra (gpt-6.1-terra, medium) delta verdict on 7b7a4d86c: APPROVE.** Checked the delta 62d56ca93..7b7a4d86c'), v('approve', '7b7a4d86c'));
+assert.deepStrictEqual(parseVerdict('**Opus 5.5 (reviewer, high) verdict on 62d56ca93: REQUEST CHANGES.** Blocking (1)'), v('changes', '62d56ca93'));
+assert.deepStrictEqual(parseVerdict('Review verdict\n- Reviewer: Opus 5.5 (high)\n- Verdict: APPROVE (with nits)\n- Head SHA: 92313cc0f2534b21e96b666c5d0c7aa2a45deb2a'), v('approve', '92313cc0f2534b21e96b666c5d0c7aa2a45deb2a'));
+assert.deepStrictEqual(parseVerdict('Review verdict\n- Reviewer: Terra, delta review of 92313cc0f..4af215455 (teardown)\n- Verdict: APPROVE\n- Head SHA: fec3a0646478372815a7b172cb66e8615713e04b'), v('approve', 'fec3a0646478372815a7b172cb66e8615713e04b'));
+assert.deepStrictEqual(parseVerdict('### Opus delta review of 30d066614 (nit fixes): APPROVE. Nothing blocking.'), v('approve', '30d066614'));
+// The reviewed head is the one the verdict names, not the "fixed in" commit after it.
+assert.deepStrictEqual(parseVerdict('Review: GPT-6.1 Terra (medium), delta review of head 425cad96f. Verdict: REQUEST CHANGES.\n\nBlocking (fixed in 164e17809):'), v('changes', '425cad96f'));
+// Not verdicts: a note about a review, a verdict without a commit, a check report.
+assert.strictEqual(parseVerdict('Master note: commit dc4b4db2c landed after the verdicts and was merged without a delta review. No further review.'), null);
+assert.strictEqual(parseVerdict('Review looks fine to me: APPROVE'), null);
+assert.strictEqual(parseVerdict('Combined check on head 9f6840348 (all green): jest 145 suites'), null);
+
+// Head covered by an approving verdict.
+assert.strictEqual(judge(pr('Review: Terra, delta review of head 164e17809 (`9c7aaa8ae..164e17809`). Verdict: APPROVE.')).ok, true);
+// Verdicts only on an older head and the head has changes of its own (the S21 case).
+const stale = pr('Review: Opus, reviewed head 52c5f1470. Verdict: APPROVE WITH NITS.', 'Review: Terra, reviewed head 52c5f1470. Verdict: APPROVE.');
+assert.strictEqual(judge(stale).ok, false);
+assert.match(judge(stale).reason, /52c5f1470\.\.164e17809/);
+// The same, but the head only merged the base on top of the approved commit.
+assert.strictEqual(judge(stale, (reviewed, head) => reviewed === '52c5f1470' && head === HEAD).ok, true);
+// A REQUEST CHANGES on the last reviewed commit is not cleared by a merge of the base.
+assert.strictEqual(judge(pr('Review: Terra, reviewed head 52c5f1470. Verdict: REQUEST CHANGES.', 'Review: Opus, reviewed head 52c5f1470. Verdict: APPROVE.'), () => true).ok, false);
+// A REQUEST CHANGES on the head wins over an approve on the same head.
+assert.strictEqual(judge(pr('Review: Opus, reviewed head 164e17809. Verdict: APPROVE.', 'Review: Terra, reviewed head 164e17809. Verdict: REQUEST CHANGES.')).ok, false);
+// A "fixed in <head>" mention inside a REQUEST CHANGES comment does not approve the head.
+assert.strictEqual(judge(pr('Review: Terra, delta review of head 425cad96f. Verdict: REQUEST CHANGES. Blocking (fixed in 164e17809)'), () => true).ok, false);
+// No comments at all.
+assert.strictEqual(judge(pr(), () => true).ok, false);
+// Waiver must name the current head.
+assert.strictEqual(parseWaiver('No-review (head 164e17809): docs only, Master', HEAD), 'docs only, Master');
+assert.strictEqual(judge(pr('No-review (head 164e17809): dependabot patch bump')).ok, true);
+assert.strictEqual(judge(pr('No-review (head 52c5f1470): docs only')).ok, false);
+assert.strictEqual(judge(pr('No-review: docs only')).ok, false);
+
+// Which tool calls are merges.
+assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'Gusseti/Inventro-wms', expectedHeadSha: HEAD } }), { number: 3036, repo: 'Gusseti/Inventro-wms' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'cd x && gh pr merge 3038 --merge --match-head-commit abc1234' } }), { number: '3038', repo: '' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge https://github.com/Gusseti/Inventro-wms/pull/3038 --merge' } }), { number: '3038', repo: 'Gusseti/Inventro-wms' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge --merge -R Gusseti/Inventro-wms' } }), { number: '', repo: 'Gusseti/Inventro-wms' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/Gusseti/Inventro-wms/pulls/3038/merge -f sha=abc' } }), { number: '3038', repo: 'Gusseti/Inventro-wms' });
+assert.strictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr view 3038 && gh pr list' } }), null);
+assert.strictEqual(mergeTarget({ tool_name: 'Read', tool_input: {} }), null);
+
+// sameOwnChange on a throwaway repository: a clean merge of the base adds nothing, a new commit does.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-guard-'));
+try {
+  fs.writeFileSync(path.join(dir, 'gitconfig'), '');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const repo = path.join(dir, 'r');
+  fs.mkdirSync(repo);
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', `core.hooksPath=${path.join(dir, 'nohooks')}`, ...a], { cwd: repo, encoding: 'utf8', env }).trim();
+  const write = (name, text) => fs.writeFileSync(path.join(repo, name), text);
+  git('init', '-q', '-b', 'base');
+  write('a.txt', 'one\ntwo\nthree\n'); write('b.txt', 'b\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'base 1');
+  git('checkout', '-q', '-b', 'pr');
+  write('a.txt', 'one\nTWO\nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'pr change');
+  const reviewed = git('rev-parse', 'HEAD');
+  git('checkout', '-q', 'base');
+  write('b.txt', 'b\nmore\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'base 2');
+  git('checkout', '-q', 'pr');
+  git('merge', '-q', '--no-edit', 'base');
+  const merged = git('rev-parse', 'HEAD');
+  assert.strictEqual(sameOwnChange(repo, 'base', reviewed, merged), true, 'a clean merge of the base adds nothing');
+  write('a.txt', 'one\nTWO\nthree\nfour\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'late fix');
+  const late = git('rev-parse', 'HEAD');
+  assert.strictEqual(sameOwnChange(repo, 'base', reviewed, late), false, 'a commit after the verdict is seen');
+  assert.strictEqual(sameOwnChange(repo, 'base', late, reviewed), false, 'the reviewed commit must be an ancestor of the head');
+  assert.strictEqual(sameOwnChange(repo, 'base', 'deadbeef00', late), false, 'an unknown commit is not a pass');
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('merge-guard selftest: ok');

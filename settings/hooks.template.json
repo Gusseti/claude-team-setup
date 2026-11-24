@@ -12,7 +12,14 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "node \"$HOME/.claude/hooks/test-queue-wrap.js\"" }
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/test-queue-wrap.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/merge-guard.js\"", "timeout": 60 }
+        ]
+      },
+      {
+        "matcher": "mcp__t3-code__pull_request_merge",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/merge-guard.js\"", "timeout": 60 }
         ]
       }
     ],

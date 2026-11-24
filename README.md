@@ -12,7 +12,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
 | `skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
-| `hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the five that are wired) |
+| `hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment) |
 | `claude/` | `~/.claude/CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `settings/` | printed, or merged with `--merge-hooks` | hook wiring and the plugin list |
 | `config/` | `~/.claude/gate/team-setup.env` | the one config file (created only when missing) |
@@ -55,7 +55,7 @@ Read by `gate/config.sh` (bash) and `gate/config.mjs` (node). A key in the file 
 | Key | Meaning | Default if unset |
 |---|---|---|
 | `TEAM_REPO` | project checkout (folder that owns `.git`) | none: required by `gate.sh`, `regen-prisma-clients.sh`, `learn-metrics.mjs` |
-| `TEAM_GH_REPO` | `owner/name` on GitHub | none: required by `issue-ledger.sh` |
+| `TEAM_GH_REPO` | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards |
 | `TEAM_INTEGRATION_BRANCH` | branch that PRs target; gate runs compare to `origin/<it>` | `staging` |
 | `TEAM_WORKTREES_DIR` | folder of builder worktrees | `$TEAM_REPO/.claude/worktrees` |
 | `TEAM_SHARED_INSTALL_WORKTREE` | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |

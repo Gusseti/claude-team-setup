@@ -30,6 +30,7 @@ bad=0
 for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { echo "bash -n: $f"; bad=1; }; done
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
+node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check" $?
 
 # 4 config.sh and config.mjs resolve every key of the example
 bad=0
