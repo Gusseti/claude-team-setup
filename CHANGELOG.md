@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 - 2026-11-24
+
+The setup no longer knows the project it was cut from. Project values moved into a config file that lives in the project.
+
+- Two config layers. `gate/config.sh` and `gate/config.mjs` read, per key, the project file `<project root>/.claude/team-setup.env` first, then the machine file `~/.claude/gate/team-setup.env`, then the environment, then the default. The project file is parsed, never run. `TEAM_REPO` defaults to the main working tree of the current repository. A machine that has only the old machine file behaves as before.
+- `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input (so one install guards several projects).
+- New keys: `TEAM_CLAIM_LABEL` (default `claude-local`), `TEAM_CLAIM_LABEL_CLOUD` (`claude-cloud`), `TEAM_RDB_DB_NAME` (`app_test`), `TEAM_JT_FIND_HINT`, `TEAM_PROJECT_ENV`. New example `config/project.team-setup.env.example`; `config/team-setup.env.example` now holds placeholders for the machine keys only.
+- Rule files name project values by key (the nits issue, the claim label) instead of by number or name; `claude/CLAUDE.md` uses `python` for the graphify fallback.
+- `install.sh --init-project <folder>` writes the project file from the example (only when missing); `install.sh --check` lists files that differ from the repo and exits 1 (drift check, no queue slot needed).
+- `scripts/check-generic.sh` and `scripts/generic-deny.txt`: fail when a tracked file (except this one) holds a project name. Run by `selftest.sh` and the pre-commit hook.
+- Small fixes from issue 1: `jt.sh` refusal text, the `rdb-lock*.sh` headers, `new-worktree.sh` warning path, `$` in the temp file names of `console.sh` and `backlog.sh`, notes in `gate/README.md` on `slot_workers` and the `clean-worktrees.ps1` parser.
+
 ## 0.1.0 - 2026-11-24
 
 First packaged version of the agent-team setup.

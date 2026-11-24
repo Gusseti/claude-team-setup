@@ -1,0 +1,6 @@
+# Words that must not appear in any tracked file except CHANGELOG.md (scripts/check-generic.sh). One word per line, matched
+# case-insensitively as a basic regular expression (keep to plain letters and digits). These are the names of the project this setup was cut from: values of a project
+# belong in its own .claude/team-setup.env, never in this repo. Add a word here when a new project name leaks.
+inventro
+gusseti
+stadven

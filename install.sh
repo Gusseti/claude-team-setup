@@ -2,6 +2,8 @@
 # install.sh: copy this repo's agent-team setup into ~/.claude (or $CLAUDE_HOME).
 #
 #   bash install.sh [--apply] [--force] [--merge-hooks] [--only agents|commands|skills|gate|hooks|claude]
+#   bash install.sh --check [--only SCOPE]
+#   bash install.sh [--apply] --init-project <project folder>
 #
 # Default is a DRY RUN: it prints one line per file (new / changed / same) and writes nothing.
 # --apply        write the files. Every file it replaces is first saved under <CLAUDE_HOME>/backup-team-setup-<UTC time>/
@@ -13,20 +15,26 @@
 #                under .../hooks/) are skipped, every other key stays, a backup is saved first. Without this flag the hook
 #                block is only printed: settings.json is never overwritten.
 # --only SCOPE   limit the run to one scope.
+# --check        drift check, for a loop: print one line per file that is new or differs from this repo, then a count, and
+#                exit 1 when there is any (0 when the install matches). Writes nothing, needs no queue slot.
+# --init-project <folder>  write <folder>/.claude/team-setup.env (the project config, checked into that project) from
+#                config/project.team-setup.env.example, only when it is missing (dry run without --apply); nothing else is installed.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
 # CLAUDE.md is special: it is installed as CLAUDE.team.md, never over your own CLAUDE.md. Add the line @CLAUDE.team.md to it.
-# gate/team-setup.env is created from config/team-setup.env.example only when it does not exist yet.
+# gate/team-setup.env (the machine config) is created from config/team-setup.env.example only when it does not exist yet.
 set -u
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
-APPLY=0; FORCE=0; MERGE=0; ONLY=""
+APPLY=0; FORCE=0; MERGE=0; CHECK=0; ONLY=""; INIT=""
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -u/{/^set -u/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --force) FORCE=1 ;;
     --merge-hooks) MERGE=1 ;;
+    --check) CHECK=1 ;;
+    --init-project) shift; INIT="${1:-}"; [ -n "$INIT" ] || { echo "install: --init-project takes a project folder" >&2; exit 2; } ;;
     --only) shift; ONLY="${1:-}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "install: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
@@ -35,6 +43,7 @@ while [ $# -gt 0 ]; do
 done
 case "$ONLY" in ""|agents|commands|skills|gate|hooks|claude) ;; *) echo "install: --only takes agents|commands|skills|gate|hooks|claude" >&2; exit 2 ;; esac
 want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+[ "$CHECK" -eq 1 ] && [ "$APPLY" -eq 1 ] && { echo "install: --check never writes; drop --apply" >&2; exit 2; }
 
 # ---- guard (apply only): a held queue slot or an active freeze means agents are running tests on these scripts -------
 guard() {
@@ -60,6 +69,7 @@ items() {
   for f in skills/master-dispatch/*; do [ -f "$f" ] && echo "skills|$f|$f"; done
   for f in gate/*; do [ -f "$f" ] && echo "gate|$f|$f"; done
   echo "gate|config/team-setup.env.example|gate/team-setup.env.example"
+  echo "gate|config/project.team-setup.env.example|gate/project.team-setup.env.example"
   for f in hooks/*; do [ -f "$f" ] && echo "hooks|$f|$f"; done
   echo "claude|claude/CLAUDE.md|CLAUDE.team.md"
   echo "claude|claude/RTK.md|RTK.md"
@@ -71,17 +81,28 @@ put() { # put <source> <dest>: temp name, then rename
   mkdir -p "$(dirname "$2")" && cp "$1" "$tmp" && mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
 }
 
+# project config: <folder>/.claude/team-setup.env from the project example, never overwritten; nothing else is installed
+if [ -n "$INIT" ]; then
+  [ -d "$INIT" ] || { echo "install: --init-project: '$INIT' is not a folder" >&2; exit 2; }
+  tgt="$INIT/.claude/team-setup.env"
+  if [ -e "$tgt" ]; then printf '%-8s %s\n' kept "$tgt"; exit 0; fi
+  printf '%-8s %s  (from the project example: edit it, then commit it)\n' new "$tgt"
+  if [ "$APPLY" -eq 1 ]; then put "$SRC/config/project.team-setup.env.example" "$tgt" || { echo "install: writing $tgt failed" >&2; exit 1; }
+  else echo "dry run: nothing was written. Run again with --apply."; fi
+  exit 0
+fi
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"; BK="$CLAUDE_HOME/backup-team-setup-$STAMP"
 nnew=0; nchg=0; nsame=0; nfail=0
 mode="DRY RUN (nothing is written; add --apply)"; [ "$APPLY" -eq 1 ] && mode="APPLY"
-echo "install: $mode  repo=$SRC  target=$CLAUDE_HOME${ONLY:+  only=$ONLY}"
+[ "$CHECK" -eq 1 ] || echo "install: $mode  repo=$SRC  target=$CLAUDE_HOME${ONLY:+  only=$ONLY}"
 if [ "$APPLY" -eq 1 ] && [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
 
 while IFS='|' read -r scope rel dest; do
   want "$scope" || continue
   d="$CLAUDE_HOME/$dest"
   if [ ! -e "$d" ]; then st=new; elif same "$SRC/$rel" "$d"; then st=same; else st=changed; fi
-  printf '%-8s %s\n' "$st" "$dest"
+  if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$dest"; fi
   case "$st" in new) nnew=$((nnew+1)) ;; changed) nchg=$((nchg+1)) ;; same) nsame=$((nsame+1)) ;; esac
   [ "$APPLY" -eq 1 ] && [ "$st" != same ] || continue
   if [ "$st" = changed ]; then
@@ -89,6 +110,11 @@ while IFS='|' read -r scope rel dest; do
   fi
   put "$SRC/$rel" "$d" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); }
 done < <(items)
+
+if [ "$CHECK" -eq 1 ]; then
+  echo "$((nnew+nchg)) file(s) differ"
+  [ $((nnew+nchg)) -eq 0 ]; exit
+fi
 
 # config: create gate/team-setup.env from the example, never overwrite it
 if want gate; then

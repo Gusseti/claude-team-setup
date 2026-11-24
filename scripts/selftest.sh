@@ -7,6 +7,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export CLAUDE_HOME="$T/home" TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
 for v in $(compgen -v TEAM_); do unset "$v"; done
 unset FREEZE_FILE
+: > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1   # no user git config, hooks or autocrlf in the temp repositories
 total=0; failed=0
 ok() { total=$((total+1)); if [ "$2" = 0 ]; then :; else failed=$((failed+1)); echo "FAIL: $1"; fi; }
 I() { bash "$R/install.sh" "$@"; }
@@ -21,7 +22,7 @@ out="$(I --only agents)"; echo "$out" | grep -q '^new .*gate/' && r=1 || r=0; ok
 I --apply >/dev/null; ok "apply exits 0" $?
 missing=0
 for f in agents/*.md commands/*.md skills/master-dispatch/* gate/* hooks/*; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
-for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
+for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
 ok "every expected file installed" $missing
 [ ! -e "$CLAUDE_HOME/CLAUDE.md" ] && [ ! -e "$CLAUDE_HOME/settings.json" ]; ok "CLAUDE.md and settings.json never created" $?
 
@@ -30,22 +31,60 @@ bad=0
 for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { echo "bash -n: $f"; bad=1; }; done
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
-node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check" $?
+node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file)" $?
 
-# 4 config.sh and config.mjs resolve every key of the example
-bad=0
-keys="$(grep -oE '^TEAM_[A-Z_]+' "$R/config/team-setup.env.example")"
-for k in $keys; do
-  v="$(bash -c ". '$CLAUDE_HOME/gate/config.sh'; echo \"\${$k}\"")"; [ -n "$v" ] || { echo "config.sh: $k empty"; bad=1; }
-done
-v="$(bash -c ". '$CLAUDE_HOME/gate/config.sh'; echo \"\$TEAM_RDB_A_MYSQL/\$TEAM_RDB_A_REDIS/\$TEAM_WORKTREES_DIR\"")"
-exp="$(bash -c ". '$R/config/team-setup.env.example'; echo \"\${TEAM_RDB_LANES%%:*}\"")"
-case "$v" in "$exp/"*"/.claude/worktrees") ;; *) echo "config.sh derived values wrong: $v"; bad=1 ;; esac
-mjs="$CLAUDE_HOME/gate/config.mjs"; command -v cygpath >/dev/null 2>&1 && mjs="$(cygpath -m "$mjs")"
-a="$(node --input-type=module -e 'import {pathToFileURL} from "node:url"; const m = await import(pathToFileURL(process.argv[1]).href); console.log(m.team("TEAM_REPO") + "|" + m.team("TEAM_GH_REPO"))' "$mjs")"
-b="$(bash -c ". '$CLAUDE_HOME/gate/config.sh'; echo \"\$TEAM_REPO|\$TEAM_GH_REPO\"")"
-[ "$a" = "$b" ] || { echo "config.mjs ($a) differs from config.sh ($b)"; bad=1; }
-ok "config.sh and config.mjs resolve the example keys" $bad
+# 4 config: two layers (project file > machine file > environment > default), bash and node agree
+W() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+TW="$(W "$T")"
+G() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath="$TW/nohooks" "$@"; }
+cfg_sh() { local d="$1"; shift; (cd "$d" && bash -c '. "$1"; shift; o=""; for k in "$@"; do o="$o${!k}|"; done; echo "$o"' _ "$CLAUDE_HOME/gate/config.sh" "$@"); }
+cfg_mjs() { local d="$1"; shift; (cd "$d" && node --input-type=module -e 'import {pathToFileURL} from "node:url"; const m = await import(pathToFileURL(process.argv[1]).href); console.log(process.argv.slice(2).map(k => m.team(k)).join("|") + "|")' "$(W "$CLAUDE_HOME/gate/config.mjs")" "$@"); }
+same_cfg() { # same_cfg <label> <expected> <cwd> <keys...>: config.sh and config.mjs both print <expected>
+  local label="$1" exp="$2" d="$3" a b; shift 3
+  a="$(cfg_sh "$d" "$@")"; b="$(cfg_mjs "$d" "$@")"
+  if [ "$a" = "$exp" ] && [ "$b" = "$exp" ]; then ok "$label" 0; else ok "$label" 1; echo "  expected: $exp"; echo "  config.sh : $a"; echo "  config.mjs: $b"; fi
+}
+mkdir -p "$T/plain" "$T/proj/.claude"; git init -q -b main "$T/proj"
+cat > "$T/old.env" <<'X'
+TEAM_REPO="C:/old/repo"
+TEAM_GH_REPO="old/repo"
+TEAM_INTEGRATION_BRANCH="staging"
+TEAM_SHARED_INSTALL_WORKTREE="wShared"
+TEAM_GATE_WORKTREE="wGate"
+TEAM_NITS_ISSUE="7"
+TEAM_RDB_LANES="3308:6380 3309:6381 3310:6382 3311:6383"
+X
+# a machine that has only the old machine file: every key keeps working, derived values and new defaults are filled in
+export TEAM_SETUP_ENV="$TW/old.env"
+same_cfg "old machine file alone: every key resolves as before" "C:/old/repo|old/repo|staging|wShared|wGate|7|3308:6380 3309:6381 3310:6382 3311:6383|" "$T/plain" TEAM_REPO TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_SHARED_INSTALL_WORKTREE TEAM_GATE_WORKTREE TEAM_NITS_ISSUE TEAM_RDB_LANES
+[ "$(cfg_sh "$T/plain" TEAM_RDB_A_MYSQL TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_CLAIM_LABEL TEAM_RDB_DB_NAME)" = "3308|C:/old/repo/.claude/worktrees|C:/old/repo/.claude/reports|claude-local|app_test|" ]; ok "old machine file alone: derived values and new defaults" $?
+# no file at all: defaults only
+export TEAM_SETUP_ENV="$TW/missing.env"
+[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE)" = "claude-local|staging|app_test||" ]; ok "no file: defaults" $?
+# layers: project beats machine beats environment
+printf 'TEAM_CLAIM_LABEL="mach"\nTEAM_NITS_ISSUE="2"\nTEAM_GH_REPO="mach/repo"\n' > "$T/m.env"
+cat > "$T/proj/.claude/team-setup.env" <<'X'
+# project file: checked in
+TEAM_CLAIM_LABEL="proj"
+export TEAM_INTEGRATION_BRANCH=develop # trailing comment
+TEAM_RDB_DB_NAME="$(touch pwned-marker)"
+TEAM_GATE_WORKTREE="wp"
+X
+printf 'TEAM_GATE_WORKTREE="wp"\r\n' >> "$T/proj/.claude/team-setup.env"
+export TEAM_SETUP_ENV="$TW/m.env" TEAM_CLAIM_LABEL=env TEAM_NITS_ISSUE=env TEAM_GH_REPO=env TEAM_RDB_START_DB=envcmd
+same_cfg "project beats machine beats environment beats default (bash and node)" 'proj|2|mach/repo|envcmd|develop|$(touch pwned-marker)|wp|' "$T/proj" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_GATE_WORKTREE
+[ ! -e "$T/proj/pwned-marker" ]; ok "the project file is parsed, never run" $?
+same_cfg "outside the project the machine file answers" "mach|2|mach/repo|envcmd|" "$T/plain" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
+TEAM_REPO="$TW/proj" same_cfg "outside a repository the project file is found through TEAM_REPO" "proj|" "$T/plain" TEAM_CLAIM_LABEL
+unset TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
+# TEAM_REPO defaults to the main working tree; a linked worktree reads the checked-in project file
+echo x > "$T/proj/f"; G -C "$T/proj" add -A >/dev/null 2>&1; G -C "$T/proj" commit -q -m init >/dev/null 2>&1
+G -C "$T/proj" worktree add -q -b wtb "$T/wt" >/dev/null 2>&1
+exp="$(git -C "$T/proj" rev-parse --show-toplevel)"
+same_cfg "TEAM_REPO defaults to the main working tree (from the repository)" "$exp|" "$T/proj" TEAM_REPO
+same_cfg "TEAM_REPO defaults to the main working tree (from a linked worktree)" "$exp|proj|wp|" "$T/wt" TEAM_REPO TEAM_CLAIM_LABEL TEAM_GATE_WORKTREE
+[ "$(cfg_sh "$T/wt" TEAM_WORKTREES_DIR)" = "$exp/.claude/worktrees|" ]; ok "TEAM_WORKTREES_DIR follows the defaulted TEAM_REPO" $?
+unset TEAM_SETUP_ENV
 printf 'TEAM_RDB_LANES=""\n' > "$T/empty.env"
 TEAM_SETUP_ENV="$T/empty.env" bash -c ". '$CLAUDE_HOME/gate/config.sh'; team_need TEAM_RDB_LANES" 2>/dev/null; [ $? -eq 2 ]; ok "team_need stops with exit 2 on a missing key" $?
 
@@ -82,9 +121,42 @@ process.exit(s.theme === "dark" && n === 1 && all.includes("test-queue-wrap.js")
 ls "$CLAUDE_HOME"/backup-team-setup-*/settings.json >/dev/null 2>&1; ok "settings.json backed up before the merge" $?
 I --apply --merge-hooks --only hooks | grep -q 'nothing to add'; ok "second merge adds nothing" $?
 
+# 8b --init-project: the project config from the example, only when missing
+mkdir -p "$T/newproj"
+I --init-project "$T/newproj" >/dev/null; ok "--init-project dry run exits 0" $?
+[ ! -e "$T/newproj/.claude" ]; ok "--init-project dry run writes nothing" $?
+I --apply --init-project "$T/newproj" >/dev/null; ok "--init-project --apply exits 0" $?
+cmp -s <(tr -d '\r' < "$R/config/project.team-setup.env.example") <(tr -d '\r' < "$T/newproj/.claude/team-setup.env"); ok "--init-project writes the project example" $?
+echo "TEAM_NITS_ISSUE=5" >> "$T/newproj/.claude/team-setup.env"
+I --apply --init-project "$T/newproj" | grep -q '^kept'; ok "--init-project keeps an existing file" $?
+grep -q 'TEAM_NITS_ISSUE=5' "$T/newproj/.claude/team-setup.env"; ok "--init-project never overwrites" $?
+I --init-project "$T/no-such-folder" >/dev/null 2>&1; [ $? -eq 2 ]; ok "--init-project refuses a missing folder" $?
+
+# 8c --check: drift list and count only, no queue slot needed, never writes
+I --apply >/dev/null 2>&1; ok "apply before the drift check exits 0" $?
+out="$(I --check)"; rc=$?
+[ $rc -eq 0 ] && [ "$out" = "0 file(s) differ" ]; ok "--check on a matching install: exit 0, only the count" $?
+echo "# drift" >> "$CLAUDE_HOME/agents/quick.md"; rm -f "$CLAUDE_HOME/hooks/checks.js"
+mkdir -p "$TMPDIR/jt-slots/1"; echo $$ > "$TMPDIR/jt-slots/1/pid"
+out="$(I --check)"; rc=$?
+rm -rf "$TMPDIR/jt-slots"
+[ $rc -eq 1 ] && [ "$(echo "$out" | wc -l | tr -d ' ')" = 3 ] && echo "$out" | grep -q '^changed .*agents/quick.md$' && echo "$out" | grep -q '^new .*hooks/checks.js$' && [ "$(echo "$out" | tail -1)" = "2 file(s) differ" ]; ok "--check lists changed and new files and a count, exit 1, even while a slot is held" $?
+I --check --apply >/dev/null 2>&1; [ $? -eq 2 ]; ok "--check refuses --apply" $?
+I --apply >/dev/null 2>&1; I --check >/dev/null; ok "apply clears the drift" $?
+
+# 8d check-generic.sh: no project names in tracked files
+bash "$R/scripts/check-generic.sh" >/dev/null; ok "check-generic passes on this repo" $?
+grep -q 'check-generic.sh' "$R/.githooks/pre-commit" && grep -q 'check-generic.sh' "$R/scripts/selftest.sh"; ok "check-generic runs from the pre-commit hook and the selftest" $?
+word="$(grep -v -E '^[[:space:]]*(#|$)' "$R/scripts/generic-deny.txt" | head -1 | tr -d '\r')"
+mkdir -p "$T/gen/scripts"; git init -q -b main "$T/gen"; cp "$R/scripts/check-generic.sh" "$R/scripts/generic-deny.txt" "$T/gen/scripts/"
+printf 'mentions %s here\n' "$(echo "$word" | tr a-z A-Z)" > "$T/gen/a.txt"; printf 'history of %s\n' "$word" > "$T/gen/CHANGELOG.md"
+out="$(bash "$T/gen/scripts/check-generic.sh")"; rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q "^a.txt:1: $word\$" && ! echo "$out" | grep -q '^CHANGELOG'; ok "check-generic flags a project name (any case) and skips CHANGELOG.md" $?
+echo clean > "$T/gen/a.txt"; bash "$T/gen/scripts/check-generic.sh" >/dev/null; ok "check-generic passes when the name is gone" $?
+
 # 9 byte budgets
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
-[ "$sz1" -lt 28672 ]; ok "orchestrate.md under 28672 bytes ($sz1)" $?
-[ "$sz2" -lt 16384 ]; ok "master-dispatch/SKILL.md under 16384 bytes ($sz2)" $?
+[ "$sz1" -le 28672 ]; ok "orchestrate.md at most 28672 bytes ($sz1)" $?
+[ "$sz2" -le 16384 ]; ok "master-dispatch/SKILL.md at most 16384 bytes ($sz2)" $?
 
 if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; orchestrate.md=$sz1 B, SKILL.md=$sz2 B)"; else echo "selftest: FAIL ($failed of $total checks failed)"; exit 1; fi
