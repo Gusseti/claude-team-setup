@@ -1,6 +1,15 @@
 # Open SETUP proposals
 
-Learning points that change this repository (rule files, agents, skills, gate scripts, hooks, installer) and have NOT been applied. The owner decides; nothing here is applied without the owner's word. Procedure: `learning/README.md`. Each learn step appends its new SETUP proposals here (or to `setup-proposals-open.md` in the project's reports folder when `TEAM_SETUP_REPO` is unset). A row leaves this file only when it is applied (it moves to `learning/applied.md` with the commit) or rejected (it moves to the "Rejected" section there).
+## Questions for the weekly review
+
+Open questions that are not a row of their own. Each has a recommended answer; the weekly review puts them to the owner.
+
+- **PROJECT rule changes (overlay, project instruction file):** apply the sure ones without asking too, through a normal reviewed PR of the project? Recommended: yes, same split as for SETUP rows. Today they wait for the owner.
+- **A reviewer that must have a verdict on every PR** (the B322 case of G16: a PR merged on the second reviewer alone). Recommended: a mark on the name in `TEAM_REVIEWERS` (for example `Opus!`) makes that reviewer required, warn mode first; the type-only exception is the comment `Ruling (head <sha>): <reason>`.
+- **Block mode** for the check receipt (`TEAM_MERGE_GUARD_CHECK`), the issue lint (`TEAM_ISSUE_LINT`) and the reviewer question (`TEAM_MERGE_GUARD_REVIEWERS`). Recommended: each one after a week of its log without a false `WARN` (weekly review step 4c counts them).
+- **The reviewer stays read-only** (no mutation run of its own; it names the condition and the missing case under `Missing tests`). Recommended: keep it.
+
+Learning points that change this repository (rule files, agents, skills, gate scripts, hooks, installer) and have NOT been applied. A sure row is applied by the setup thread without asking; a row whose last cell starts with `Weekly:` waits for the owner in the weekly review (owner rule 2026-11-24). Procedure: `learning/README.md`. Each learn step appends its new SETUP proposals here (or to `setup-proposals-open.md` in the project's reports folder when `TEAM_SETUP_REPO` is unset). A row leaves this file only when it is applied (it moves to `learning/applied.md` with the commit) or rejected (it moves to the "Rejected" section there).
 
 Size limits to keep in mind: `core/commands/orchestrate.md` at most 36864 bytes (raised from 28672 to 32768 and then to 36864 on 2026-11-24, owner) and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes (`wc -c`); a new line in either must shorten another one.
 

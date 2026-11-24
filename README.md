@@ -108,6 +108,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
 | `TEAM_LEARN_LABEL` | project | label of the low-priority issues the Master files for learn guards | `learn` |
 | `TEAM_SETUP_REPO` | machine | checkout of this repository: the learn step appends SETUP proposals to its `learning/proposals-open.md` | none: SETUP proposals then go to `setup-proposals-open.md` in `TEAM_REPORTS_DIR` |
+| `TEAM_SETUP_THREAD` | machine | id of the thread that works in this repository: the Master sends it the ids of new SETUP proposals, and it applies the sure ones (no script reads it) | none: every SETUP proposal waits for the weekly review |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
 Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
@@ -128,7 +129,7 @@ The agents, commands and skill are prompts and cannot read a config file: they n
 
 ## Learning
 
-After each finished batch the learn step files proposals in two lists (`learning/README.md` has the full procedure). **SETUP** proposals change this repository (rules, agents, skills, scripts, hooks, installer): they are rows in `learning/proposals-open.md`, found through the machine key `TEAM_SETUP_REPO`, and are never applied without the owner's word; an applied one is a commit `learn(<id>): ...`, a CHANGELOG line and an install, and its row moves to `learning/applied.md`. **PROJECT** proposals change the project: a guard (a test or check) becomes a low-priority issue (label `TEAM_LEARN_LABEL`), a rule change waits in the project's local `learn-proposals-open.md`. Run ledgers stay per project in `TEAM_REPORTS_DIR`. The weekly review reads both lists.
+After each finished batch the learn step files proposals in two lists (`learning/README.md` has the full procedure). **SETUP** proposals change this repository (rules, agents, skills, scripts, hooks, installer): they are rows in `learning/proposals-open.md`, found through the machine key `TEAM_SETUP_REPO`, and a sure one is applied by the setup thread without asking, while an unsure one waits for the weekly review (`TEAM_SETUP_THREAD`; owner rule 2026-11-24); an applied one is a commit `learn(<id>): ...`, a CHANGELOG line and an install, and its row moves to `learning/applied.md`. **PROJECT** proposals change the project: a guard (a test or check) becomes a low-priority issue (label `TEAM_LEARN_LABEL`), a rule change waits in the project's local `learn-proposals-open.md`. Run ledgers stay per project in `TEAM_REPORTS_DIR`. The weekly review reads both lists.
 
 ## For agents
 

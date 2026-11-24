@@ -1,6 +1,6 @@
 # Applied SETUP proposals
 
-Every proposal that changed this repository, with the commit that carries it. A SETUP proposal is applied only on the owner's word (`learning/README.md`). Rejected proposals are listed at the end with the date.
+Every proposal that changed this repository, with the commit that carries it. Until 2026-11-24 a SETUP proposal was applied only on the owner's word; since then a sure one is applied without asking and an unsure one waits for the weekly review (`learning/README.md`). Rejected proposals are listed at the end with the date.
 
 ## Applied through a learn commit
 

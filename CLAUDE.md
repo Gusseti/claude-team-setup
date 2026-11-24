@@ -34,7 +34,7 @@ When `--check` reports drift, read the diff. A live edit that is right goes into
 | Project config `<project>/.claude/team-setup.env` and project overlay `<project>/.claude/team/*.md` | the project repository | yes, in the project | a PR in the project |
 | State files (test queue, freeze file, reviewer quota status and similar) | `~/.claude/gate/` and the temp folder, this machine only | no | written by the scripts; never edited by hand, never committed |
 | Run ledgers and reports (`learning-ledger.md`, `nit-ledger.md`, `dispatch-ledger.md`, reviews) | `TEAM_REPORTS_DIR` of the project, local | no | append only: one line per append, never rewrite a whole file, keep the file's line endings |
-| SETUP learn proposals | `learning/proposals-open.md` and `learning/applied.md` here | yes, here | append a row; apply only on the owner's word (`learning/README.md`) |
+| SETUP learn proposals | `learning/proposals-open.md` and `learning/applied.md` here | yes, here | append a row; a sure row is applied without asking, an unsure one is marked `Weekly:` for the owner (`learning/README.md`) |
 | PROJECT learn proposals | the project's tracker (guards) or its local `learn-proposals-open.md` | no (local file) | the Master files guards; a rule change waits for the owner |
 | Vendored third-party plugins and skills (`plugins/`, `vendor/skills/`) | this repository, in their own folder with their licence file; one row each in `THIRD-PARTY-NOTICES.md` | yes, here | never edit a vendored copy by hand; replace it from upstream as a whole in one commit `vendor(<name>): <old> to <new>`, with its licence file (`README.md`) |
 | Backups `backup-team-setup-<time>/` | `~/.claude`, made by the installer | never | machine only; delete by hand when no longer needed |
