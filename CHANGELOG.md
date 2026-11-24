@@ -30,6 +30,7 @@
 - **`rdb-lock.sh` names lanes that are down** (learn G48): a run that waits for a real-database lane prints which configured lanes do not answer. Nothing is started by the script; a start command per lane is a question for the weekly review.
 - **Expected results that say "stays as it is"** (learn R122): written `E<n> (regression guard). ...`. The builder maps such a line to a test that asserts the behaviour (it need not fail without the change), and the reviewer does not block on that. Only the issue or the brief sets the mark. **Fix:** `issue-lint.sh` did not count a line with a mark after its number; it does now.
 - **`jt.sh` shows jest's open-handle report** (follow-up to learn G47, from a batch that could not name its leak): with `--detectOpenHandles` the first 20 lines of the report are part of the summary, and the "did not exit" line ends with the path of the raw log.
+- **How a subagent waits for a command** (learn R128; in four batches 37 of 748 tool calls failed, about half in one loop of `sleep` then read, then a call of a tool subagents do not have): a new house rule names the one wait command that works, and `orchestrate.md` states the argument shape of `t3_background_wait` (`taskIds`, a list) and of `delegate_task` (provider, model and options inside `target`).
 
 ## 0.5.0 - 2026-11-24
 
