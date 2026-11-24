@@ -37,7 +37,7 @@ bad=0
 for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { echo "bash -n: $f"; bad=1; }; done
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
-node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file and the check receipt)" $?
+node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file, the check receipt and the latest verdict per reviewer)" $?
 node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
 
@@ -310,7 +310,15 @@ grep -q '^  - code-review-and-quality$' "$CLAUDE_HOME/agents/reviewer.md" && [ -
 
 # 8h jt.sh (learn R23): a name filter that matches no test is a red run (a stand-in npx, no test runner)
 mkdir -p "$T/jtbin" "$T/jtrun"
-printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done\nprintf "%%s" "$FAKE_JSON" > "$f"\n' > "$T/jtbin/npx"; chmod +x "$T/jtbin/npx"
+cat > "$T/jtbin/npx" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done
+[ -n "${FAKE_ARGS:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS"
+[ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
+[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+printf "%s" "$FAKE_JSON" > "$f"
+EOF
+chmod +x "$T/jtbin/npx"
 jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
 jskip='{"numTotalTestSuites":1,"numPassedTestSuites":0,"numFailedTestSuites":0,"numPendingTestSuites":1,"numTotalTests":4,"numPassedTests":0,"numFailedTests":0,"numPendingTests":4,"numTodoTests":0,"testResults":[]}'
 jone='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":4,"numPassedTests":1,"numFailedTests":0,"numPendingTests":3,"numTodoTests":0,"testResults":[]}'
@@ -318,6 +326,59 @@ out="$(FAKE_JSON="$jskip" jt a.test.js -t 'x (y)')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: the name filter matched no test'; ok "jt.sh fails a -t run in which every test was skipped, and says why" $?
 out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.test.js >/dev/null; rc2=$?
 [ "$rc1" = 0 ] && ! echo "$out" | grep -q 'name filter' && [ "$rc2" = 0 ]; ok "jt.sh keeps a matching -t run, and an all-skipped run without -t, green" $?
+
+# 8i jt.sh --files-from (learn R109): the test files come from a file; a listed file that did not run is a red run
+printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/jtrun/empty.txt"
+jran() { ( cd "$T/jtrun" && node -e 'const p=require("path");console.log(JSON.stringify({numTotalTestSuites:2,numPassedTestSuites:2,numFailedTestSuites:0,numPendingTestSuites:0,numTotalTests:2,numPassedTests:2,numFailedTests:0,numPendingTests:0,numTodoTests:0,testResults:process.argv.slice(1).map(f=>({name:p.resolve(f),status:"passed",assertionResults:[]}))}))' "$@" ); }
+FAKE_JSON="$(jran a.test.js sub/b.test.js)" FAKE_ARGS="$T/jt.args" jt --files-from list.txt >/dev/null; rc=$?
+[ "$rc" = 0 ] && grep -q '^--filter=.*jt-filter\.js$' "$T/jt.args" && ! grep -q 'files-from\|list\.txt' "$T/jt.args"; ok "jt.sh --files-from hands the runner a filter module instead of the file names" $?
+out="$(FAKE_JSON="$(jran a.test.js)" jt --files-from=list.txt)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^jt: 1 of 2 listed test files did not run .*: sub/b.test.js$'; ok "jt.sh fails a --files-from run in which a listed file did not run, and names it" $?
+jt --files-from empty.txt >/dev/null; rc1=$?; jt --files-from missing.txt >/dev/null; rc2=$?; jt --files-from >/dev/null; rc3=$?
+[ "$rc1" = 2 ] && [ "$rc2" = 2 ] && [ "$rc3" = 2 ]; ok "jt.sh refuses an empty, a missing and an unnamed --files-from list" $?
+out="$(cd "$T/jtrun" && JT_FILES_FROM=list.txt node -e 'const p=require("path");require(process.argv[1])(["a.test.js","c.test.js","sub/b.test.js"].map(f=>p.resolve(f))).then(r=>console.log(r.filtered.map(f=>p.basename(f)).join(",")))' "$CLAUDE_HOME/gate/jt-filter.js")"
+[ "$out" = "a.test.js,b.test.js" ]; ok "jt-filter keeps the listed files of the paths the runner found" $?
+
+# 8j jt.sh with TESTDECK_NO_CACHE=1 (learn G44, R96): an identical run in progress is joined, a stored result is not read
+# (a stand-in broker on its own port: the queue grants at once, the cache routes answer like the real ones)
+cat > "$T/broker.js" <<'EOF'
+const http = require('http');
+const res = new Map(), run = new Set();
+http.createServer((q, s) => {
+  let b = '';
+  q.on('data', (d) => { b += d; });
+  q.on('end', () => {
+    let j = {};
+    try { j = JSON.parse(b || '{}'); } catch { s.statusCode = 400; return s.end(); }
+    const k = j.key;
+    const hit = () => (res.has(k) ? `hit ${res.get(k).code} ${Math.floor((Date.now() - res.get(k).at) / 1000)}\n${res.get(k).sum}` : '');
+    if (q.url === '/acquire') return s.end('{"status":"granted","ticket":1,"workers":2}');
+    if (q.url === '/cache/lookup') return s.end(hit() || (run.has(k) ? 'running' : (run.add(k), 'miss')));
+    if (q.url === '/cache/wait') {
+      const t = Date.now();
+      const poll = () => { const h = hit(); if (h) return s.end(h); if (!run.has(k)) return s.end('gone'); if (Date.now() - t > 20000) return s.end('running'); setTimeout(poll, 100); };
+      return poll();
+    }
+    if (q.url === '/cache/store') { if (j.summary != null) res.set(k, { code: j.exit_code, sum: j.summary, at: Date.now() }); run.delete(k); return s.end('{"status":"ok"}'); }
+    if (['/heartbeat', '/started', '/release'].includes(q.url)) return s.end('{}');
+    s.statusCode = 404; s.end();
+  });
+}).listen(0, '127.0.0.1', function () { console.log(this.address().port); });
+EOF
+node "$T/broker.js" > "$T/broker.port" 2>/dev/null & bpid=$!
+for n in $(seq 1 50); do [ -s "$T/broker.port" ] && break; sleep 0.2; done
+bport="$(tr -d '\r\n' < "$T/broker.port")"
+jtd() { ( cd "$T/cr" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$bport" TESTDECK_REQUESTER=selftest TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jone" FAKE_COUNT="$T/jt.count" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
+FAKE_SLEEP=8 TESTDECK_NO_CACHE=1 jtd a.test.js > "$T/jt.first" & jpid=$!
+for n in $(seq 1 150); do [ -s "$T/jt.count" ] && break; sleep 0.2; done
+out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; rc=$?; wait "$jpid"
+[ "$rc" = 0 ] && echo "$out" | grep -q '^jt: (joined an identical run)$' && echo "$out" | grep -q '^Tests:' && grep -q '^Tests:' "$T/jt.first" && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 1 ]; ok "jt.sh: a second identical no-cache run joins the first, and the runner starts once" $?
+out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; n2="$(wc -l < "$T/jt.count" | tr -d ' ')"; out2="$(jtd a.test.js)"
+! echo "$out" | grep -q 'cached\|joined' && [ "$n2" = 2 ] && echo "$out2" | grep -q '^jt: (cached ' && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 2 ]; ok "jt.sh: a no-cache run does not read the stored result, and stores its own for later cached runs" $?
+kill "$bpid" 2>/dev/null
+
+# 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
+! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"

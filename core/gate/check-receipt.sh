@@ -4,6 +4,7 @@
 #   bash ~/.claude/gate/check-receipt.sh [--dry-run] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
+# A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
 # Each command is one bash command line, run from the top of the worktree; its output passes through unchanged.
 # The script does not pick the commands: the caller names the proof suites and type checks (orchestrate.md, step 4).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe

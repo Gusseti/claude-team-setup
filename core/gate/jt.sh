@@ -4,11 +4,25 @@
 #   bash ~/.claude/gate/jt.sh [--rdb] [--full] <jest args...>
 #   --rdb   run through rdb-lock.sh (real-DB lane lock); same summary
 #   --full  also print the raw jest output (only when the summary is not enough)
+#   --files-from <file>  the test files come from a file, one path per line (relative to this directory or absolute;
+#           empty lines and lines that start with # are skipped): for a list too long for one command line (learn R109).
+#           A listed file that did not run fails the run.
 # Output: one line per failing test "FAIL <file> > <test>: <first error line>" (max 30), suites that failed to run,
 # then jest-style "Tests:" and "Test Suites:" lines. The raw log path is printed for drill-down with grep/sed.
 # Exit code: jest's; 1 also when a green run logged after its tests were done (late-log.sh) or when a name filter
-# (-t) matched no test.
+# (-t) matched no test, or when a file of --files-from did not run.
 set -u
+JT_LIST=""; _jt_prev=""
+for _a in "$@"; do
+  case "$_a" in --files-from=*) JT_LIST="${_a#--files-from=}";; esac
+  [ "$_jt_prev" = --files-from ] && JT_LIST="$_a"
+  _jt_prev="$_a"
+done
+case " $* " in *" --files-from "*|*" --files-from="*)
+  if ! grep -q '^[[:space:]]*[^#[:space:]]' "$JT_LIST" 2>/dev/null; then
+    echo "jt: refused: the file of --files-from ('$JT_LIST') is missing or names no test file" >&2; exit 2
+  fi ;;
+esac
 # Refuse a run with no test path or pattern: it would run the whole suite (2600+ files) in a slot.
 # The full suite belongs to gate.sh; JT_ALLOW_ALL=1 overrides for a deliberate whole-suite run (owner rule 2026-11-17).
 if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
@@ -17,6 +31,8 @@ if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
     if [ -n "$_jt_skip" ]; then _jt_skip=""; continue; fi
     case "$_a" in
       --rdb|--full) ;;
+      --files-from=*) _jt_has_target=1 ;;
+      --files-from) _jt_has_target=1; _jt_skip=1 ;;
       --config|-c|--rootDir|--selectProjects|--projects|--maxWorkers|-w|--testTimeout|--reporters|-t|--testNamePattern) _jt_skip=1 ;;
       -*) ;;
       *) _jt_has_target=1 ;;
@@ -35,7 +51,14 @@ fi
 # down broker or no testdeck-client.sh, jt.sh runs exactly as before. Inside a gate: no cache, no failed-first,
 # no requeue. The tag lines ("jt: ...") only follow the summary.
 JT_NESTED="${GATE_EXCL_HELD:-}${JT_SLOT_HELD:-}"
-[ -z "$JT_NESTED" ] && JT_CACHE_KEY=""
+[ -z "$JT_NESTED" ] && { JT_CACHE_KEY=""; JT_CACHE_MARK=""; }
+# _jt_store [exit code] [summary file]: stores the result under the cache key (without arguments it only gives up the
+# claim), then gives up the claim of a no-cache run. A no-op without a key.
+_jt_store() {
+  [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY" "$@"
+  [ -n "${JT_CACHE_MARK:-}" ] && td_cache_store "$JT_CACHE_MARK"
+  return 0
+}
 # _jt_hit <answer> <tag>: prints a stored summary and its tag line, then exits with the stored exit code.
 _jt_hit() {
   local head=${1%%$'\n'*} st code age
@@ -52,10 +75,34 @@ _jt_hit() {
 }
 # 1. Result cache and dedupe, before the slot: a hit or a joined identical run needs no slot. A miss makes this
 # run the key's owner; the run that executes jest (this one, or the nested one on the --rdb path) stores it.
-if [ -z "$JT_NESTED${TESTDECK_DISABLE:-}${TESTDECK_NO_CACHE:-}" ] && declare -F td_cache_key >/dev/null; then
-  case " $* " in *" --full "*) ;; *) JT_CACHE_KEY=$(td_cache_key "$@") || JT_CACHE_KEY="";; esac
+if [ -z "$JT_NESTED${TESTDECK_DISABLE:-}" ] && declare -F td_cache_key >/dev/null; then
+  # The key holds the content of a --files-from list, not only its path.
+  case " $* " in *" --full "*) ;; *) JT_CACHE_KEY=$(td_cache_key "$@" ${JT_LIST:+"list:$(sha1sum < "$JT_LIST")"}) || JT_CACHE_KEY="";; esac
 fi
-if [ -z "$JT_NESTED" ] && [ -n "$JT_CACHE_KEY" ]; then
+if [ -z "$JT_NESTED" ] && [ -n "$JT_CACHE_KEY" ] && [ -n "${TESTDECK_NO_CACHE:-}" ]; then
+  # TESTDECK_NO_CACHE=1 (learn G44, R96): no stored result is read, but an identical run in progress is still joined,
+  # so a failure or race proof that is asked for twice runs once. The broker answers a stored result before it looks
+  # at claims, so these runs claim a key of their own that never holds a result. The owner stores under the plain
+  # key, and a joined run takes that result only when it is younger than its own wait.
+  JT_T0=$(date +%s); JT_MARK="$JT_CACHE_KEY-fresh"; JT_SAID=""
+  while :; do
+    JT_ANS=$(td_cache_lookup "$JT_MARK")
+    case "${JT_ANS%%[ $'\n']*}" in
+      miss) export JT_CACHE_KEY JT_CACHE_MARK="$JT_MARK"; break;;
+      running) ;;
+      *) JT_CACHE_KEY=""; break;;
+    esac
+    [ -z "$JT_SAID" ] && { echo "jt: an identical run is in progress; joining it" >&2; JT_SAID=1; }
+    while [ "$(td_cache_wait "$JT_MARK")" = running ]; do :; done
+    JT_ANS=$(td_cache_lookup "$JT_CACHE_KEY")
+    read -r _jt_st _jt_code _jt_age <<<"${JT_ANS%%$'\n'*}"
+    case "$_jt_st" in
+      hit) [ "${_jt_age:-999999}" -le $(( $(date +%s) - JT_T0 )) ] && _jt_hit "$JT_ANS" "joined an identical run";;
+      miss) td_cache_store "$JT_CACHE_KEY";; # that lookup claimed the plain key: give it back, then claim our own
+    esac
+  done
+fi
+if [ -z "$JT_NESTED" ] && [ -n "$JT_CACHE_KEY" ] && [ -z "${TESTDECK_NO_CACHE:-}" ]; then
   JT_ANS=$(td_cache_lookup "$JT_CACHE_KEY")
   JT_SAID=""
   while [ "${JT_ANS%%[ $'\n']*}" = running ]; do
@@ -100,7 +147,7 @@ if [ "${1:-}" = "--rdb" ]; then
     _jt_requeue "$JT_RC" || break
   done
   # Gives up the claim when the nested run did not store a result (a no-op when it did).
-  [ -n "$JT_CACHE_KEY" ] && td_cache_store "$JT_CACHE_KEY"
+  _jt_store
   # 75: the nested run was stopped for low RAM and printed no summary.
   [ "$JT_RC" -eq 75 ] && echo "jt: stopped by the Testdeck RAM guard and not rerun (exit 75); no test result"
   exit $JT_RC
@@ -108,6 +155,19 @@ fi
 
 FULL=0
 if [ "${1:-}" = "--full" ]; then FULL=1; shift; fi
+# --files-from: jest gets no file arguments; jt-filter.js keeps the listed files of everything jest finds.
+JT_FILTER=""
+if [ -n "$JT_LIST" ]; then
+  _jt_args=(); _jt_skip=""
+  for _a in "$@"; do
+    if [ -n "$_jt_skip" ]; then _jt_skip=""; continue; fi
+    case "$_a" in --files-from) _jt_skip=1;; --files-from=*) ;; *) _jt_args+=("$_a");; esac
+  done
+  JT_FILTER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jt-filter.js"
+  export JT_FILES_FROM="$JT_LIST"
+  if command -v cygpath >/dev/null 2>&1; then JT_FILTER=$(cygpath -w "$JT_FILTER"); JT_FILES_FROM=$(cygpath -w "$JT_LIST"); fi
+  set -- --filter="$JT_FILTER" "${_jt_args[@]}"
+fi
 case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *) set -- --maxWorkers="${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}" "$@";; esac
 echo "jt: --maxWorkers=${JT_WORKERS:-caller}" >&2
 
@@ -151,7 +211,7 @@ if [ ! -s "$JSON" ]; then
   echo "jt: jest wrote no JSON result (exit $CODE). Last 20 log lines:"
   tail -n 20 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
   echo "jt: full log $LOG"
-  [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY"
+  _jt_store
   exit "$CODE"
 fi
 
@@ -167,6 +227,10 @@ case " $* " in *" -t "*|*" -t="*|*" --testNamePattern"*)
     [ "$CODE" -eq 0 ] && CODE=1
   fi ;;
 esac
+
+# learn R109: a file of --files-from that did not run (no such file, or not a test of this config) is a red run.
+NOTRUN=""
+if [ -n "$JT_FILTER" ]; then NOTRUN="$(node "$JT_FILTER" --not-run "$JSONP")" || { [ "$CODE" -eq 0 ] && CODE=1; }; fi
 
 {
 JT_JSON="$JSONP" node -e '
@@ -195,6 +259,7 @@ if grep -q '"numTotalTestSuites":0' "$JSON"; then
 fi
 [ -n "$LATE" ] && echo "$LATE"
 [ -n "$NOMATCH" ] && echo "$NOMATCH"
+[ -n "$NOTRUN" ] && echo "$NOTRUN"
 [ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
 } | tee "$DIR/summary.txt"
 
@@ -254,7 +319,7 @@ _jt_after() {
       td_known_red_add "${still[@]}"
     fi
   fi
-  [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY" "$CODE" "$DIR/summary.txt"
+  _jt_store "$CODE" "$DIR/summary.txt"
   return 0
 }
 [ -n "${TD_TICKET:-}" ] && declare -F td_flaky_list >/dev/null && _jt_after "$@"
