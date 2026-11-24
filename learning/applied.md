@@ -141,6 +141,13 @@ Scripts and guards of the same round:
 
 Marked `Weekly:` instead of applied: the second half of G48 (a start command per lane that the lock script runs).
 
+## Applied on 2026-11-24, eighth round (automatic; rows sent by the Master after B346)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R123 | B346 | A flake nobody has reproduced is not a batch item next to a critical issue. It gets a capture-only item: the builder adds the capture, the issue stays open, and it closes on the first capture that names the cause or after the number of green runs the item states. Placed in `briefs.md`, not `SKILL.md` (21 bytes free there). | `core/skills/master-dispatch/briefs.md` ("Lines by kind of work") | 00efe0c |
+| R125 | B337, B338, B346 | The duplicate-logic point of the Builder self-check is widened, not doubled: point (7) already named a second copy of a predicate, guard or helper that is edited or comes from another file. It now also covers new code, the same file, statements, serialisers and responders, the folder of the touched files, and asks for the copy and the reason in the PR body. | `core/commands/orchestrate.md` Builder self-check (7) | ec55f2e |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
