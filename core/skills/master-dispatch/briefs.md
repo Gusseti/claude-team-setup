@@ -15,4 +15,5 @@ Read this file before you write a batch or sweep brief (`SKILL.md`, Dispatch ste
 
 Add the lines of every kind that fits the batch.
 
+- **A rewritten doc paragraph.** "Every sentence of a paragraph you touch, kept or new, gets a row with the file and line of the code that does the thing (never a comment or a description string). Count the sentences against the rows before the push. A grep behind 'nothing', 'no', 'only', 'every' or 'all' covers the whole repository, the test folder included, and the row states the scope searched." The reviewer brief says: "check what a sentence says; a false statement is blocking" (learn S26, S27, S28).
 - **Every batch.** "Nothing is dropped as low value: every finding you do not fix is a line in your nits comment, and your report links that comment" (learn B305).
