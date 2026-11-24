@@ -172,7 +172,7 @@ Scripts and guards of the same round:
 | # | From | What | Where | Commit |
 |---|---|---|---|---|
 | R129 | B351 | A fix of a test that depends on the clock greps its test folder for `new Date(` and `Date.now(` and pins every file that reads the live clock, or lists the files left. | `core/commands/orchestrate.md` Builder self-check (15), `core/agents/tester.md` | fa44aa6 |
-| R130 | B351 | A date or clock helper that is written or changed runs over a sweep of instants before the first push (every hour over two years, both clock-change days), and the PR body gives the count of bad slots. Extends the scanner and codemod point (R106). | `core/commands/orchestrate.md` Builder self-check (9) | fa44aa6 |
+| R130 | B351 | A date or clock helper that is written or changed runs over a sweep of instants before the first push (every hour over two years, both clock-change days), and the PR body gives the count of bad slots. Extends the scanner and codemod point (R106). | `core/commands/orchestrate.md` Builder self-check (9) | d655713 |
 
 Not applied: R131 (marked `Weekly:` by the Master).
 
