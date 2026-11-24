@@ -88,6 +88,6 @@ Never push or merge to a branch that deploys production (tagging counts) without
 
 ## Lessons
 
-- **Escape becomes a guard (owner rule 2026-11-20).** A bug fix also adds the test, lint rule or ratchet that would have caught it, failing before the fix. When the bug escaped from an earlier batch, say in the PR body which guard was missing.
+- **Escape becomes a guard (owner rule 2026-11-20).** A bug fix also adds the test, lint rule or ratchet that would have caught it, failing before the fix. When the bug escaped from an earlier batch, say in the PR body which guard was missing. The PR body of a bug fix states the cause as proven (with the reproduction) or not proven; not proven leaves one tracked line on what to capture at the next hit (learn B310).
 - **Codemods in the repo (learn B179).** A batch that converts files by script (export= to ESM, typing sweeps) commits it with a dry-run flag in the repository (the overlay names the folder), never in scratch, so the next slice of the umbrella issue reuses it.
 - **Flake proof (learn B200).** A flake fix proves itself by running the flaky file 3x alone and its area once, never every neighbouring suite 3x (B200: 60 jest runs vs median 26.5).
