@@ -23,6 +23,10 @@ CACHE="$TEAM_TMP_DIR/jest-cache-gate"
 OUT="$TEAM_TMP_DIR/gate-out"
 mkdir -p "$OUT" "$CACHE"
 
+# learn G32: a jest log with "Cannot log after tests are done" fails its lane (late-log.sh prints the place).
+LATE_LOG="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/late-log.sh"
+late_log() { bash "$LATE_LOG" "$1"; }
+
 need_wt() {
   [ -d "$WT/tests" ] || { echo "GATE-SETUP: worktree missing. Create it once (see ~/.claude/gate/README.md)."; exit 3; }
 }
@@ -117,6 +121,7 @@ case "${1:-}" in
       for(const t of bad){const m=(t.assertionResults.find(a=>a.status==="failed")||{}).failureMessages;
         console.log(" - "+t.name.split(/tests[\\/]/).pop()+": "+String((m&&m[0])||t.message||"").split("\n")[0].slice(0,200));}
     ' "$OUT/jest.json" || { echo "FAIL: jest produced no result; see $OUT/jest.log"; tail -20 "$OUT/jest.log"; exit 1; }
+    late_log "$OUT/jest.log" || exit 1
     ;;
   full-jest)
     # Hold lane A of the machine-wide real-DB lock for the whole run (owner fix 2026-11-13: the gate used to share
@@ -137,6 +142,7 @@ case "${1:-}" in
       npx jest --ci --no-coverage --maxWorkers=${GATE_WORKERS:-${TD_WORKERS:-4}} --workerIdleMemoryLimit=512MB --shard="${2:-1/1}" --cacheDirectory="$CACHE" >"$OUT/full-${2////of}.log" 2>&1; rc=$?
     [ "$rc" -eq 124 ] && echo "FAIL: jest timed out after ${GATE_JEST_TIMEOUT:-2700}s (hang)"
     if grep -a -q "ran out of memory" "$OUT/full-${2////of}.log"; then rc=1; echo "FAIL: a jest worker ran out of memory:"; grep -a "ran out of memory" "$OUT/full-${2////of}.log" | head -5; fi
+    late_log "$OUT/full-${2////of}.log" || rc=1
     # The real-database harness has its own tests and config (template lock, reaper, smoke); run them after the main
     # suite so the lock test is not starved by full parallel load.
     if [ "$rc" -eq 0 ] && [ -f jest.harness.config.js ]; then
@@ -216,6 +222,7 @@ tests/x
       fi
     fi
     grep -a -E "^(Tests|Test Suites):" "$OUT/scoped.log" | head -3
+    late_log "$OUT/scoped.log" || rc=1
     [ $rc -eq 0 ] && echo "PASS: scoped jest" || { echo "FAIL: scoped jest"; grep -a -E "^FAIL |●.*›" "$OUT/scoped-rerun.log" "$OUT/scoped.log" 2>/dev/null | sort -u | head -30; exit 1; }
     ;;
   auto)

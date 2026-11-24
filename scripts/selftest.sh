@@ -281,6 +281,14 @@ echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; r
 crg checkout -q -- a.txt; FAKE_PR_HEAD="$crh" cr 7 'echo changed > a.txt' >/dev/null; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt gives no receipt when the check changed a tracked file" $?
 
+# 8d late-log.sh (learn G32): a jest log with "Cannot log after tests are done" fails, and the place is printed
+printf 'PASS a.test.ts\nTests: 2 passed, 2 total\n' > "$T/clean.log"
+printf 'PASS a.test.ts\n\n  \033[1m●  Cannot log after tests are done. Did you forget to wait for something async in your test?\033[22m\n    Attempted to log "mail sent".\n\n      at console.log (node_modules/@jest/console/build/index.js:311:10)\n      at sendMail (../server/src/mail/send.ts:42:13)\n      at Object.<anonymous> (mail/outbox.test.ts:88:5)\n' > "$T/late.log"
+bash "$CLAUDE_HOME/gate/late-log.sh" "$T/clean.log" >/dev/null && bash "$CLAUDE_HOME/gate/late-log.sh" "$T/missing.log" >/dev/null; ok "late-log passes a clean log and a missing one" $?
+out="$(bash "$CLAUDE_HOME/gate/late-log.sh" "$T/late.log")"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^FAIL: a test logged after it was done' && echo "$out" | grep -q 'mail/outbox.test.ts:88' && ! echo "$out" | grep -q node_modules; ok "late-log fails the log and names the test file, without the node_modules frames" $?
+grep -q 'late-log.sh' "$CLAUDE_HOME/gate/jt.sh" && [ "$(grep -c 'late_log "' "$CLAUDE_HOME/gate/gate.sh")" = 3 ]; ok "jt.sh and the three jest lanes of gate.sh call late-log" $?
+
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 32768 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 32768 bytes, SKILL.md ($src2) at most 16384 bytes" $?

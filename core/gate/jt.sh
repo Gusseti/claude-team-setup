@@ -154,6 +154,9 @@ if [ ! -s "$JSON" ]; then
   exit "$CODE"
 fi
 
+# learn G32: a log line after the tests are done fails the run (jest itself keeps such a run green).
+LATE="$(bash "$(dirname "${BASH_SOURCE[0]}")/late-log.sh" "$LOG")" || { [ "$CODE" -eq 0 ] && CODE=1; }
+
 {
 JT_JSON="$JSONP" node -e '
 const fs = require("fs"), path = require("path");
@@ -179,6 +182,7 @@ console.log(`Tests:       ${n(r.numFailedTests, "failed")}${n(r.numPendingTests 
 if grep -q '"numTotalTestSuites":0' "$JSON"; then
   echo "jt: no suites ran. Last 5 log lines:"; tail -n 5 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
 fi
+[ -n "$LATE" ] && echo "$LATE"
 [ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
 } | tee "$DIR/summary.txt"
 
