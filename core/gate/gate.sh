@@ -144,9 +144,11 @@ case "${1:-}" in
     if grep -a -q "ran out of memory" "$OUT/full-${2////of}.log"; then rc=1; echo "FAIL: a jest worker ran out of memory:"; grep -a "ran out of memory" "$OUT/full-${2////of}.log" | head -5; fi
     late_log "$OUT/full-${2////of}.log" || rc=1
     # The real-database harness has its own tests and config (template lock, reaper, smoke); run them after the main
-    # suite so the lock test is not starved by full parallel load.
-    if [ "$rc" -eq 0 ] && [ -f jest.harness.config.js ]; then
-      node node_modules/jest/bin/jest.js -c jest.harness.config.js --ci --runInBand >"$OUT/harness.log" 2>&1 || { rc=1; echo "FAIL: real-db harness tests (see $OUT/harness.log)"; grep -E "^(Tests|FAIL)|●" "$OUT/harness.log" | head -10; }
+    # suite so the lock test is not starved by full parallel load. They run after a red main suite too (learn G38): a
+    # harness red hidden behind any other red sat unseen on the integration branch for hours. Both results are printed.
+    if [ -f jest.harness.config.js ]; then
+      if node node_modules/jest/bin/jest.js -c jest.harness.config.js --ci --runInBand >"$OUT/harness.log" 2>&1; then echo "PASS: real-db harness tests"
+      else rc=1; echo "FAIL: real-db harness tests (see $OUT/harness.log)"; grep -E "^(Tests|FAIL)|●" "$OUT/harness.log" | head -10; fi
     fi
     grep -E "^(Tests|Test Suites):|^FAIL " "$OUT/full-${2////of}.log" | sort -u | head -40
     [ $rc -eq 0 ] && echo "PASS: shard ${2:-1/1}" || { echo "FAIL: shard ${2:-1/1}"; exit 1; }
