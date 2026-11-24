@@ -69,6 +69,7 @@ The full text and evidence of each row is in the history of `learning/proposals-
 | R75, R76 | S35 | A PR of docs and release-note fragments only runs no jest suite; a sweep report names the sections or lines of the small-problems issue it did not open. | `briefs.md` | 3a7acdf |
 | R87, R91 | B326, B328 | A codemod batch gets a 120-minute box and its output is reviewed as a dry-run diff before it is applied; a batch stops and reports when a second fix round on a hand-written parser, tokenizer or scanner starts; the nudge also fires 2 boxes after the claim; a drain names a hard stop time (owner decision). | `briefs.md`, `orchestrate.md` step 6, `SKILL.md` learn rule (2) | 2a48e68 |
 | R83 | B327 learn step | The nit ledger stays a pure table: guard lines go into the learn report only. | `learn.md` step 6b and weekly step 4b | 32668fa |
+| R23 | B275, project nits issue comment 7118912898 | `jt.sh ... -t <name>` printed the whole suite as skipped and exited 0. Reproduced on a throwaway test file: nothing is lost on the way to the test runner; `-t` is a regular expression on the full test name, so a name with `( ) [ ]` matches no test. A `-t` run in which no test ran is now red and prints the reason (backslash before the special characters, or a plain part of the name). | `core/gate/jt.sh`, `core/gate/README.md`, two selftest checks | 48176c4 |
 
 Guards applied in the same round:
 
