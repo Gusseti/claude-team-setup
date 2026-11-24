@@ -61,3 +61,7 @@ Backups of the pre-queue scripts: `rdb-lock.sh.bak-2026-11-17`, `jt.sh.bak-2026-
 - `learn-metrics.mjs`: new fields `ratchetLaneRuns` and `ratchetLaneMin` (jest runs naming the `meta` or `scripts` folder or a golden, error-mapping or characterization file; an upper bound because mixed runs count whole). First numbers: B272 8 runs 13 min, B269 9 runs 5 min, B273 2 runs under 1 min, S20 1 run 1 min.
 - Release preflight: in the repo, not here (`scripts/release.mjs` runs `server/scripts/migration-preflight.js` and `--write` refuses on an unjudged REVIEW; PR #3036).
 Backups: `slots.sh.bak-2026-11-24`, `gate.sh.bak-2026-11-24`, `learn-metrics.mjs.bak-2026-11-24`.
+
+### Merge guard (learn proposal G9, 2026-11-24)
+
+`~/.claude/hooks/merge-guard.js` is a PreToolUse hook (Bash and the T3 tool `pull_request_merge`). It refuses a PR merge in the guarded repository (`TEAM_GH_REPO` in `~/.claude/gate/team-setup.env`, or `MERGE_GUARD_REPOS`) unless a review verdict comment approves the PR head. A clean merge of the base branch on top of an approved commit passes; a commit with changes of its own needs a delta review. A PR that needs no review passes with the comment `No-review (head <sha>): <reason>`. Check a PR by hand: `node ~/.claude/hooks/merge-guard.js --check <n> <owner/repo>`. Self-check: `node ~/.claude/hooks/merge-guard.selftest.js`. The source of record is the repository `Gusseti/claude-team-setup` (`hooks/`).
