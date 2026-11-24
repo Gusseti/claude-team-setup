@@ -19,6 +19,7 @@
 - **`jt.sh -t <name>` with no matching test is red** (learn R23). **Behaviour change:** `-t` is a regular expression on the full test name; a name with `( ) [ ]` matched no test, every test was skipped and the run was green. Such a run now exits 1 and prints the reason. An all-skipped run without `-t` stays green.
 - Three new open rows from the project's small-problems issue: G37 (the result cache printed a stale pass; not reproduced yet), G38 (the gate hides a red harness step behind another red), R93 (failure proofs set `TESTDECK_NO_CACHE=1`).
 - **Two rules approved by the owner** (2026-11-24, R107 and R110): after a commit that only merges the integration branch, only the importing suites and the type check run again; a batch with an open owner question about a switch may merge into the integration branch with the recommended choice and says so in line one of its report.
+- **Size cap of `orchestrate.md` raised again, from 32768 to 36864 bytes** (owner, 2026-11-24), to make room for the fifth round of rule rows. The owner chose the higher cap over a file of its own for the Builder self-check.
 
 ## 0.5.0 - 2026-11-24
 

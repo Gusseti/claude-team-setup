@@ -321,9 +321,9 @@ out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.te
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
-[ "$src1" -le 32768 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 32768 bytes, SKILL.md ($src2) at most 16384 bytes" $?
+[ "$src1" -le 36864 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 36864 bytes, SKILL.md ($src2) at most 16384 bytes" $?
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
-[ "$sz1" -le 32768 ]; ok "orchestrate.md at most 32768 bytes ($sz1)" $?
+[ "$sz1" -le 36864 ]; ok "orchestrate.md at most 36864 bytes ($sz1)" $?
 [ "$sz2" -le 16384 ]; ok "master-dispatch/SKILL.md at most 16384 bytes ($sz2)" $?
 
 if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; orchestrate.md=$sz1 B, SKILL.md=$sz2 B)"; else echo "selftest: FAIL ($failed of $total checks failed)"; exit 1; fi

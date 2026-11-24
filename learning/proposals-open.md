@@ -2,7 +2,7 @@
 
 Learning points that change this repository (rule files, agents, skills, gate scripts, hooks, installer) and have NOT been applied. The owner decides; nothing here is applied without the owner's word. Procedure: `learning/README.md`. Each learn step appends its new SETUP proposals here (or to `setup-proposals-open.md` in the project's reports folder when `TEAM_SETUP_REPO` is unset). A row leaves this file only when it is applied (it moves to `learning/applied.md` with the commit) or rejected (it moves to the "Rejected" section there).
 
-Size limits to keep in mind: `core/commands/orchestrate.md` at most 32768 bytes (raised from 28672 on 2026-11-24, owner) and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes (`wc -c`); a new line in either must shorten another one.
+Size limits to keep in mind: `core/commands/orchestrate.md` at most 36864 bytes (raised from 28672 to 32768 and then to 36864 on 2026-11-24, owner) and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes (`wc -c`); a new line in either must shorten another one.
 
 Migrated on 2026-11-24 from the first project's local list: rows R1 to R18 and G1 to G11 that were open. Project names, issue numbers and project file paths are reworded; the batch ids and the evidence are kept. R3, R6, R9 and the guards G1, G2, G4 to G8 and G10 are PROJECT proposals and went to that project. R19 and R20 were applied (see `learning/applied.md`).
 
