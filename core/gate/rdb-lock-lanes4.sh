@@ -166,6 +166,15 @@ while :; do
   fi
   if [ "$announced" -eq 0 ]; then
     echo "rdb-lock: waiting for a free lane (A pid $(cat "${LOCKS[0]}/pid" 2>/dev/null): $(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
+    # learn G48: a configured lane whose servers do not answer is skipped without a word otherwise (after a reboot only
+    # lane A ran for 34 hours and every run shared it). One line per waiting run names those lanes.
+    down=""
+    if [ -z "$FORCE" ]; then
+      for i in 1 2 3; do
+        [ "$i" -lt "$LANES" ] && ! lane_up "$i" && down="$down${down:+, }lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}, Redis :${RPORTS[$i]})"
+      done
+    fi
+    [ -n "$down" ] && echo "rdb-lock: not in use, its MySQL $LANE_VERSION or its Redis does not answer: $down. Start it and waiting runs take it." >&2
     announced=1
   fi
   sleep 5

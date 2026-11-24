@@ -387,6 +387,15 @@ out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="${jhung/\"success\":true/\"succes
 out="$(FAKE_JSON="$jhung" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'did not exit'; ok "jt.sh: a runner that exits by itself gets no such line" $?
 
+# 8m rdb-lock (learn G48): a run that waits names the configured lanes whose servers do not answer (the lane script
+# is called directly, so no queue slot is taken; lane A is held by this shell, the other ports are closed)
+mkdir -p "$T/locks/.rdb-lock"; echo $$ > "$T/locks/.rdb-lock/pid"
+out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 75 ] && echo "$out" | grep -q '^rdb-lock: not in use, .*: lane B (MySQL :59613, Redis :59614), lane C (MySQL :59615, Redis :59616), lane D (MySQL :59617, Redis :59618)\. '; ok "rdb-lock names the lanes that do not answer when a run has to wait" $?
+out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LANES=1 RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"
+echo "$out" | grep -q 'waiting for a free lane' && ! echo "$out" | grep -q 'not in use'; ok "rdb-lock: lanes switched off with RDB_LANES are not reported" $?
+rm -rf "$T/locks"
+
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
 
