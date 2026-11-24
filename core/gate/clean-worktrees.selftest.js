@@ -16,11 +16,11 @@ const origin = path.join(root, 'origin.git');
 const repo = path.join(root, 'repo');
 const wt = (name) => path.join(repo, '.claude', 'worktrees', name);
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', ...args], { cwd, stdio: 'pipe' }).toString();
-const run = (apply) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...(apply ? ['-Apply'] : [])], {
-  cwd: repo,
+const run = (apply, from) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...(apply ? ['-Apply'] : [])], {
+  cwd: from || repo,
   stdio: 'pipe',
   // No machine file: the keys come from the environment. A stand-in gh keeps the run offline.
-  env: { ...process.env, GATE_REPO: repo, TEAM_SETUP_ENV: path.join(root, 'none.env'), TEAM_SHARED_INSTALL_WORKTREE: 'wshared', TEAM_GATE_WORKTREE: '', TEAM_WORKTREES_DIR: '', TEAM_INTEGRATION_BRANCH: 'staging', PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` },
+  env: { ...process.env, GATE_REPO: from ? '' : repo, TEAM_SETUP_ENV: path.join(root, 'none.env'), TEAM_SHARED_INSTALL_WORKTREE: 'wshared', TEAM_GATE_WORKTREE: '', TEAM_WORKTREES_DIR: '', TEAM_INTEGRATION_BRANCH: 'staging', PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` },
 }).toString();
 
 let held;
@@ -67,6 +67,11 @@ try {
   assert.ok(!/wshared/.test(out.replace(/shared install[^\n]*/g, '')), 'the shared-install worktree is never a candidate');
   assert.ok(fs.existsSync(wt('wfree')), 'a dry run leaves every folder (the probe renames back)');
   assert.ok(!fs.existsSync(`${wt('wfree')}.probe`));
+
+  // Started inside a linked worktree and without GATE_REPO, the script finds the main checkout through git's common dir.
+  out = run(false, wt('wcode'));
+  assert.match(out, /WOULD REMOVE wfree /, 'a run from inside a worktree resolves the main repository');
+  assert.match(out, /wlocked SKIPPED \(locked\)/);
 
   // Apply: removed ones are gone whole; skipped ones keep every file and the junction.
   out = run(true);

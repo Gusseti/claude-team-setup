@@ -13,6 +13,8 @@ Real-database test runs create throwaway databases on a local MySQL and use a lo
 
 The ports are the machine key `TEAM_RDB_LANES` (four `<mysql>:<redis>` pairs); the name of the test database on each lane is the project key `TEAM_RDB_DB_NAME`.
 
+Two variables of `rdb-lock.sh` pick a lane by hand: `RDB_FORCE_LANE=B` pins a run to one lane, and `RDB_LANE_VERSION` (default `8.4`) is the MySQL version a lane B to D server must answer with before a run takes it, so a server of another version on a lane port is not taken by ordinary runs. Project docs link this file and name these two variables: tell the projects before the path or a name changes.
+
 ## Set up one lane
 
 Any install works (native, portable zip, container). With a portable MySQL 8.4 zip:
