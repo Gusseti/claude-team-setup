@@ -63,10 +63,10 @@ X
 # a machine that has only the old machine file: every key keeps working, derived values and new defaults are filled in
 export TEAM_SETUP_ENV="$TW/old.env"
 same_cfg "old machine file alone: every key resolves as before" "C:/old/repo|old/repo|staging|wShared|wGate|7|3308:6380 3309:6381 3310:6382 3311:6383|" "$T/plain" TEAM_REPO TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_SHARED_INSTALL_WORKTREE TEAM_GATE_WORKTREE TEAM_NITS_ISSUE TEAM_RDB_LANES
-[ "$(cfg_sh "$T/plain" TEAM_RDB_A_MYSQL TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_CLAIM_LABEL TEAM_RDB_DB_NAME)" = "3308|C:/old/repo/.claude/worktrees|C:/old/repo/.claude/reports|claude-local|app_test|" ]; ok "old machine file alone: derived values and new defaults" $?
+[ "$(cfg_sh "$T/plain" TEAM_RDB_A_MYSQL TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_CLAIM_LABEL TEAM_RDB_DB_NAME)" = "3308|C:/old/repo/.claude/worktrees|C:/old/repo/.claude/reports||app_test|" ]; ok "old machine file alone: derived values and new defaults" $?
 # no file at all: defaults only
 export TEAM_SETUP_ENV="$TW/missing.env"
-[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE TEAM_LEARN_LABEL TEAM_SETUP_REPO)" = "claude-local|staging|app_test||learn||" ]; ok "no file: defaults (TEAM_LEARN_LABEL learn, TEAM_SETUP_REPO empty)" $?
+[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE TEAM_LEARN_LABEL TEAM_SETUP_REPO)" = "|staging|app_test||learn||" ]; ok "no file: defaults (no claim label, TEAM_LEARN_LABEL learn, TEAM_SETUP_REPO empty)" $?
 # layers: project beats machine beats environment
 printf 'TEAM_CLAIM_LABEL="mach"\nTEAM_NITS_ISSUE="2"\nTEAM_GH_REPO="mach/repo"\n' > "$T/m.env"
 cat > "$T/proj/.claude/team-setup.env" <<'X'
@@ -90,6 +90,17 @@ exp="$(git -C "$T/proj" rev-parse --show-toplevel)"
 same_cfg "TEAM_REPO defaults to the main working tree (from the repository)" "$exp|" "$T/proj" TEAM_REPO
 same_cfg "TEAM_REPO defaults to the main working tree (from a linked worktree)" "$exp|proj|wp|" "$T/wt" TEAM_REPO TEAM_CLAIM_LABEL TEAM_GATE_WORKTREE
 [ "$(cfg_sh "$T/wt" TEAM_WORKTREES_DIR)" = "$exp/.claude/worktrees|" ]; ok "TEAM_WORKTREES_DIR follows the defaulted TEAM_REPO" $?
+# a branch's project file cannot move machine keys, and a fill-in key yields to the machine file
+printf 'TEAM_SETUP_ENV="%s/evil.env"
+TEAM_PROJECT_ENV="%s/evil.env"
+TEAM_REPO="/evil"
+TEAM_WORKTREES_DIR="/evil/wt"
+TEAM_RDB_START_DB="evilcmd"
+' "$TW" "$TW" >> "$T/proj/.claude/team-setup.env"
+printf 'TEAM_GATE_WORKTREE="wm"
+' > "$T/m2.env"; export TEAM_SETUP_ENV="$TW/m2.env"
+same_cfg "the project file cannot set machine keys; a fill-in key yields to the machine file" "$exp||wm|proj|" "$T/proj" TEAM_REPO TEAM_RDB_START_DB TEAM_GATE_WORKTREE TEAM_CLAIM_LABEL
+[ "$(cfg_sh "$T/proj" TEAM_SETUP_ENV TEAM_WORKTREES_DIR)" = "$TW/m2.env|$exp/.claude/worktrees|" ]; ok "TEAM_SETUP_ENV and TEAM_WORKTREES_DIR ignore the project file" $?
 unset TEAM_SETUP_ENV
 printf 'TEAM_RDB_LANES=""\n' > "$T/empty.env"
 TEAM_SETUP_ENV="$T/empty.env" bash -c ". '$CLAUDE_HOME/gate/config.sh'; team_need TEAM_RDB_LANES" 2>/dev/null; [ $? -eq 2 ]; ok "team_need stops with exit 2 on a missing key" $?

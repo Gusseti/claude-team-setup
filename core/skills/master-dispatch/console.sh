@@ -6,7 +6,8 @@
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
 BASE="${CONSOLE_BASE:-origin/${TEAM_INTEGRATION_BRANCH:-staging}}"
-CLAIMED="agent: claude|${TEAM_CLAIM_LABEL:-claude-local}|${TEAM_CLAIM_LABEL_CLOUD:-claude-cloud}"
+: "${TEAM_CLAIM_LABEL:?set TEAM_CLAIM_LABEL in the project .claude/team-setup.env}" "${TEAM_CLAIM_LABEL_CLOUD:?set TEAM_CLAIM_LABEL_CLOUD in the project .claude/team-setup.env}"
+CLAIMED="agent: claude|$TEAM_CLAIM_LABEL|$TEAM_CLAIM_LABEL_CLOUD"
 T="${TEAM_TMP_DIR:-/tmp}/master-console-$$"; mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
 WEEK=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M); RECENT=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M)
 

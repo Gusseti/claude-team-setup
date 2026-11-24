@@ -9,7 +9,7 @@ The Master Thread is the user's console. For big work it never builds and never 
 
 **Project values.** What this skill leaves open comes from the project's `.claude/team-setup.env` (`TEAM_*` keys): the nits issue is `TEAM_NITS_ISSUE`, the claim label `TEAM_CLAIM_LABEL`, the repository `TEAM_GH_REPO`; `staging` is `TEAM_INTEGRATION_BRANCH`.
 
-**Project rules.** Read `.claude/team/orchestrate.md` in the project if it exists: its rules add to this skill and, where they conflict, win. Without it the generic rules here apply.
+**Project rules.** Read `.claude/team/orchestrate.md` in the project if it exists: its rules add to this skill and, where they conflict, win. Without it the generic rules here apply. A project that has `.claude/team-setup.env` but no `.claude/team/` folder (or the reverse) is half set up: stop and report it.
 
 ## Thread or inline
 

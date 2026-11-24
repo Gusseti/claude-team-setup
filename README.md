@@ -63,7 +63,7 @@ The scripts and hooks read every `TEAM_*` key through `gate/config.sh` (bash) an
 3. the process environment.
 4. the default.
 
-Any key may be in either file; the table says where it belongs. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
+The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_NITS_ISSUE`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_LEARN_LABEL`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
 
 | Key | Layer | Meaning | Default if unset |
 |---|---|---|---|
@@ -75,11 +75,11 @@ Any key may be in either file; the table says where it belongs. `TEAM_REPO` need
 | `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |
-| `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | `claude-local` |
-| `TEAM_CLAIM_LABEL_CLOUD` | project | the same for cloud agents (the Master leaves those issues alone) | `claude-cloud` |
-| `TEAM_SHARED_INSTALL_WORKTREE` | project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |
-| `TEAM_GATE_WORKTREE` | project | persistent worktree of the gate | none: required by `gate.sh` |
-| `TEAM_RDB_LANES` | project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
+| `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | none: required by `backlog.sh`, `console.sh`, `issue-ledger.sh` (a wrong label would show claimed issues as free) |
+| `TEAM_CLAIM_LABEL_CLOUD` | project | the same for cloud agents (the Master leaves those issues alone) | none: required by `backlog.sh`, `console.sh` |
+| `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |
+| `TEAM_GATE_WORKTREE` | machine, else project | persistent worktree of the gate | none: required by `gate.sh` |
+| `TEAM_RDB_LANES` | machine, else project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
 | `TEAM_LEARN_LABEL` | project | label of the low-priority issues the Master files for learn guards | `learn` |
 | `TEAM_SETUP_REPO` | machine | checkout of this repository: the learn step appends SETUP proposals to its `learning/proposals-open.md` | none: SETUP proposals then go to `setup-proposals-open.md` in `TEAM_REPORTS_DIR` |
