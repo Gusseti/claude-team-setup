@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-11-24
+
+A layout a new teammate understands at a glance, generic rules split from a project overlay, and learning in two lists.
+
+- **Layout.** Everything `install.sh` copies into `~/.claude` is under `core/` (`agents`, `commands`, `skills/master-dispatch`, `hooks`, `gate`, and `rules` = the old `claude/`). `project-template/` holds what a project checks in (`.claude/team-setup.env`, `.claude/team/*.md`); `learning/` holds the setup's own proposal lists. Installed paths are unchanged, so a machine installed from 0.1.0 or 0.2.0 sees no moved file. `install.sh --init-project` also copies the overlay templates (only missing files). `.githooks/pre-commit` is executable.
+- **merge-guard.** `hooks/merge-guard.js` guards the union of the project file's and the machine file's `TEAM_GH_REPO` (a branch that edits its checked-in project file cannot switch the guard off); `MERGE_GUARD_REPOS` still wins. `gate/config.mjs` exposes the per-layer values (`team.layers(key)`).
+- **Generic rules plus overlay.** Stack-specific and project-decision rules moved out of `core/commands/orchestrate.md`, `skills/master-dispatch/SKILL.md` and `learn.md`, the agents and the house rules into overlay files a project checks in: `.claude/team/orchestrate.md`, `agents.md`, `learn.md`. Each generic file points to its overlay and works without it. `docs/split-map.md` and `scripts/check-split-map.sh` prove no line was lost. The byte limits (28672 for orchestrate.md, 16384 for SKILL.md) are checked by the selftest on the sources and the installed copies. `orchestrate.md` is 25035 bytes and `SKILL.md` 15792.
+- **Learning in two lists.** SETUP proposals are rows in `learning/proposals-open.md` (machine key `TEAM_SETUP_REPO`, no default; fallback `setup-proposals-open.md` in `TEAM_REPORTS_DIR`) and are never applied without the owner's word; PROJECT guards become issues (project key `TEAM_LEARN_LABEL`, default `learn`), PROJECT rule changes wait in the project's `learn-proposals-open.md`. The learn step no longer edits rule files. Procedure: `learning/README.md`. The open proposals R1 to R18 and G1 to G11 were sorted into the two lists; the applied history is in `learning/applied.md`.
+- **Owner learn commit ac10d1e (R19, R20),** applied on the live machine first: a batch over about 15 files is split by issue, and a staging red gets its own small fix PR at once.
+
 ## 0.2.0 - 2026-11-24
 
 The setup no longer knows the project it was cut from. Project values moved into a config file that lives in the project.

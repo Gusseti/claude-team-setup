@@ -44,7 +44,7 @@ On Windows PowerShell: `./install.ps1 --apply` (it calls Git Bash and runs the s
 Then, once:
 
 1. Edit the machine file `~/.claude/gate/team-setup.env` (paths and start commands of this computer; table below).
-2. In each project: `bash install.sh --apply --init-project /path/to/project`, edit `<project>/.claude/team-setup.env` and commit it.
+2. In each project: `bash install.sh --apply --init-project /path/to/project`, fill in `<project>/.claude/team-setup.env` and the overlay files `<project>/.claude/team/*.md` (delete the sections you do not need) and commit them.
 3. Add `@CLAUDE.team.md` to your `~/.claude/CLAUDE.md`.
 4. Without `--merge-hooks`, paste the printed hook block into `settings.json`.
 
@@ -81,13 +81,29 @@ Any key may be in either file; the table says where it belongs. `TEAM_REPO` need
 | `TEAM_GATE_WORKTREE` | project | persistent worktree of the gate | none: required by `gate.sh` |
 | `TEAM_RDB_LANES` | project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
+| `TEAM_LEARN_LABEL` | project | label of the low-priority issues the Master files for learn guards | `learn` |
+| `TEAM_SETUP_REPO` | machine | checkout of this repository: the learn step appends SETUP proposals to its `learning/proposals-open.md` | none: SETUP proposals then go to `setup-proposals-open.md` in `TEAM_REPORTS_DIR` |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
 Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
 
 **Adding a second project:** run `bash install.sh --apply --init-project /path/to/other-project`, fill in its `.claude/team-setup.env`, commit it there. Nothing changes in `~/.claude`: the same scripts read whichever project file belongs to the directory they run in. The gate worktree, shared-install worktree and test lanes are per project, so give each project its own names and ports.
 
-**Rule files.** The agents, commands and skill are prompts and cannot read a config file. They name project values by key ("the nits issue (`TEAM_NITS_ISSUE`)", "the claim label"), and the project's own `CLAUDE.md` is where the stack, URLs and test accounts are written down. A few rules still describe one kind of project (a Prisma/MySQL/Next monorepo with real-database test lanes); drop or reword those for a different stack.
+## Generic rules plus a project overlay
+
+The rule files in `core/` hold only what is true for any project. What names one project's stack, tools or decisions (the second reviewer, the ORM and test commands, the hosting CLI, protected folders, project-specific lessons) lives in the project, in three optional files the project checks in:
+
+| File in the project | Read by | Holds |
+|---|---|---|
+| `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the second reviewer, merge and check commands, brief additions, stack lessons |
+| `.claude/team/agents.md` | every agent: the section `## All agents` and the section of its own role | project tools, commands an agent must never run, tenant key, harness helpers |
+| `.claude/team/learn.md` | the learn step and the weekly review | the review rule for scoring, the weekly task id and labels |
+
+The agents, commands and skill are prompts and cannot read a config file: they name project values by key ("the nits issue (`TEAM_NITS_ISSUE`)", "the claim label") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
+
+## Learning
+
+After each finished batch the learn step files proposals in two lists (`learning/README.md` has the full procedure). **SETUP** proposals change this repository (rules, agents, skills, scripts, hooks, installer): they are rows in `learning/proposals-open.md`, found through the machine key `TEAM_SETUP_REPO`, and are never applied without the owner's word; an applied one is a commit `learn(<id>): ...`, a CHANGELOG line and an install, and its row moves to `learning/applied.md`. **PROJECT** proposals change the project: a guard (a test or check) becomes a low-priority issue (label `TEAM_LEARN_LABEL`), a rule change waits in the project's local `learn-proposals-open.md`. Run ledgers stay per project in `TEAM_REPORTS_DIR`. The weekly review reads both lists.
 
 ## Test queue, gate and Testdeck
 

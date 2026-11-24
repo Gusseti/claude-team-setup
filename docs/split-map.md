@@ -138,14 +138,14 @@ Totals: 703 rows; 55 with text in an overlay file; 35 with text in the slimmed p
 | skills/master-dispatch/SKILL.md | 80 | overlay .claude/team/orchestrate.md:30 | moved to the overlay (generated-client recipe) |
 | skills/master-dispatch/SKILL.md | 81 | core/skills/master-dispatch/SKILL.md:81 | kept |
 | skills/master-dispatch/SKILL.md | 82 | core/skills/master-dispatch/SKILL.md:82 | kept |
-| skills/master-dispatch/SKILL.md | 83 | core/skills/master-dispatch/SKILL.md:83 | kept |
+| skills/master-dispatch/SKILL.md | 83 | core/skills/master-dispatch/SKILL.md:83; learning/README.md:30 | reworded (learning in two lists): a GUARD line becomes a low-priority issue, not a comment; a SETUP proposal is never applied without the owner |
 | skills/master-dispatch/SKILL.md | 85 | core/skills/master-dispatch/SKILL.md:85 | kept |
 | skills/master-dispatch/SKILL.md | 87 | core/skills/master-dispatch/SKILL.md:87 | kept |
 | skills/master-dispatch/SKILL.md | 89 | core/skills/master-dispatch/SKILL.md:89 | kept |
 | skills/master-dispatch/SKILL.md | 91 | core/skills/master-dispatch/SKILL.md:91; overlay .claude/team/orchestrate.md:31 | heading shortened; the real-DB sentence moved to the overlay |
 | skills/master-dispatch/SKILL.md | 93 | overlay .claude/team/orchestrate.md:31; core/skills/master-dispatch/SKILL.md:93 | split |
 | skills/master-dispatch/SKILL.md | 95 | core/skills/master-dispatch/SKILL.md:95 | kept |
-| skills/master-dispatch/SKILL.md | 97 | core/skills/master-dispatch/SKILL.md:97 | kept |
+| skills/master-dispatch/SKILL.md | 97 | core/skills/master-dispatch/SKILL.md:97 | split |
 | skills/master-dispatch/SKILL.md | 99 | core/skills/master-dispatch/SKILL.md:99 | kept |
 | skills/master-dispatch/SKILL.md | 101 | core/skills/master-dispatch/SKILL.md:101 | kept |
 | skills/master-dispatch/SKILL.md | 103 | core/skills/master-dispatch/SKILL.md:103 | kept |
@@ -158,7 +158,7 @@ Totals: 703 rows; 55 with text in an overlay file; 35 with text in the slimmed p
 | skills/master-dispatch/learn.md | 1 | core/skills/master-dispatch/learn.md:1 | kept |
 | skills/master-dispatch/learn.md | 3 | core/skills/master-dispatch/learn.md:3 | kept |
 | skills/master-dispatch/learn.md | 5 | core/skills/master-dispatch/learn.md:7 | kept |
-| skills/master-dispatch/learn.md | 7 | core/skills/master-dispatch/learn.md:9 | kept |
+| skills/master-dispatch/learn.md | 7 | core/skills/master-dispatch/learn.md:9 | extended: the proposal lists are editable files |
 | skills/master-dispatch/learn.md | 9 | core/skills/master-dispatch/learn.md:11 | kept |
 | skills/master-dispatch/learn.md | 10 | core/skills/master-dispatch/learn.md:12 | kept |
 | skills/master-dispatch/learn.md | 11 | core/skills/master-dispatch/learn.md:13; overlay .claude/team/learn.md:7 | split |
@@ -172,24 +172,24 @@ Totals: 703 rows; 55 with text in an overlay file; 35 with text in the slimmed p
 | skills/master-dispatch/learn.md | 19 | core/skills/master-dispatch/learn.md:21 | kept |
 | skills/master-dispatch/learn.md | 20 | core/skills/master-dispatch/learn.md:22 | kept |
 | skills/master-dispatch/learn.md | 21 | core/skills/master-dispatch/learn.md:23 | kept |
-| skills/master-dispatch/learn.md | 22 | core/skills/master-dispatch/learn.md:24 | kept |
-| skills/master-dispatch/learn.md | 23 | core/skills/master-dispatch/learn.md:25 | kept |
-| skills/master-dispatch/learn.md | 24 | core/skills/master-dispatch/learn.md:26 | kept |
-| skills/master-dispatch/learn.md | 25 | core/skills/master-dispatch/learn.md:27 | kept |
-| skills/master-dispatch/learn.md | 26 | core/skills/master-dispatch/learn.md:28 | kept |
-| skills/master-dispatch/learn.md | 27 | core/skills/master-dispatch/learn.md:29 | kept |
-| skills/master-dispatch/learn.md | 28 | core/skills/master-dispatch/learn.md:30 | kept |
-| skills/master-dispatch/learn.md | 30 | core/skills/master-dispatch/learn.md:32 | kept |
-| skills/master-dispatch/learn.md | 32 | core/skills/master-dispatch/learn.md:34 | kept |
-| skills/master-dispatch/learn.md | 34 | core/skills/master-dispatch/learn.md:36 | kept |
-| skills/master-dispatch/learn.md | 36 | core/skills/master-dispatch/learn.md:38; overlay .claude/team/learn.md:11 | split: the task id and the pause instruction moved to the overlay |
-| skills/master-dispatch/learn.md | 38 | core/skills/master-dispatch/learn.md:40 | kept |
-| skills/master-dispatch/learn.md | 39 | core/skills/master-dispatch/learn.md:41 | kept |
-| skills/master-dispatch/learn.md | 40 | core/skills/master-dispatch/learn.md:42 | kept |
-| skills/master-dispatch/learn.md | 41 | core/skills/master-dispatch/learn.md:43 | kept |
-| skills/master-dispatch/learn.md | 42 | core/skills/master-dispatch/learn.md:44 | kept |
-| skills/master-dispatch/learn.md | 43 | core/skills/master-dispatch/learn.md:45; overlay .claude/team/learn.md:12 | split: the label names moved to the overlay |
-| skills/master-dispatch/learn.md | 44 | core/skills/master-dispatch/learn.md:46 | kept |
+| skills/master-dispatch/learn.md | 22 | core/skills/master-dispatch/learn.md:24 | reworded: a missing check line is filed as a proposal, not added by the learn step |
+| skills/master-dispatch/learn.md | 23 | core/skills/master-dispatch/learn.md:25 | split |
+| skills/master-dispatch/learn.md | 24 | core/skills/master-dispatch/learn.md:28; core/skills/master-dispatch/learn.md:26; learning/README.md:33 | replaced: the learn step no longer applies a SMALL change; it files a proposal and the owner applies it |
+| skills/master-dispatch/learn.md | 25 | core/skills/master-dispatch/learn.md:29 | kept |
+| skills/master-dispatch/learn.md | 26 | core/skills/master-dispatch/learn.md:30; learning/README.md:17 | reworded: guards become issues (label TEAM_LEARN_LABEL) instead of a comment on the bug issue |
+| skills/master-dispatch/learn.md | 27 | core/skills/master-dispatch/learn.md:31; learning/README.md:45 | reworded: a BIG proposal is not applied, as before; it also gets the view "Owner decides" |
+| skills/master-dispatch/learn.md | 28 | core/skills/master-dispatch/learn.md:32 | reworded: logs filed proposals, not applied changes |
+| skills/master-dispatch/learn.md | 30 | core/skills/master-dispatch/learn.md:34 | reworded: the report lists proposals filed, not changes applied |
+| skills/master-dispatch/learn.md | 32 | core/skills/master-dispatch/learn.md:36 | kept |
+| skills/master-dispatch/learn.md | 34 | core/skills/master-dispatch/learn.md:38 | kept |
+| skills/master-dispatch/learn.md | 36 | core/skills/master-dispatch/learn.md:40; overlay .claude/team/learn.md:11 | split: the task id and the pause instruction moved to the overlay |
+| skills/master-dispatch/learn.md | 38 | core/skills/master-dispatch/learn.md:42 | kept |
+| skills/master-dispatch/learn.md | 39 | core/skills/master-dispatch/learn.md:43 | kept |
+| skills/master-dispatch/learn.md | 40 | core/skills/master-dispatch/learn.md:44 | kept |
+| skills/master-dispatch/learn.md | 41 | core/skills/master-dispatch/learn.md:45 | reworded: the weekly review proposes the removal, it no longer edits the rule file |
+| skills/master-dispatch/learn.md | 42 | core/skills/master-dispatch/learn.md:46 | reworded: proposes, no longer edits |
+| skills/master-dispatch/learn.md | 43 | core/skills/master-dispatch/learn.md:47; overlay .claude/team/learn.md:12 | split: the label names moved to the overlay |
+| skills/master-dispatch/learn.md | 44 | core/skills/master-dispatch/learn.md:48 | kept |
 | agents/backend.md | 1 | core/agents/backend.md:1 | kept |
 | agents/backend.md | 2 | core/agents/backend.md:2 | kept |
 | agents/backend.md | 3 | core/agents/backend.md:3 | kept |
