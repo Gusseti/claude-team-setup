@@ -115,6 +115,16 @@ Scripts and guards of the same round:
 
 Still open after this round: G37 (the stale cached pass; reproduce first), G42 (wait until it is seen twice) and the evidence rows R79, R82, R88 and R92.
 
+## Applied on 2026-11-24, sixth round (automatic: the first rows under the owner rule "implement this automatically; if unsure we take it on the weekly")
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R117 | B343 | Every premise check for an issue or a brief reads the remote integration branch after a fetch, never the working tree; before a launch the main checkout is fast-forwarded when it sits on that branch with no modified tracked file, else the dispatcher says that it is behind. | `core/skills/master-dispatch/briefs.md` ("Premise") | 82b975b |
+| R118 | B343 | A rule or tool that lets a check be skipped, narrowed or replaced by a proof is tried on a diff of each kind it names before it is written down; an empty proof is no proof, and the PR body names the proof that ran. | `core/commands/orchestrate.md` Builder self-check, new point (19) | d24f896 |
+| R119 | B347 | A new machine-wide check that can turn a green run red ships in warn mode first, or only after one full run of the project suites under it is clean. | `learning/README.md`, step 2 of the steps for a sure row | e5c3e17 |
+
+The same commit e5c3e17 carries the owner rule itself: the procedure in `learning/README.md`, the learn step and the weekly review in `learn.md`, two lines of `SKILL.md` and the machine key `TEAM_SETUP_THREAD`. Marked `Weekly:` instead of applied: G37 (cause not proven). Four questions for the weekly review are at the top of `learning/proposals-open.md`.
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
