@@ -1,0 +1,49 @@
+# CLAUDE.md of the claude-team-setup repository (rules for agents working IN this repo; `install.sh` never installs this file. The team rules that agents load in every session are `core/rules/CLAUDE.md`, installed as `CLAUDE.team.md`.)
+
+Each rule below comes with its reason, so you can tell when a case is not covered.
+
+## This repository is the single source of truth
+
+- The files under `~/.claude/` that `install.sh` lists (`agents/`, `commands/`, `skills/master-dispatch/`, `gate/`, `hooks/`, `CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md`) are installed COPIES of what is in `core/`. Reason: one place that is reviewed, versioned and shared; a copy that is edited alone is lost at the next install and never reaches a teammate.
+
+## Changing a rule file, script, hook or agent
+
+1. Edit it here (under `core/`, `project-template/`, `settings/`, `config/`, `scripts/`, `docs/`).
+2. Run the three checks: `bash scripts/check-no-secrets.sh`, `bash scripts/check-generic.sh`, `bash scripts/selftest.sh` (about 2 minutes).
+3. Commit and push.
+4. `bash install.sh` (dry run: read it), then `bash install.sh --apply`.
+
+Never edit the installed copy and leave it. Reason: the next `--apply` replaces it (the old file goes to a backup folder) and your edit is gone.
+
+## Emergency fix on the live copy
+
+Allowed when something is breaking a running session. The same step copies the fix into this repository and commits it, and `bash install.sh --check` must print `0 file(s) differ` afterwards. Reason: a live fix that is not in the repo is the drift this repo exists to prevent.
+
+When `--check` reports drift, read the diff. A live edit that is right goes into the repo; anything else is replaced by `--apply`.
+
+## The install guard
+
+`install.sh --apply` is never run while a test-queue slot is held or a freeze is on: the installer refuses (exit 4). Do not pass `--force` to get around it without the owner's word. Reason: agents are running tests on those scripts; replacing them mid-run breaks the run.
+
+## What lives where
+
+| Kind | Where it lives | In git? | Who may change it, and how |
+|---|---|---|---|
+| Installed source files (agents, commands, skills, gate scripts, hooks, rule files) | this repository (`core/`); installed copies in `~/.claude` | yes, here | edit here, run the checks, commit, then install |
+| Machine config `~/.claude/gate/team-setup.env` | this computer only; paths of this machine | never in any repository | the machine's owner, by hand; created from `config/team-setup.env.example` only when missing |
+| Project config `<project>/.claude/team-setup.env` and project overlay `<project>/.claude/team/*.md` | the project repository | yes, in the project | a PR in the project |
+| State files (test queue, freeze file, reviewer quota status and similar) | `~/.claude/gate/` and the temp folder, this machine only | no | written by the scripts; never edited by hand, never committed |
+| Run ledgers and reports (`learning-ledger.md`, `nit-ledger.md`, `dispatch-ledger.md`, reviews) | `TEAM_REPORTS_DIR` of the project, local | no | append only: one line per append, never rewrite a whole file, keep the file's line endings |
+| SETUP learn proposals | `learning/proposals-open.md` and `learning/applied.md` here | yes, here | append a row; apply only on the owner's word (`learning/README.md`) |
+| PROJECT learn proposals | the project's tracker (guards) or its local `learn-proposals-open.md` | no (local file) | the Master files guards; a rule change waits for the owner |
+| Vendored third-party plugins and skills (a later task adds them) | this repository, in their own folder with their licence file | yes, here | never edit a vendored copy; update it from upstream as a whole, with its licence file |
+| Backups `backup-team-setup-<time>/` | `~/.claude`, made by the installer | never | machine only; delete by hand when no longer needed |
+| Personal files: `settings.json`, the user's own `CLAUDE.md`, memory, credentials, session logs | the user's `~/.claude` | never | this repository neither contains nor touches them (the installer never overwrites them) |
+
+## What never enters this repository
+
+Secrets and credentials; the name of any project (`scripts/check-generic.sh` enforces it); machine paths outside the `*.example` files; data of a project. Reason: the repo is shared with teammates and with projects it knows nothing about.
+
+## Commit style
+
+Normal prose in commit messages. A learn proposal is applied with the subject `learn(<id>): ...` (one proposal per commit). `CHANGELOG.md` gets a line and `VERSION` moves per release, not per commit.

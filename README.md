@@ -105,6 +105,10 @@ The agents, commands and skill are prompts and cannot read a config file: they n
 
 After each finished batch the learn step files proposals in two lists (`learning/README.md` has the full procedure). **SETUP** proposals change this repository (rules, agents, skills, scripts, hooks, installer): they are rows in `learning/proposals-open.md`, found through the machine key `TEAM_SETUP_REPO`, and are never applied without the owner's word; an applied one is a commit `learn(<id>): ...`, a CHANGELOG line and an install, and its row moves to `learning/applied.md`. **PROJECT** proposals change the project: a guard (a test or check) becomes a low-priority issue (label `TEAM_LEARN_LABEL`), a rule change waits in the project's local `learn-proposals-open.md`. Run ledgers stay per project in `TEAM_REPORTS_DIR`. The weekly review reads both lists.
 
+## For agents
+
+An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS.md` points to it). It says which files are copies, how to change a rule and install it, what to do about drift, and what lives where. After `install.sh --apply`, `~/.claude/TEAM-SETUP.md` says the same on the installed side: version, repo commit, repo path and install time.
+
 ## Test queue, gate and Testdeck
 
 `slots.sh` is a machine-wide queue: two slots, `jt.sh` and `heavy.sh` take one each, `gate.sh` takes both. `freeze.sh` pauses new runs outside the gate. Real-database jest runs also take a lane through `rdb-lock.sh`. Testdeck (a Toolboks add-on) is an optional broker: when it answers on 127.0.0.1, `slots.sh` asks it for a slot first and falls back to the file queue. Testdeck ships its own copies of five of these files; `docs/TESTDECK-PIN.md` proposes how it takes them from a pinned tag of this repo instead.

@@ -25,6 +25,12 @@ for f in core/agents/*.md core/commands/*.md core/skills/master-dispatch/* core/
 for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
 ok "every expected file installed" $missing
 [ ! -e "$CLAUDE_HOME/CLAUDE.md" ] && [ ! -e "$CLAUDE_HOME/settings.json" ]; ok "CLAUDE.md and settings.json never created" $?
+# the repo's own rule files for agents are never installed; --apply writes the generated TEAM-SETUP.md
+[ ! -e "$CLAUDE_HOME/AGENTS.md" ] && ! I | grep -qE '(^| )(CLAUDE|AGENTS).md$' && [ -f "$R/CLAUDE.md" ] && [ -f "$R/AGENTS.md" ]; ok "the root CLAUDE.md and AGENTS.md are not installed" $?
+head -1 "$R/CLAUDE.md" | grep -q 'never installs this file'; ok "the root CLAUDE.md says in its first line that it is not installed" $?
+[ -f "$CLAUDE_HOME/TEAM-SETUP.md" ] && grep -q "^Installed version: $(tr -d '
+' < "$R/VERSION")$" "$CLAUDE_HOME/TEAM-SETUP.md" && grep -q '^Repo commit: ' "$CLAUDE_HOME/TEAM-SETUP.md" && grep -q "^Repo path: " "$CLAUDE_HOME/TEAM-SETUP.md" && grep -q '^Installed at: .*(scope: all)' "$CLAUDE_HOME/TEAM-SETUP.md" && grep -q 'COPIES' "$CLAUDE_HOME/TEAM-SETUP.md"; ok "--apply writes TEAM-SETUP.md (version, commit, repo path, time, the copies rule)" $?
+grep -q 'TEAM-SETUP.md' "$CLAUDE_HOME/CLAUDE.team.md"; ok "CLAUDE.team.md points agents to TEAM-SETUP.md" $?
 
 # 3 syntax of everything installed
 bad=0
@@ -143,6 +149,8 @@ rm -rf "$TMPDIR/jt-slots"
 [ $rc -eq 1 ] && [ "$(echo "$out" | wc -l | tr -d ' ')" = 3 ] && echo "$out" | grep -q '^changed .*agents/quick.md$' && echo "$out" | grep -q '^new .*hooks/checks.js$' && [ "$(echo "$out" | tail -1)" = "2 file(s) differ" ]; ok "--check lists changed and new files and a count, exit 1, even while a slot is held" $?
 I --check --apply >/dev/null 2>&1; [ $? -eq 2 ]; ok "--check refuses --apply" $?
 I --apply >/dev/null 2>&1; I --check >/dev/null; ok "apply clears the drift" $?
+rm -f "$CLAUDE_HOME/TEAM-SETUP.md"; I --check >/dev/null; ok "--check ignores the generated TEAM-SETUP.md" $?
+I --apply >/dev/null 2>&1; [ -f "$CLAUDE_HOME/TEAM-SETUP.md" ]; ok "--apply rewrites TEAM-SETUP.md" $?
 
 # 8d check-generic.sh: no project names in tracked files
 bash "$R/scripts/check-generic.sh" >/dev/null; ok "check-generic passes on this repo" $?

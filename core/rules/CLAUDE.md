@@ -6,6 +6,7 @@ When the user types `/graphify`, invoke the Skill tool with `skill: "graphify"` 
 Do not use graphify by default: plain search is cheaper (measured 2026-11-15: 209 graphify calls against about 37,000 searches in 30 days). Use it only before a rename, move or delete of a shared symbol, to list its dependents: `GP="$(cat graphify-out/.graphify_python 2>/dev/null || echo python)"; "$GP" -m graphify affected "<exact node label>" --depth 3` (or `explain "<exact label>"` for one node's edges). It misses `this.method()` calls, so also grep for the name. Never run `graphify update` unless the user asks.
 
 # agent-team
+- Before you edit anything under `~/.claude`, read `~/.claude/TEAM-SETUP.md`: those files are installed copies of a repository, and a change belongs in that repository.
 - A global agent team lives in `~/.claude/agents/` (quick, check, documenter, explorer, frontend, backend, tester, reviewer) with `/orchestrate` and `/team-review` commands. Index of where each rule lives: `~/.claude/AGENT-TEAM.md`.
 
 # Subagent house rules

@@ -661,23 +661,23 @@ Totals: 703 rows; 55 with text in an overlay file; 35 with text in the slimmed p
 | claude/CLAUDE.md | 5 | core/rules/CLAUDE.md:5 | kept |
 | claude/CLAUDE.md | 6 | core/rules/CLAUDE.md:6 | kept |
 | claude/CLAUDE.md | 8 | core/rules/CLAUDE.md:8 | kept |
-| claude/CLAUDE.md | 9 | core/rules/CLAUDE.md:9 | kept |
-| claude/CLAUDE.md | 11 | core/rules/CLAUDE.md:11 | kept |
-| claude/CLAUDE.md | 12 | core/rules/CLAUDE.md:12 | kept |
-| claude/CLAUDE.md | 13 | core/rules/CLAUDE.md:13 | kept |
-| claude/CLAUDE.md | 14 | core/rules/CLAUDE.md:14; overlay .claude/team/agents.md:8 | reworded: tool names moved to the overlay |
-| claude/CLAUDE.md | 15 | core/rules/CLAUDE.md:15; overlay .claude/team/agents.md:9 | reworded: the exact find-tests command moved to the overlay |
-| claude/CLAUDE.md | 16 | core/rules/CLAUDE.md:16; overlay .claude/team/agents.md:10 | split |
-| claude/CLAUDE.md | 17 | core/rules/CLAUDE.md:17 | kept |
-| claude/CLAUDE.md | 18 | core/rules/CLAUDE.md:18; overlay .claude/team/agents.md:11 | reworded: the ORM commands moved to the overlay |
-| claude/CLAUDE.md | 19 | core/rules/CLAUDE.md:19 | kept |
-| claude/CLAUDE.md | 20 | core/rules/CLAUDE.md:20 | kept |
-| claude/CLAUDE.md | 21 | core/rules/CLAUDE.md:21 | kept |
-| claude/CLAUDE.md | 22 | core/rules/CLAUDE.md:22 | split |
-| claude/CLAUDE.md | 23 | core/rules/CLAUDE.md:23 | kept |
-| claude/CLAUDE.md | 24 | core/rules/CLAUDE.md:24 | kept |
-| claude/CLAUDE.md | 25 | core/rules/CLAUDE.md:25 | kept |
-| claude/CLAUDE.md | 27 | core/rules/CLAUDE.md:27 | kept |
+| claude/CLAUDE.md | 9 | core/rules/CLAUDE.md:10 | kept |
+| claude/CLAUDE.md | 11 | core/rules/CLAUDE.md:12 | kept |
+| claude/CLAUDE.md | 12 | core/rules/CLAUDE.md:13 | kept |
+| claude/CLAUDE.md | 13 | core/rules/CLAUDE.md:14 | kept |
+| claude/CLAUDE.md | 14 | core/rules/CLAUDE.md:15; overlay .claude/team/agents.md:8 | reworded: tool names moved to the overlay |
+| claude/CLAUDE.md | 15 | core/rules/CLAUDE.md:16; overlay .claude/team/agents.md:9 | reworded: the exact find-tests command moved to the overlay |
+| claude/CLAUDE.md | 16 | core/rules/CLAUDE.md:17; overlay .claude/team/agents.md:10 | split |
+| claude/CLAUDE.md | 17 | core/rules/CLAUDE.md:18 | kept |
+| claude/CLAUDE.md | 18 | core/rules/CLAUDE.md:19; overlay .claude/team/agents.md:11 | reworded: the ORM commands moved to the overlay |
+| claude/CLAUDE.md | 19 | core/rules/CLAUDE.md:20 | kept |
+| claude/CLAUDE.md | 20 | core/rules/CLAUDE.md:21 | kept |
+| claude/CLAUDE.md | 21 | core/rules/CLAUDE.md:22 | kept |
+| claude/CLAUDE.md | 22 | core/rules/CLAUDE.md:23 | split |
+| claude/CLAUDE.md | 23 | core/rules/CLAUDE.md:24 | kept |
+| claude/CLAUDE.md | 24 | core/rules/CLAUDE.md:25 | kept |
+| claude/CLAUDE.md | 25 | core/rules/CLAUDE.md:26 | kept |
+| claude/CLAUDE.md | 27 | core/rules/CLAUDE.md:28 | kept |
 | project CLAUDE.md | 1 | project CLAUDE.md:1 | kept |
 | project CLAUDE.md | 3 | project CLAUDE.md:5 | kept |
 | project CLAUDE.md | 5 | project CLAUDE.md:7 | kept |
