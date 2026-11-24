@@ -10,6 +10,7 @@ Read this file before you write a batch or sweep brief (`SKILL.md`, Dispatch ste
 - **Same shape.** When an item names a bug shape at `file:line`, grep that shape across the folder and write the count into the brief. Before a brief for "N call sites", read the function they all call: one change there may cover them all (learn B313, B316).
 - **Optional items.** An optional item is left out when its files are in an open staging red or in another live batch's brief (grep both before the launch). If it stays, the brief says the builder commits each finished item on its own, so a withdrawal keeps the done part (learn B279).
 - **Deferred twice.** A nits item that two batches or sweeps left unfixed gets its own batch at the next launch, or is closed with a reason; count the deferrals with `grep -c "#<n>"` in `dispatch-ledger.md` (learn B282).
+- **A small nit in a barred folder (owner 2026-11-24, learn B288).** A one-line nit in a folder a brief would bar goes into the next brief for the same area as a named file; it never gets a batch of its own.
 - **Colour questions.** An owner question about a colour or token quotes the current CSS value (learn B265).
 - **Migrations.** A migration brief says "scope first": a migration is named only after a read-only check shows it is needed (learn B270).
 
