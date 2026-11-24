@@ -159,11 +159,6 @@ while :; do
       if try_lock "${LOCKS[$i]}"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
     fi
   done
-  now=$(date +%s)
-  if [ $(( now - start )) -gt $(( WAIT_MIN * 60 )) ]; then
-    echo "rdb-lock: gave up after ${WAIT_MIN} min; lane A held by pid $(cat "${LOCKS[0]}/pid" 2>/dev/null) ($(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
-    exit 75
-  fi
   if [ "$announced" -eq 0 ]; then
     echo "rdb-lock: waiting for a free lane (A pid $(cat "${LOCKS[0]}/pid" 2>/dev/null): $(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
     # learn G48: a configured lane whose servers do not answer is skipped without a word otherwise (after a reboot only
@@ -176,6 +171,11 @@ while :; do
     fi
     [ -n "$down" ] && echo "rdb-lock: not in use, its MySQL $LANE_VERSION or its Redis does not answer: $down. Start it and waiting runs take it." >&2
     announced=1
+  fi
+  now=$(date +%s)
+  if [ $(( now - start )) -gt $(( WAIT_MIN * 60 )) ]; then
+    echo "rdb-lock: gave up after ${WAIT_MIN} min; lane A held by pid $(cat "${LOCKS[0]}/pid" 2>/dev/null) ($(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
+    exit 75
   fi
   sleep 5
 done

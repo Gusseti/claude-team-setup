@@ -319,7 +319,7 @@ for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; d
 [ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
 [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 printf "%s" "$FAKE_JSON" > "$f"
-[ -n "${FAKE_HANG:-}" ] && sleep "$FAKE_HANG"
+if [ -n "${FAKE_HANG:-}" ]; then sleep "$FAKE_HANG"; fi
 EOF
 chmod +x "$T/jtbin/npx"
 jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
