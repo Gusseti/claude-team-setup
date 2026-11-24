@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Size cap of `orchestrate.md` raised from 28672 to 32768 bytes** (owner, 2026-11-24). The cap is the setup's own rule (the file is loaded into every orchestrator session), not a loader limit; the selftest comment said otherwise and is corrected. `SKILL.md` stays at 16384.
+
 ## 0.5.0 - 2026-11-24
 
 The owner decided the open learn proposals: 51 rule rows applied, 4 rejected. Row by row with commits: `learning/applied.md`.
