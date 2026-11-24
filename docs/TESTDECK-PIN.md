@@ -8,12 +8,12 @@ Testdeck embeds six files with `include_str!` (`addons/testdeck/src/integration.
 
 | Testdeck copy | This repo | Difference |
 |---|---|---|
-| `testdeck-client.sh` | `gate/testdeck-client.sh` | identical |
-| `gate/testdeck-sequencer.js` | `gate/testdeck-sequencer.js` | identical |
-| `gate/hooks/test-queue-wrap.js` | `hooks/test-queue-wrap.js` | identical |
-| `gate/jt.sh` | `gate/jt.sh` | one text line: the "no test file given" refusal message here also names `--roots . ../server/src` for `--findRelatedTests` (project specific, and newer) |
-| `gate/heavy.sh` | `gate/heavy.sh` | here: one quoted argument with spaces runs through `bash -c` (the `"npx next build"` form), and the usage comment says so. Testdeck: plain `"$@"` |
-| `gate/slots.sh` | `gate/slots.sh` | here: the release freeze (`_slot_frozen`, `FREEZE_FILE`, exit 4 in `slot_take`) that `freeze.sh` writes. Testdeck has no freeze |
+| `testdeck-client.sh` | `core/gate/testdeck-client.sh` | identical |
+| `gate/testdeck-sequencer.js` | `core/gate/testdeck-sequencer.js` | identical |
+| `gate/hooks/test-queue-wrap.js` | `core/hooks/test-queue-wrap.js` | identical |
+| `gate/jt.sh` | `core/gate/jt.sh` | one text line: the "no test file given" refusal message here also names `--roots . ../server/src` for `--findRelatedTests` (project specific, and newer) |
+| `gate/heavy.sh` | `core/gate/heavy.sh` | here: one quoted argument with spaces runs through `bash -c` (the `"npx next build"` form), and the usage comment says so. Testdeck: plain `"$@"` |
+| `gate/slots.sh` | `core/gate/slots.sh` | here: the release freeze (`_slot_frozen`, `FREEZE_FILE`, exit 4 in `slot_take`) that `freeze.sh` writes. Testdeck has no freeze |
 
 So the add-on is behind on two features (freeze, one-string `heavy.sh`) and its `jt.sh` has no project-specific path. Every fix made here has to be copied by hand.
 

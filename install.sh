@@ -17,8 +17,9 @@
 # --only SCOPE   limit the run to one scope.
 # --check        drift check, for a loop: print one line per file that is new or differs from this repo, then a count, and
 #                exit 1 when there is any (0 when the install matches). Writes nothing, needs no queue slot.
-# --init-project <folder>  write <folder>/.claude/team-setup.env (the project config, checked into that project) from
-#                config/project.team-setup.env.example, only when it is missing (dry run without --apply); nothing else is installed.
+# --init-project <folder>  write <folder>/.claude/team-setup.env (the project config) and <folder>/.claude/team/*.md (the
+#                project rule overlay: orchestrate.md, agents.md, learn.md), both checked into that project, from project-template/,
+#                each only when it is missing (dry run without --apply); nothing else is installed.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
 # CLAUDE.md is special: it is installed as CLAUDE.team.md, never over your own CLAUDE.md. Add the line @CLAUDE.team.md to it.
 # gate/team-setup.env (the machine config) is created from config/team-setup.env.example only when it does not exist yet.
@@ -64,16 +65,17 @@ guard() {
 # ---- file list: scope|source (relative to the repo)|destination (relative to CLAUDE_HOME) ------------------------------
 items() {
   local f
-  for f in agents/*.md; do [ -f "$f" ] && echo "agents|$f|$f"; done
-  for f in commands/*.md; do [ -f "$f" ] && echo "commands|$f|$f"; done
-  for f in skills/master-dispatch/*; do [ -f "$f" ] && echo "skills|$f|$f"; done
-  for f in gate/*; do [ -f "$f" ] && echo "gate|$f|$f"; done
+  # The repo keeps everything under core/; the installed paths under ~/.claude are the same as in version 0.1.0.
+  for f in core/agents/*.md; do [ -f "$f" ] && echo "agents|$f|agents/${f##*/}"; done
+  for f in core/commands/*.md; do [ -f "$f" ] && echo "commands|$f|commands/${f##*/}"; done
+  for f in core/skills/master-dispatch/*; do [ -f "$f" ] && echo "skills|$f|skills/master-dispatch/${f##*/}"; done
+  for f in core/gate/*; do [ -f "$f" ] && echo "gate|$f|gate/${f##*/}"; done
   echo "gate|config/team-setup.env.example|gate/team-setup.env.example"
-  echo "gate|config/project.team-setup.env.example|gate/project.team-setup.env.example"
-  for f in hooks/*; do [ -f "$f" ] && echo "hooks|$f|$f"; done
-  echo "claude|claude/CLAUDE.md|CLAUDE.team.md"
-  echo "claude|claude/RTK.md|RTK.md"
-  echo "claude|claude/AGENT-TEAM.md|AGENT-TEAM.md"
+  echo "gate|project-template/.claude/team-setup.env|gate/project.team-setup.env.example"
+  for f in core/hooks/*; do [ -f "$f" ] && echo "hooks|$f|hooks/${f##*/}"; done
+  echo "claude|core/rules/CLAUDE.md|CLAUDE.team.md"
+  echo "claude|core/rules/RTK.md|RTK.md"
+  echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
 }
 same() { cmp -s <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
 put() { # put <source> <dest>: temp name, then rename
@@ -81,15 +83,20 @@ put() { # put <source> <dest>: temp name, then rename
   mkdir -p "$(dirname "$2")" && cp "$1" "$tmp" && mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
 }
 
-# project config: <folder>/.claude/team-setup.env from the project example, never overwritten; nothing else is installed
+# project files: <folder>/.claude/team-setup.env and <folder>/.claude/team/*.md from project-template/, each only when it is
+# missing (never overwritten); nothing else is installed
 if [ -n "$INIT" ]; then
   [ -d "$INIT" ] || { echo "install: --init-project: '$INIT' is not a folder" >&2; exit 2; }
-  tgt="$INIT/.claude/team-setup.env"
-  if [ -e "$tgt" ]; then printf '%-8s %s\n' kept "$tgt"; exit 0; fi
-  printf '%-8s %s  (from the project example: edit it, then commit it)\n' new "$tgt"
-  if [ "$APPLY" -eq 1 ]; then put "$SRC/config/project.team-setup.env.example" "$tgt" || { echo "install: writing $tgt failed" >&2; exit 1; }
-  else echo "dry run: nothing was written. Run again with --apply."; fi
-  exit 0
+  rc=0
+  for f in "$SRC"/project-template/.claude/team-setup.env "$SRC"/project-template/.claude/team/*.md; do
+    [ -f "$f" ] || continue
+    tgt="$INIT/.claude/${f#"$SRC"/project-template/.claude/}"
+    if [ -e "$tgt" ]; then printf '%-8s %s\n' kept "$tgt"; continue; fi
+    printf '%-8s %s  (from the project template: fill it in, then commit it)\n' new "$tgt"
+    [ "$APPLY" -eq 1 ] && { put "$f" "$tgt" || { echo "install: writing $tgt failed" >&2; rc=1; }; }
+  done
+  [ "$APPLY" -eq 1 ] || echo "dry run: nothing was written. Run again with --apply."
+  exit $rc
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"; BK="$CLAUDE_HOME/backup-team-setup-$STAMP"

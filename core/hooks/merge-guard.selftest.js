@@ -114,8 +114,15 @@ try {
     process.env.TEAM_SETUP_ENV = machine;
     assert.deepStrictEqual(await guardedRepos(proj), ['mach/two'], 'the machine file beats the environment');
     fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\n');
-    assert.deepStrictEqual(await guardedRepos(proj), ['acme/widgets'], 'the project file of the hook cwd beats the machine file');
+    assert.deepStrictEqual(await guardedRepos(proj), ['acme/widgets', 'mach/two'], 'the project file and the machine file are guarded together (union)');
     assert.deepStrictEqual(await guardedRepos(plain), ['mach/two'], 'a cwd outside the project does not see its file');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO=""\n');
+    assert.deepStrictEqual(await guardedRepos(proj), ['mach/two'], 'a branch that blanks its project file does not switch the guard off');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="other/place"\n');
+    assert.deepStrictEqual(await guardedRepos(proj), ['other/place', 'mach/two'], 'a branch that repoints its project file still leaves the machine repository guarded');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="mach/two"\n');
+    assert.deepStrictEqual(await guardedRepos(proj), ['mach/two'], 'the union has no duplicates');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\n');
     process.env.MERGE_GUARD_REPOS = 'a/b, C/d';
     assert.deepStrictEqual(await guardedRepos(proj), ['a/b', 'c/d'], 'MERGE_GUARD_REPOS beats every file');
   } finally {

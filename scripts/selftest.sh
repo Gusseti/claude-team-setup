@@ -21,7 +21,7 @@ out="$(I --only agents)"; echo "$out" | grep -q '^new .*gate/' && r=1 || r=0; ok
 # 2 apply: every expected file lands
 I --apply >/dev/null; ok "apply exits 0" $?
 missing=0
-for f in agents/*.md commands/*.md skills/master-dispatch/* gate/* hooks/*; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
+for f in core/agents/*.md core/commands/*.md core/skills/master-dispatch/* core/gate/* core/hooks/*; do g="${f#core/}"; [ -f "$CLAUDE_HOME/$g" ] || { echo "missing: $g"; missing=1; }; done
 for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
 ok "every expected file installed" $missing
 [ ! -e "$CLAUDE_HOME/CLAUDE.md" ] && [ ! -e "$CLAUDE_HOME/settings.json" ]; ok "CLAUDE.md and settings.json never created" $?
@@ -60,7 +60,7 @@ same_cfg "old machine file alone: every key resolves as before" "C:/old/repo|old
 [ "$(cfg_sh "$T/plain" TEAM_RDB_A_MYSQL TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_CLAIM_LABEL TEAM_RDB_DB_NAME)" = "3308|C:/old/repo/.claude/worktrees|C:/old/repo/.claude/reports|claude-local|app_test|" ]; ok "old machine file alone: derived values and new defaults" $?
 # no file at all: defaults only
 export TEAM_SETUP_ENV="$TW/missing.env"
-[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE)" = "claude-local|staging|app_test||" ]; ok "no file: defaults" $?
+[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE TEAM_LEARN_LABEL TEAM_SETUP_REPO)" = "claude-local|staging|app_test||learn||" ]; ok "no file: defaults (TEAM_LEARN_LABEL learn, TEAM_SETUP_REPO empty)" $?
 # layers: project beats machine beats environment
 printf 'TEAM_CLAIM_LABEL="mach"\nTEAM_NITS_ISSUE="2"\nTEAM_GH_REPO="mach/repo"\n' > "$T/m.env"
 cat > "$T/proj/.claude/team-setup.env" <<'X'
@@ -98,7 +98,7 @@ I | grep -q '^changed .*agents/quick.md'; ok "edited file shows as changed" $?
 I --apply >/dev/null; ok "apply over changed file exits 0" $?
 b="$(ls -d "$CLAUDE_HOME"/backup-team-setup-*/agents/quick.md 2>/dev/null | head -1)"
 [ -n "$b" ] && grep -q '# local edit' "$b"; ok "backup holds the edited copy" $?
-cmp -s <(tr -d '\r' < "$R/agents/quick.md") <(tr -d '\r' < "$CLAUDE_HOME/agents/quick.md"); ok "installed file matches the repo again" $?
+cmp -s <(tr -d '\r' < "$R/core/agents/quick.md") <(tr -d '\r' < "$CLAUDE_HOME/agents/quick.md"); ok "installed file matches the repo again" $?
 echo "# local edit" >> "$CLAUDE_HOME/agents/quick.md"
 
 # 7 guard: held slot and freeze file
@@ -126,7 +126,7 @@ mkdir -p "$T/newproj"
 I --init-project "$T/newproj" >/dev/null; ok "--init-project dry run exits 0" $?
 [ ! -e "$T/newproj/.claude" ]; ok "--init-project dry run writes nothing" $?
 I --apply --init-project "$T/newproj" >/dev/null; ok "--init-project --apply exits 0" $?
-cmp -s <(tr -d '\r' < "$R/config/project.team-setup.env.example") <(tr -d '\r' < "$T/newproj/.claude/team-setup.env"); ok "--init-project writes the project example" $?
+cmp -s <(tr -d '\r' < "$R/project-template/.claude/team-setup.env") <(tr -d '\r' < "$T/newproj/.claude/team-setup.env"); ok "--init-project writes the project example" $?
 echo "TEAM_NITS_ISSUE=5" >> "$T/newproj/.claude/team-setup.env"
 I --apply --init-project "$T/newproj" | grep -q '^kept'; ok "--init-project keeps an existing file" $?
 grep -q 'TEAM_NITS_ISSUE=5' "$T/newproj/.claude/team-setup.env"; ok "--init-project never overwrites" $?

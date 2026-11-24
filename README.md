@@ -8,14 +8,17 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 | Folder | Installed to | What |
 |---|---|---|
-| `agents/` | `~/.claude/agents/` | 9 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) |
-| `commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
-| `skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
-| `gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
-| `hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment) |
-| `claude/` | `~/.claude/CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
+| `core/agents/` | `~/.claude/agents/` | 9 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) |
+| `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
+| `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
+| `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
+| `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment) |
+| `core/rules/` | `~/.claude/CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
+| `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
+| `learning/` | not installed | the setup's own improvement list: open and applied proposals (see "Learning" below) |
 | `settings/` | printed, or merged with `--merge-hooks` | hook wiring and the plugin list |
-| `config/` | `~/.claude/gate/team-setup.env`, `gate/project.team-setup.env.example` | the machine config file (created only when missing) and the example of the project config file (`--init-project` copies it into a project) |
+| `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
+| `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
 
 **Never included:** credentials, `.env` files, `settings.json` itself, memory, session logs, plugin caches, state files (queue, freeze, Terra status), `*.bak` files. `scripts/check-no-secrets.sh` enforces this on every commit.
 
@@ -45,7 +48,7 @@ Then, once:
 3. Add `@CLAUDE.team.md` to your `~/.claude/CLAUDE.md`.
 4. Without `--merge-hooks`, paste the printed hook block into `settings.json`.
 
-The installer never deletes a file, never overwrites `settings.json` or `CLAUDE.md`, and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` (dry run without `--apply`, never overwrites).
+The installer never deletes a file, never overwrites `settings.json` or `CLAUDE.md`, and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
 
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
 
@@ -60,7 +63,7 @@ The scripts and hooks read every `TEAM_*` key through `gate/config.sh` (bash) an
 3. the process environment.
 4. the default.
 
-Any key may be in either file; the table says where it belongs. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` the same way, starting from the `cwd` of the hook input.
+Any key may be in either file; the table says where it belongs. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
 
 | Key | Layer | Meaning | Default if unset |
 |---|---|---|---|
@@ -69,7 +72,7 @@ Any key may be in either file; the table says where it belongs. `TEAM_REPO` need
 | `TEAM_REPORTS_DIR` | machine | reports and ledgers | `$TEAM_REPO/.claude/reports` |
 | `TEAM_TMP_DIR` | machine | jest cache and gate output | `%LOCALAPPDATA%/Temp` on Windows, else `$TMPDIR` or `/tmp` |
 | `TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS` | machine | commands that start test lane A (only printed in a "not running" message) | none |
-| `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards |
+| `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |
 | `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | `claude-local` |
@@ -80,7 +83,7 @@ Any key may be in either file; the table says where it belongs. `TEAM_REPO` need
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
-Examples: `config/team-setup.env.example` (machine) and `config/project.team-setup.env.example` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
+Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
 
 **Adding a second project:** run `bash install.sh --apply --init-project /path/to/other-project`, fill in its `.claude/team-setup.env`, commit it there. Nothing changes in `~/.claude`: the same scripts read whichever project file belongs to the directory they run in. The gate worktree, shared-install worktree and test lanes are per project, so give each project its own names and ports.
 
@@ -94,7 +97,7 @@ Examples: `config/team-setup.env.example` (machine) and `config/project.team-set
 
 Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `bash scripts/selftest.sh` (installs into a temp folder and checks it; it takes a few minutes). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
 
-Two files have a size budget (they are loaded into every orchestrator session): `commands/orchestrate.md` at most 28672 bytes and `skills/master-dispatch/SKILL.md` at most 16384 bytes. `selftest.sh` checks both.
+Two files have a size budget (they are loaded into every orchestrator session): `core/commands/orchestrate.md` at most 28672 bytes and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes. `selftest.sh` checks both.
 
 ## Releasing a version
 

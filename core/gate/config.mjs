@@ -46,11 +46,15 @@ export function teamConfig(cwd = process.cwd()) {
   const project = projFile ? parse(projFile) : {};
   const raw = k => project[k] ?? machine[k] ?? process.env[k];
   const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
-  return function team(key, fallback = '') {
+  const team = function team(key, fallback = '') {
     if (key === 'TEAM_REPO') return repo || fallback;
     const v = raw(key);
     return v === undefined || v === '' ? fallback : expandWith(v, repo);
   };
+  // The raw value of one key in each layer, not merged: { project, machine, env } (empty string when absent).
+  // merge-guard.js uses it to guard the union of the project file's and the machine file's repository.
+  team.layers = key => ({ project: project[key] ?? '', machine: machine[key] ?? '', env: process.env[key] ?? '' });
+  return team;
 }
 
 export const team = teamConfig();

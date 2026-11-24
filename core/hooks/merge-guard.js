@@ -16,8 +16,9 @@
 // Recommended line: `Review: <model> (<effort>), reviewed head <sha>. Verdict: APPROVE.`
 //
 // Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
-// Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO: the project file of the directory the
-// hook runs in (<project root>/.claude/team-setup.env), then ~/.claude/gate/team-setup.env, then the environment (gate/config.mjs).
+// Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO of the project file of the directory the
+// hook runs in (<project root>/.claude/team-setup.env) AND of ~/.claude/gate/team-setup.env together (the union: a branch that
+// edits its checked-in project file cannot switch the guard off), else the environment (gate/config.mjs).
 // Any other repository passes untouched; with neither set, nothing is guarded.
 // CLI: node merge-guard.js --check <pr number> [owner/repo]   (exit 0 pass, 1 refuse, 2 could not read the PR)
 
@@ -26,18 +27,22 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-/** Guarded repositories (lower case) for a directory: MERGE_GUARD_REPOS, else TEAM_GH_REPO through the shared lookup of gate/config.mjs. */
+/**
+ * Guarded repositories (lower case) for a directory: MERGE_GUARD_REPOS, else the UNION of the project file's and the machine
+ * file's TEAM_GH_REPO (a branch that edits its checked-in project file cannot switch the guard off), else the environment's.
+ */
 async function guardedRepos(cwd) {
   let list = process.env.MERGE_GUARD_REPOS || '';
   if (!list) {
     try {
       const { teamConfig } = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
-      list = teamConfig(cwd || process.cwd())('TEAM_GH_REPO');
+      const L = teamConfig(cwd || process.cwd()).layers('TEAM_GH_REPO');
+      list = [L.project, L.machine].filter(Boolean).join(',') || L.env;
     } catch {
       list = '';
     }
   }
-  return list.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+  return [...new Set(list.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))];
 }
 const SHA = '[0-9a-f]{7,40}';
 const VERDICT = /\b(APPROVED?|REQUEST(?:S|ED)?\s+CHANGES)\b/;
