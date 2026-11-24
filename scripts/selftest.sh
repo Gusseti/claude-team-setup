@@ -251,6 +251,12 @@ fi
 mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
 I --check >/dev/null; ok "the install matches the repo again after the link test" $?
 
+# 8b nits-lint.sh: an open line needs a reason tag and a cited place that exists (ref HEAD of this repository)
+nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin ); }
+out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big]' | nl)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^NO-TAG ')" = 1 ] && [ "$(echo "$out" | grep -c '^NO-FILE ')" = 1 ] && [ "$(echo "$out" | grep -c '^PAST-END ')" = 1 ]; ok "nits-lint flags a missing tag, a missing file and a line past the end, and nothing else" $?
+printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
+
 # 9 byte budgets (the harness that loads these two files refuses larger ones)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 28672 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 28672 bytes, SKILL.md ($src2) at most 16384 bytes" $?
