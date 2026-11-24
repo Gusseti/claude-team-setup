@@ -104,7 +104,7 @@ After each finished batch run the learn step (it also files the batch's nits by 
 
 Scheduled task "Master follow-up", hourly, fresh session (`bindToCurrentThread: false`, `freshSession: true`): reads ledger and status file, lists threads, checks `gh pr list`, nudges a stalled thread at most once per 2 hours (`<time> NUDGE B<n>`), messages the Master Thread only when the owner is needed or a thread is stuck; never dispatches, merges or touches production. Pause it when no thread runs; update its `currentThreadId` when the Master thread changes.
 
-Owner rules 2026-11-23 (learn-weekly #2970): (1) Umbrella issue: after 2 partial batches on the same issue, Master splits it into real sub-issues with Done/Proof sections and dispatches those; never a third batch on the same umbrella. (2) Time box: a running batch with no pushed commit for 60 minutes gets one nudge; no commit 60 minutes after the nudge, `t3_thread_interrupt` it and log `<time> BOX B<n>` in dispatch-ledger.md with what is left; the issues go back to ready (relaunch only after a split or a rewritten brief).
+Owner rules 2026-11-23 (learn-weekly #2970): (1) Umbrella issue: after 2 partial batches on the same issue, Master splits it into real sub-issues with Done/Proof sections and dispatches those; never a third batch on the same umbrella. (2) Time box: a running batch with no pushed commit for 60 minutes, or 2 boxes after its claim, gets one nudge; no commit 60 minutes after the nudge, `t3_thread_interrupt` it and log `<time> BOX B<n>` in dispatch-ledger.md with what is left; the issues go back to ready (relaunch only after a split or a rewritten brief).
 
 ## Owner input and rules
 
