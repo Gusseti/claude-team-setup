@@ -12,3 +12,5 @@ terra-status.txt
 node_modules/
 backup-team-setup-*/
 .claude/
+!project-template/.claude/
+!project-template/.claude/**

@@ -154,7 +154,23 @@ out="$(bash "$T/gen/scripts/check-generic.sh")"; rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "^a.txt:1: $word\$" && ! echo "$out" | grep -q '^CHANGELOG'; ok "check-generic flags a project name (any case) and skips CHANGELOG.md" $?
 echo clean > "$T/gen/a.txt"; bash "$T/gen/scripts/check-generic.sh" >/dev/null; ok "check-generic passes when the name is gone" $?
 
-# 9 byte budgets
+# 8e project overlay: templates are copied once, every generic rule file names its overlay, the split map is complete
+ov=0; for f in orchestrate agents learn; do [ -f "$T/newproj/.claude/team/$f.md" ] || { echo "missing overlay template: $f.md"; ov=1; }; done; [ "$ov" = 0 ]; ok "--init-project copies the overlay templates (orchestrate, agents, learn)" $?
+echo "# mine" >> "$T/newproj/.claude/team/agents.md"; I --apply --init-project "$T/newproj" | grep -q '^kept .*team/agents.md'; ok "--init-project keeps an existing overlay file" $?
+grep -q '# mine' "$T/newproj/.claude/team/agents.md"; ok "--init-project never overwrites an overlay file" $?
+bad=0
+grep -q '.claude/team/orchestrate.md' "$R/core/commands/orchestrate.md" || bad=1
+grep -q '.claude/team/orchestrate.md' "$R/core/skills/master-dispatch/SKILL.md" || bad=1
+grep -q '.claude/team/learn.md' "$R/core/skills/master-dispatch/learn.md" || bad=1
+grep -q '.claude/team/agents.md' "$R/core/rules/CLAUDE.md" || bad=1
+for a in "$R"/core/agents/*.md; do grep -q '.claude/team/agents.md' "$a" || { echo "no overlay pointer: $a"; bad=1; }; done
+ok "orchestrate, SKILL, learn, house rules and all agents point to the project overlay" $bad
+bash "$R/scripts/check-split-map.sh" >/dev/null; ok "check-split-map: every old rule line has a row in docs/split-map.md" $?
+grep -q 'check-split-map.sh' "$R/scripts/selftest.sh"; ok "selftest runs check-split-map" $?
+
+# 9 byte budgets (the harness that loads these two files refuses larger ones)
+src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
+[ "$src1" -le 28672 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 28672 bytes, SKILL.md ($src2) at most 16384 bytes" $?
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
 [ "$sz1" -le 28672 ]; ok "orchestrate.md at most 28672 bytes ($sz1)" $?
 [ "$sz2" -le 16384 ]; ok "master-dispatch/SKILL.md at most 16384 bytes ($sz2)" $?

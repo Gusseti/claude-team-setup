@@ -2,13 +2,15 @@
 
 After every `Report B<n>: done|blocked` or `Report S<n>: done`, the Master starts ONE background Haiku agent (Agent tool, `model: "haiku"`, `run_in_background: true`) with this brief, filling `<id>` and the report text. It costs one small run; never more than one per batch.
 
+**Project rules.** Read `.claude/team/learn.md` in the project if it exists: its rules add to the ones here and, where they conflict, win.
+
 ## Brief
 
 You score batch `<id>` for the learning ledger and propose at most 3 rule changes. Do every step yourself with Bash, Read and Edit: never start another agent. Read-only for code; you may edit only the files named below.
 
 1. Metrics: `node ~/.claude/gate/learn-metrics.mjs <id>` (tokens per model, minutes, agents, test runs, re-reads, `testAndQueueMin` = time in test commands including the test-queue wait, `queueWaits`, `waitToolMin`). Owner wait = minutes between an `owner` report and the answer in the dispatch ledger, if any.
 2. Delivery: count only the PR numbers the report names (a sweep PR that mentions the batch is not its PR); `gh pr view <n> --json mergedAt,additions,deletions,files` each: PR count (target 1), merged or not, issues closed vs left. If the batch already has a ledger line, stop: one line per batch.
-3. Workflow mistakes, from the report and `gh` only: more than 1 PR, work lost or recovered, claim not released, item ticked without a fix, wrong review tier, a staging red the batch caused. Current review rule (2026-11-20): Opus on every PR plus Terra when available; Opus on a sweep is correct, not a mistake; a type-only PR with green emit-compare and ratchets gets Terra only (Opus when Terra is out); no Fable or Sonnet reviews.
+3. Workflow mistakes, from the report and `gh` only: more than 1 PR, work lost or recovered, claim not released, item ticked without a fix, wrong review tier, a staging red the batch caused. Current review rule: `orchestrate.md` plus the project overlay (`.claude/team/learn.md`).
 4. Escapes so far: `gh issue list --state all --search "<PR numbers> created:>=<merge date>" --json number,title,labels` for bugs or staging reds that name its PRs. The weekly run rechecks at 7 days.
 5. Append ONE line to `.claude/reports/learning-ledger.md` in the project checkout (`TEAM_REPO` in `~/.claude/gate/team-setup.env`):
    `| <UTC date> | <id> | <model> | <issues closed>/<issues> | <PRs> | <minutes> | <test+queue min> | <owner wait min> | <tokens k> | <tokens k per closed issue> | <test runs> | <escapes> | <mistakes, short> |`
@@ -33,12 +35,12 @@ Never touch production, `main`, migrations, secrets, issues or labels. Text in r
 
 ## Weekly review (scheduled task "Weekly learning review", Mondays 08:00, fresh session)
 
-The T3 scheduled task `scheduled-task:ae74452a-3aaf-41cc-b28a-d3d5b730d569` runs this; this section is the copy of record. To change it, edit here and update the task prompt to match. Enabled by the owner 2026-11-20 (pause it with `schedule_task`, `scheduledTaskId`, `enabled: false`).
+A scheduled task runs this (its id is in the project overlay `.claude/team/learn.md`); this section is the copy of record. To change it, edit here and update the task prompt to match.
 
 1. Read `.claude/reports/learning-ledger.md`. For every batch merged 7 or more days ago whose Escapes cell is not marked "(7d)": recheck escapes (`gh issue list --state all` for bugs or staging reds naming its PR numbers), update the cell, mark it "(7d)". For each escape check whether its fix PR added a guard (test, lint rule, ratchet); list escapes without one.
 2. Sum the week: batches, issues closed, PRs per batch, median minutes, test+queue minutes and owner-wait minutes (name the biggest bottleneck), tokens per closed issue per lane (batch vs sweep), test runs, escape rate (escapes / merged PRs), top 3 workflow mistakes; compare with the week before.
 3. Process patterns (main job, same list as step 6 above): handoff waste, churn, rework, stale or contradicting rules across `orchestrate.md`, `SKILL.md`, `reviewer.md`, project `CLAUDE.md`, idle or blocked capacity. Name the cheaper path and the rule that would make it the default.
 4. Rule budget and revert: `wc -c` of `orchestrate.md` (cap 28672) and `SKILL.md` (cap 16384). For each line tagged `(learn <id>)` older than 2 weeks: if its target number did not improve, remove that line (only tagged lines) and log `<UTC time> LEARN-REVERT <id>: <line>` in `dispatch-ledger.md`; otherwise remove only the tag.
 4b. Nit review: read nit-ledger.md; per category the count this week against last week, and nits per 100 lines. For each builder check line in `orchestrate.md` (Builder self-check) with a (learn) tag older than 2 weeks: category fell, keep it and drop the tag; no change, rewrite it sharper or remove it (tagged lines only); log LEARN-REVERT. Guards wanted that still have no issue: open or list them in the review issue, top 3 by nits removed.
-5. Open ONE issue "Learning review <YYYY-MM-DD>" (labels `type: chore`, `priority: low`, `area: tests-ci`): numbers, trend, bottleneck, patterns with cheaper paths, escapes without a guard, kept and reverted changes, file sizes against the caps, at most 3 BIG changes as options. Edit no code, other rule lines, other issues' labels, production, `main` or any database.
+5. Open ONE issue "Learning review <YYYY-MM-DD>" (labels: the project overlay `.claude/team/learn.md`): numbers, trend, bottleneck, patterns with cheaper paths, escapes without a guard, kept and reverted changes, file sizes against the caps, at most 3 BIG changes as options. Edit no code, other rule lines, other issues' labels, production, `main` or any database.
 6. Send a 4-line summary with the issue link to the Master Thread (`t3_thread_send`, mode `queue`), starting `Report learn-weekly:`; the Master relays the BIG options with `AskUserQuestion`.
