@@ -301,6 +301,8 @@ out="$(TEAM_ISSUE_LINT=block il --stdin < "$T/il/rep/1.md")"; rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ]; ok "issue-lint passes a goal with numbered results (form headings, CRLF, a wrapped line)" $?
 out="$(printf '## Goal\n_No response_\n## Expected results\nE1. works\nE1. a -> b\n' | TEAM_ISSUE_LINT=block il --stdin)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | tr '\n' ' ')" = "NO-OUTCOME E1 DUP E1 NO-GOAL " ]; ok "issue-lint names an empty goal, a result with no outcome and a number used twice" $?
+out="$(printf '## Goal\nx\n## Expected results\nE1 (regression guard). old import -> still 200\n- **E2 (regression guard).** no arrow\n' | TEAM_ISSUE_LINT=block il --stdin)"; rc=$?
+[ "$rc" = 1 ] && [ "$out" = "NO-OUTCOME E2" ]; ok "issue-lint reads a result marked (regression guard) as a numbered result" $?
 il --template | TEAM_ISSUE_LINT=block il --stdin | grep -qx TEMPLATE; ok "issue-lint flags the unfilled template" $?
 out="$(il 1 2 3)"; rc=$?
 [ "$rc" = 0 ] && [ "$out" = $'PASS #1\nWARN #2: NO-GOAL, NO-RESULTS\nWAIVED #3: epic, the sub-issues carry the work' ] && [ "$(wc -l < "$T/il/rep/issue-lint.log" | tr -d ' ')" = 3 ]; ok "issue-lint in warn mode: PASS, WARN and WAIVED, exit 0, one log line each" $?

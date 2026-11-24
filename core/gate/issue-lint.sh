@@ -16,6 +16,7 @@
 #   NO-GOAL     no Goal heading with text under it
 #   NO-RESULTS  no Expected results heading with at least one E<n> line under it
 #   NO-OUTCOME  an E<n> line has no "->": it does not say what is expected
+# A result that says a behaviour stays as it is carries a mark after its number: "E3 (regression guard). <state> -> <outcome>".
 #   DUP         an E number is used twice
 #   TEMPLATE    a placeholder of --template is still in the body
 # Mode: the machine key TEAM_ISSUE_LINT (or the environment): `warn` (the default: problems are printed, exit 0),
@@ -62,7 +63,8 @@ lint_body() {
     case "$sec" in
       goal) case "$line" in *[![:space:]]*) [ "$line" = "_No response_" ] || goal=1 ;; esac ;;
       "expected results")
-        if [[ "$line" =~ ^[[:space:]]*([-*][[:space:]]+)?(\*\*)?E([0-9]+)[.:\)] ]]; then
+        # "E3 (regression guard). ..." is a result that says a behaviour stays as it is (learn R122).
+        if [[ "$line" =~ ^[[:space:]]*([-*][[:space:]]+)?(\*\*)?E([0-9]+)([[:space:]]*\([^\)]*\))?[.:\)] ]]; then
           flush
           n="${BASH_REMATCH[3]}"
           case "$seen" in *" $n "*) echo "DUP E$n"; bad=1 ;; esac
