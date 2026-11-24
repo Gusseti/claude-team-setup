@@ -33,7 +33,7 @@ Rules: `| id | from | target | proposal | view |` (`from` is the batch or sweep 
 ## Applying a SETUP proposal (only on the owner's word)
 
 1. The owner says yes to the row (or to the batch of rows). Without that word nothing below happens.
-2. Edit the file in this repository. `orchestrate.md` must stay at most 28672 bytes and `SKILL.md` at most 16384; a line that would cross the cap replaces or shortens another one.
+2. Edit the file in this repository. `orchestrate.md` must stay at most 28672 bytes and `SKILL.md` at most 16384; a line that would cross the cap replaces or shortens another one. A rule the Master needs only when it writes a brief goes to `core/skills/master-dispatch/briefs.md`, which has no cap.
 3. Add a line to `CHANGELOG.md` (under the unreleased or next version).
 4. Run `bash scripts/check-no-secrets.sh`, `bash scripts/check-generic.sh` and `bash scripts/selftest.sh`.
 5. Commit with a subject that starts `learn(<id>):`, for example `learn(R22): ...`. One proposal per commit.

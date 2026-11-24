@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 - 2026-11-24
+
+The owner decided the open learn proposals: 51 rule rows applied, 4 rejected. Row by row with commits: `learning/applied.md`.
+
+- **New file `core/skills/master-dispatch/briefs.md`.** The Master's brief rules (checks before a brief, lines per kind of work). It is read when a brief is written and has no size cap; `SKILL.md` points to it from Dispatch step 6. Learn rules (2) to (4) moved there unchanged.
+- **`orchestrate.md`.** One proof set in step 4 (related tests, importers on a changed signature, SQL or runtime behaviour, suites that assert a changed output, rerun on the final head). Builder self-check: old names and absolute claims are grepped across the whole repository, a test fails per reverted fix hunk, moved tests keep their assertions, a bug shape is fixed across the folder, a timing run for list SQL, fixtures for a new checker, read a shared sink first. Reviews: one verdict per comment, a delta verdict from every reviewer that ran. Fix loop: wording fixes use no round, leftovers in the PR's own files go back to the builder. A bug fix states its cause as proven or not proven. A batch never touches the labels or status of a rolling shared issue.
+- **`SKILL.md`.** Intake counts tracked lines and posts dropped ones; a read-only check answers an owner question first; the sweep pre-launch count moves items over about 3 files; the full gate runs after 10 merged PRs or 2 hours with threads alive; the installer's drift check runs every tick.
+- **`reviewer.md`.** Doc rewrites are checked sentence by sentence and a false statement is blocking; a reproduced bug in a file the PR changes is fixed in that PR; reviewers grep their own "only" and count claims.
+- **Sizes.** `orchestrate.md` 28595 of 28672 bytes, `SKILL.md` 16274 of 16384: the next rule in either must replace text or go to `briefs.md`.
+
 ## 0.4.0 - 2026-11-24
 
 The repository now holds a copy of every third-party plugin and skill the setup uses, and is a private plugin marketplace.
