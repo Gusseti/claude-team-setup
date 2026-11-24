@@ -7,7 +7,7 @@ Do not use graphify by default: plain search is cheaper (measured 2026-11-15: 20
 
 # agent-team
 - Before you edit anything under `~/.claude`, read `~/.claude/TEAM-SETUP.md`: those files are installed copies of a repository, and a change belongs in that repository.
-- A global agent team lives in `~/.claude/agents/` (quick, check, documenter, explorer, frontend, backend, tester, reviewer) with `/orchestrate` and `/team-review` commands. Index of where each rule lives: `~/.claude/AGENT-TEAM.md`.
+- A global agent team lives in `~/.claude/agents/` (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) with `/orchestrate` and `/team-review` commands. Index of where each rule lives: `~/.claude/AGENT-TEAM.md`.
 
 # Subagent house rules
 These apply to every subagent (builders, tester, quick, documenter, explorer, reviewer, check). Briefs do not repeat them. Read-only agents ignore the commit and edit rules.

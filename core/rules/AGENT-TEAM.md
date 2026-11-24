@@ -9,10 +9,10 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`) |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
 | Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md`, `agents.md`, `learn.md`; they add to the generic rules and win |
-| graphify protocol | "graphify-first" in `~/.claude/CLAUDE.md` |
+| graphify protocol | "graphify (opt-in only)" in `~/.claude/CLAUDE.md` |
 
 ## Members (`~/.claude/agents/`)
-Facts from each file's frontmatter (2026-11-23). Effort: `frontend`, `backend`, `tester`, `reviewer` at high; the Haiku helpers at medium.
+Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, `migration`, `tester`, `reviewer` at high; the Haiku helpers at medium.
 
 | Agent | Model | maxTurns | Notes |
 |---|---|---|---|
@@ -44,6 +44,6 @@ Facts from each file's frontmatter (2026-11-23). Effort: `frontend`, `backend`, 
 - Agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) are deliberately not used: higher cost, no nesting, no `/resume`.
 
 ## Skills in use
-- `impeccable` (github.com/pbakaus/impeccable, installed with `npx skills add`, updated with `npx skills update -g`): used by `frontend`; `docs/design.md` stays the design source of truth.
+- `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used by `frontend`; `docs/design.md` stays the design source of truth.
 - `github-issues` (github/awesome-copilot): issue creation and labels.
 - Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Skills and method").

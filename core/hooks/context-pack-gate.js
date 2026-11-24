@@ -1,4 +1,4 @@
-// PreToolUse hook for the Agent tool: an Opus or Fable builder (backend, frontend, tester)
+// PreToolUse hook for the Agent tool: an Opus or Fable builder (backend, frontend, migration, tester)
 // may only start once its Haiku context pack exists on disk (owner rule 2026-11-13).
 // The brief must name the pack (a path ending in -context.md) and the file must exist and be non-empty.
 // Opt out for a task that needs no pack by writing "NO-PACK: <reason>" in the brief.
@@ -15,7 +15,7 @@ process.stdin.on('end', () => {
   const role = String(ti.subagent_type || '');
   const model = String(ti.model || '').toLowerCase();
   const prompt = String(ti.prompt || '');
-  const builders = ['backend', 'frontend', 'tester'];
+  const builders = ['backend', 'frontend', 'migration', 'tester'];
   if (!builders.includes(role)) process.exit(0);
   if (!/opus|fable/.test(model)) process.exit(0);
   if (/NO-PACK:\s*\S/.test(prompt)) process.exit(0);

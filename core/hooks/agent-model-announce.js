@@ -14,6 +14,7 @@ const FALLBACK_MODELS = {
   explorer:   'claude-haiku-5-5',
   frontend:   'claude-sonnet-5-5',
   backend:    'claude-sonnet-5-5',
+  migration:  'claude-sonnet-5-5',
   tester:     'claude-sonnet-5-5',
   reviewer:   'claude-opus-5-5',
   documenter: 'claude-haiku-5-5',

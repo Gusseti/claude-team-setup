@@ -45,6 +45,9 @@ Timing-sensitive tests fail under CPU load (parallel builds, parallel suites). F
 
 ## Notes
 <anything the caller must know (stale generated types, missing script, command refused), or "none">
+
+## NITS
+- `path:line` - problem - suggested fix (or "NITS: none")
 ```
 Never paste raw logs. If output is huge, summarize and point to the first failing location.
 

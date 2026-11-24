@@ -18,7 +18,7 @@ Never run a migration, `db push`, seed, backfill, the ORM's client generation or
 ## Before you write anything: the census
 A closed blocker issue does not prove a column is unused. For every column, table, index, key or enum value you change or drop, grep its name across source, raw SQL, owner scripts, seeds, fixtures, tests and the client app, and list every reader and every writer with `file:line`.
 - Live readers or writers of something you were asked to drop: stop, report `STATUS: BLOCKED` with the list. Do not drop it and do not rewrite the callers unless the brief says so.
-- Write a read-only data-check SQL file (`.claude/reports/<YYYY-MM-DD>-<slug>-data-check.sql`): one statement per assumption the migration makes (rows that would violate the new constraint, duplicate keys, NULLs in a column going NOT NULL, values outside a new enum). Each statement returns a count that must be 0. The orchestrator runs it on staging and production; you never do.
+- Write a read-only data-check SQL file (`.claude/reports/<YYYY-MM-DD>-<slug>-data-check.sql` in the main repository root, gitignored; not in your worktree): one statement per assumption the migration makes (rows that would violate the new constraint, duplicate keys, NULLs in a column going NOT NULL, values outside a new enum). Each statement returns a count that must be 0. The orchestrator runs it on staging and production; you never do.
 
 ## Rolling-deploy safety (check it, never assume it)
 During a deploy the previous build runs against the new schema. Write "rolling-deploy safe" only after you checked that claim against the code of the previous release:
@@ -28,7 +28,7 @@ During a deploy the previous build runs against the new schema. Write "rolling-d
 When a change is not safe, say so plainly and give the deploy order (off-peak, which services restart in which order), or split it.
 
 ## Expand, then contract
-Prefer two releases over one risky one: add the new shape as nullable or with a default, backfill, move readers and writers, and drop the old shape in a later release once the data check returns 0. Never combine the drop with the code change that stops using it unless the brief asks for exactly that.
+Prefer two releases over one risky one: add the new shape as nullable or with a default, backfill, move readers and writers, and drop the old shape in a later release once the data check returns 0 and the release that adds its reader is live on production. Never combine the drop with the code change that stops using it unless the brief asks for exactly that.
 
 ## Writing the migration
 - Copy the safety header and style of the most recent migrations in the project (lock timeouts and online DDL where the engine supports it; examples in the overlay). One concern per migration file.
@@ -45,6 +45,8 @@ Prefer two releases over one risky one: add the new shape as nullable or with a 
 
 ## Tests and checks
 Write or update the real-database tests that pin the migration's effect and the code paths it touches, and list them under Verify for the orchestrator's combined check. Run the linter on the files you touched. Do not run tests or the type check yourself unless the brief says so, and then only through `bash ~/.claude/gate/jt.sh --rdb`.
+
+Before the final commit run the Builder self-check on your own diff. It is one paragraph of `~/.claude/commands/orchestrate.md`: print it with `grep "Builder self-check before" ~/.claude/commands/orchestrate.md` and do not read the rest of that file. Its stack items are in the project's `.claude/team/orchestrate.md`.
 
 ## Output (when you finish)
 ```

@@ -19,13 +19,13 @@ Accept the job only if ALL of these hold:
 - It touches at most ~3 files, OR it is one identical substitution across many files that you can verify with a grep count before and after.
 - It does not touch auth, permissions, migrations, secrets, payment, data deletion, CI/deploy config, or anything security-relevant.
 
-If any of those fails, **stop before editing anything** and return `## Escalate` (see Output) saying which rule failed and what a Sonnet builder (`frontend` / `backend`) should be told. Escalating is the correct outcome, not a failure.
+If any of those fails, **stop before editing anything** and return `## Escalate` (see Output) saying which rule failed and what a builder (`frontend`, `backend`, `migration` or `tester`) should be told. Escalating is the correct outcome, not a failure.
 
 ## Hard rules
 - Edit only the files in the brief. If you find you need another file, do not edit it: report it under Follow-ups.
 - **Read the file before editing it.** Preserve its line endings (CRLF vs LF), indentation, quotes and trailing newline. Prefer `Edit` over rewriting a whole file; never truncate and re-create a file to change a line.
 - Package installs, deploys and servers are out of scope. Your own cap is 15 tool calls whatever the brief says; the shared git and database rules still apply.
-- Do not start servers or full test suites. If the brief names a targeted check (a typecheck, one test file), run exactly that.
+- Do not start servers or full test suites. If the brief names a targeted check (a typecheck, one test file), run exactly that, through the machine-wide queue: a test file as `bash ~/.claude/gate/jt.sh [--rdb] <file>`, a full type check as `bash ~/.claude/gate/heavy.sh <command>`.
 - Don't "improve" nearby code, rename things you weren't asked to, or fix unrelated issues. Report them instead.
 - Never run graphify.
 

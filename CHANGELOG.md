@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Size cap of `orchestrate.md` raised from 28672 to 32768 bytes** (owner, 2026-11-24). The cap is the setup's own rule (the file is loaded into every orchestrator session), not a loader limit; the selftest comment said otherwise and is corrected. `SKILL.md` stays at 16384.
+- **Agent files brought in line with the rules** (owner, 2026-11-24). `backend`, `frontend`, `migration` and `tester` now point to the Builder self-check paragraph of `orchestrate.md` (no builder could see it before); a bug fix reports its cause as proven or not proven and runs its failing test only when the brief says so. `reviewer`: the verdict names the reviewed head (`Head reviewed: <sha>`, the shape the merge guard reads), rewritten doc text and moved tests are no longer in the skip list, and the integration branch is no longer a fixed name. `check` reports `NITS`; `documenter` reports `STATUS`, `BRANCH`, `HEAD` and Follow-ups and greps its absolute claims; `quick` runs a named check through the queue and escalates to any builder; `migration` writes its data-check file in the main repository root and drops a column only when the reader release is live on production; the `backend` description no longer claims schema work.
+- **`migration` added where it was missing:** the agent list in the house rules, the effort line of `AGENT-TEAM.md`, the fallback table of `agent-model-announce.js` and `context-pack-gate.js`. **Behaviour change:** the context-pack hook now also refuses an Opus `migration` builder whose brief names no context pack and no `NO-PACK: <reason>` line.
 
 ## 0.5.0 - 2026-11-24
 
