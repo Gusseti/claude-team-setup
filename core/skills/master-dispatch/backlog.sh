@@ -9,6 +9,9 @@
 # severity: C = critical (risk: critical/migration, security, priority: critical, owner-decision)
 #           N = normal, S = small (docs, chore)
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
+# A wrong claim label would show claimed issues as free: stop when a label is not set (no default).
+: "${TEAM_CLAIM_LABEL:?set TEAM_CLAIM_LABEL in the project .claude/team-setup.env}" "${TEAM_CLAIM_LABEL_CLOUD:?set TEAM_CLAIM_LABEL_CLOUD in the project .claude/team-setup.env}"
+export TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD # the jq program below reads them as env.*
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
 TB="${TEAM_TMP_DIR:-/tmp}/master-dispatch-$$"; trap 'rm -f "$TB"-backlog.tsv "$TB"-routed.tsv' EXIT
 OWNER=$(gh repo view --json owner --jq .owner.login) || exit 1
@@ -27,8 +30,8 @@ query($owner:String!,$name:String!,$endCursor:String){
 | ([.labels.nodes[].name]) as $l
 | ($l | index("risk: critical") != null) as $crit
 | (if   ($l|index("type: epic"))                                        then "SKIP:epic"
-   elif ($l|index("'"${TEAM_CLAIM_LABEL_CLOUD:-claude-cloud}"'")) then "SKIP:cloud"
-   elif ($l|index("agent: claude")) or ($l|index("'"${TEAM_CLAIM_LABEL:-claude-local}"'")) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
+   elif ($l|index(env.TEAM_CLAIM_LABEL_CLOUD)) then "SKIP:cloud"
+   elif ($l|index("agent: claude")) or ($l|index(env.TEAM_CLAIM_LABEL)) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
    elif ($l|index("status: blocked"))                                    then "SKIP:blocked"
    elif ($l|index("status: owner-action"))                               then "SKIP:owner-action"
    elif ($l|index("status: owner-decision"))                             then "GO"

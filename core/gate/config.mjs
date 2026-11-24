@@ -35,6 +35,9 @@ function gitDirs(cwd) {
   }
 }
 
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_NITS_ISSUE', 'TEAM_CLAIM_LABEL', 'TEAM_CLAIM_LABEL_CLOUD', 'TEAM_LEARN_LABEL', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT']);
+const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
+
 export function teamConfig(cwd = process.cwd()) {
   const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
   const machine = parse(process.env.TEAM_SETUP_ENV || path.join(here, 'team-setup.env'));
@@ -44,7 +47,9 @@ export function teamConfig(cwd = process.cwd()) {
   const root = top || (repoRaw ? expandWith(repoRaw, main) : '');
   const projFile = process.env.TEAM_PROJECT_ENV || (root ? path.join(root, '.claude', 'team-setup.env') : '');
   const project = projFile ? parse(projFile) : {};
-  const raw = k => project[k] ?? machine[k] ?? process.env[k];
+  // The project file is checked in to a branch: it beats the machine file only for PROJECT_FIRST keys, fills in FILL_IN keys
+  // when the machine file and the environment have none, and is ignored for every other key (same rule as config.sh).
+  const raw = k => (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
   const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
   const team = function team(key, fallback = '') {
     if (key === 'TEAM_REPO') return repo || fallback;

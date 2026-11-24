@@ -68,5 +68,5 @@ Backups: `slots.sh.bak-2026-11-24`, `gate.sh.bak-2026-11-24`, `learn-metrics.mjs
 
 ### Config and platform notes
 
-- Every script reads its keys through `config.sh` (bash) or `config.mjs` (node): project file `<project root>/.claude/team-setup.env`, then the machine file `~/.claude/gate/team-setup.env`, then the environment, then the default. `clean-worktrees.ps1` run directly (not through `clean-worktrees.sh`, which exports the keys) has its own small parser of the machine file: keep the `TEAM_*` values in it plain (no `$`).
+- Every script reads its keys through `config.sh` (bash) or `config.mjs` (node): project file `<project root>/.claude/team-setup.env` (only its project keys; the worktree names and lanes only when nothing else sets them; see `config.sh`), then the machine file `~/.claude/gate/team-setup.env`, then the environment, then the default. `clean-worktrees.ps1` run directly (not through `clean-worktrees.sh`, which exports the keys) has its own small parser of the machine file: keep the `TEAM_*` values in it plain (no `$`).
 - `slot_workers` in `slots.sh` reads free RAM from `/proc/meminfo` and CPU load from `powershell.exe`; where either is missing (macOS has no `/proc`, Linux has no PowerShell) a run gets 2 jest workers. Set `TD_WORKERS` to override.
