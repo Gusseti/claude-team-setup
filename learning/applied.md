@@ -161,6 +161,12 @@ Scripts and guards of the same round:
 |---|---|---|---|---|---|---|
 | G47 (follow-up) | Master, a batch that ran with `--detectOpenHandles` and could not name its leak | The summary of `jt.sh` hid the open-handle report of the runner. It now prints the first 20 lines of that report under `jt: open handles reported by jest:`, and the "did not exit" line ends with the path of the raw log. Print only: no exit code changes. | `core/gate/jt.sh`, `core/gate/README.md` | f843911 | selftest 8l (2 more checks, a stand-in runner that prints a report) and one live run with the real runner: a test that leaves a timer open printed the report with the file and line of the timer | a report longer than 20 lines (the rest stays in the raw log, whose path a hung run prints) |
 
+## Applied on 2026-11-25, tenth round (automatic; row sent by the Master after the owner asked about the errors shown on subagents)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R128 | Master, four batches measured (37 of 748 tool calls failed, none at the model service) | A house rule on how a subagent waits: the command in the foreground with a long `timeout`, or one foreground `until grep -qF ...; do sleep 5; done; tail` on the output file of a background command; never `sleep` and then read, never `Monitor`. The proposal put the loop in the background; it is a foreground command here, because a second background command leaves the subagent with the same wait. `orchestrate.md` states that `t3_background_wait` takes `taskIds` (a list) and that provider, model and options of `delegate_task` sit inside `target` (the old wording read as two top-level arguments). Checked in the setup thread's own shell: the loop with a short `sleep` runs in the foreground, `sleep 60; cat` is blocked with the message the row quotes, the output file of a background command ends with `[exited with code <n>]`, and both argument shapes match the tool schemas. Not checked inside a subagent. | `core/rules/CLAUDE.md` (house rule "Waiting for a command"), `core/commands/orchestrate.md` (T3 Code adapter) | e376af2 |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
