@@ -6,7 +6,8 @@
 #   --full  also print the raw jest output (only when the summary is not enough)
 # Output: one line per failing test "FAIL <file> > <test>: <first error line>" (max 30), suites that failed to run,
 # then jest-style "Tests:" and "Test Suites:" lines. The raw log path is printed for drill-down with grep/sed.
-# Exit code: jest's.
+# Exit code: jest's; 1 also when a green run logged after its tests were done (late-log.sh) or when a name filter
+# (-t) matched no test.
 set -u
 # Refuse a run with no test path or pattern: it would run the whole suite (2600+ files) in a slot.
 # The full suite belongs to gate.sh; JT_ALLOW_ALL=1 overrides for a deliberate whole-suite run (owner rule 2026-11-17).
@@ -157,6 +158,16 @@ fi
 # learn G32: a log line after the tests are done fails the run (jest itself keeps such a run green).
 LATE="$(bash "$(dirname "${BASH_SOURCE[0]}")/late-log.sh" "$LOG")" || { [ "$CODE" -eq 0 ] && CODE=1; }
 
+# learn R23: -t is a regular expression on the full test name. A name with ( ) or [ ] matches no test; jest then
+# skips every test and exits 0. A name filter that ran no test is a red run, with the reason.
+NOMATCH=""
+case " $* " in *" -t "*|*" -t="*|*" --testNamePattern"*)
+  if grep -q '"numPassedTests":0,' "$JSON" && grep -q '"numFailedTests":0,' "$JSON" && ! grep -q '"numPendingTests":0,' "$JSON"; then
+    NOMATCH="jt: the name filter matched no test, so every test was skipped. -t is a regular expression on the full test name: put a backslash before ( ) [ ] . * + ? |, or pass a plain part of the name."
+    [ "$CODE" -eq 0 ] && CODE=1
+  fi ;;
+esac
+
 {
 JT_JSON="$JSONP" node -e '
 const fs = require("fs"), path = require("path");
@@ -183,6 +194,7 @@ if grep -q '"numTotalTestSuites":0' "$JSON"; then
   echo "jt: no suites ran. Last 5 log lines:"; tail -n 5 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
 fi
 [ -n "$LATE" ] && echo "$LATE"
+[ -n "$NOMATCH" ] && echo "$NOMATCH"
 [ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
 } | tee "$DIR/summary.txt"
 

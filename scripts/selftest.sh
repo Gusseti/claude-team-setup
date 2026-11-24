@@ -308,6 +308,17 @@ TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/nu
 [ "$rc1" = 1 ] && [ "$rc2" = 0 ] && [ "$rc3" = 2 ]; ok "issue-lint: block mode exits 1, off exits 0, an unreadable issue exits 2" $?
 grep -q '^  - code-review-and-quality$' "$CLAUDE_HOME/agents/reviewer.md" && [ -f "$CLAUDE_HOME/skills/code-review-and-quality/references/shared/security-checklist.md" ]; ok "the reviewer preloads the review skill, and the skill is installed with its checklists" $?
 
+# 8h jt.sh (learn R23): a name filter that matches no test is a red run (a stand-in npx, no test runner)
+mkdir -p "$T/jtbin" "$T/jtrun"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done\nprintf "%%s" "$FAKE_JSON" > "$f"\n' > "$T/jtbin/npx"; chmod +x "$T/jtbin/npx"
+jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
+jskip='{"numTotalTestSuites":1,"numPassedTestSuites":0,"numFailedTestSuites":0,"numPendingTestSuites":1,"numTotalTests":4,"numPassedTests":0,"numFailedTests":0,"numPendingTests":4,"numTodoTests":0,"testResults":[]}'
+jone='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":4,"numPassedTests":1,"numFailedTests":0,"numPendingTests":3,"numTodoTests":0,"testResults":[]}'
+out="$(FAKE_JSON="$jskip" jt a.test.js -t 'x (y)')"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^jt: the name filter matched no test'; ok "jt.sh fails a -t run in which every test was skipped, and says why" $?
+out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.test.js >/dev/null; rc2=$?
+[ "$rc1" = 0 ] && ! echo "$out" | grep -q 'name filter' && [ "$rc2" = 0 ]; ok "jt.sh keeps a matching -t run, and an all-skipped run without -t, green" $?
+
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 32768 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 32768 bytes, SKILL.md ($src2) at most 16384 bytes" $?
