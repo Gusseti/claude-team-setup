@@ -1,0 +1,33 @@
+# Third-party notices
+
+This repository holds unmodified copies of third-party plugins and skills, so one `git clone` rebuilds the whole setup. Each copy keeps its own licence file inside its folder. The copies are not ours: never edit one by hand (see `CLAUDE.md`). Dates are the day the copy was taken from the machine the setup was packaged on.
+
+## Copied
+
+| Name | Version | Upstream | Licence | Copied | Where | Status | Size |
+|---|---|---|---|---|---|---|---|
+| caveman | 4.1.0 (commit c310c9d300df) | https://github.com/JuliusBrussee/caveman | Apache-2.0 (also `LICENSE-MIT`, `LICENSING.md`, `NOTICE` in the folder) | 2026-11-24 | `plugins/caveman/` | unmodified copy | 25.8 MB |
+| ponytail | 5.3.3 (commit 96608e078b2d) | https://github.com/DietrichGebert/ponytail | MIT | 2026-11-24 | `plugins/ponytail/` | unmodified copy | 12.2 MB |
+| superpowers | 7.0.2 (tag v7.0.2) | https://github.com/obra/superpowers | MIT | 2026-11-24 | `plugins/superpowers/` | unmodified copy | 2.0 MB |
+| savvy-progress | 1.2.1 (commit c871c153ead5; upstream folder `plugins/savvy-progress`) | https://github.com/johnnyvizz/claude-kit | MIT (upstream repository licence; `LICENSE` added, see below) | 2026-11-24 | `plugins/savvy-progress/` | unmodified copy plus the added `LICENSE` | 0.1 MB |
+| impeccable (skill) | 4.8.1 (tag skill-v4.8.1; upstream folder `.agents/skills/impeccable`) | https://github.com/pbakaus/impeccable | Apache-2.0 (`LICENSE` added, see below) | 2026-11-24 | `vendor/skills/impeccable/` | unmodified copy plus the added `LICENSE` | 2.3 MB |
+| github-issues (skill) | no version; upstream folder `skills/github-issues` (last upstream change to it 2026-10-07, commit d277f399db) | https://github.com/github/awesome-copilot | MIT (`LICENSE` added, see below) | 2026-11-24 | `vendor/skills/github-issues/` | unmodified copy plus the added `LICENSE` | 0.1 MB |
+| graphify (skill) | skill written by pip package `graphifyy` 0.8.44 (`.graphify_version`); the Windows variant of the skill, `name: graphify-windows` | https://github.com/safishamsi/graphify | Apache-2.0 (`LICENSE` added, see below) | 2026-11-24 | `vendor/skills/graphify/` | unmodified copy plus the added `LICENSE` | 0.1 MB |
+
+**Licence files.** `caveman`, `ponytail` and `superpowers` shipped their own `LICENSE`. For `savvy-progress`, `impeccable`, `github-issues` and `graphify` the copy had none, so the upstream licence text was added as `LICENSE` in the folder (fetched from the upstream repository's licence file through the GitHub API). That one file is the only addition to any copy.
+
+**What was left out.** Only the `.in_use/` folders that Claude Code writes into a running plugin cache (one empty marker file per process; not in any upstream repository). Everything else that the machine's copy held is in the folder; each copy was compared with the upstream file tree at the version above and holds no file that upstream lacks, except the licence files named above and, for impeccable, five files under `agents/` (`impeccable_*.toml`, `openai.yaml`) that the upstream tag also holds under `.agents/skills/impeccable/agents/`.
+
+**Graphify.** Only the skill folder is copied. The program the skill drives is the Python package `graphifyy` (see the table below).
+
+## Pinned, not copied
+
+| Name | Version | Upstream | Install |
+|---|---|---|---|
+| graphify (the program) | 0.8.44 (the version the skill copy was written by) | https://github.com/safishamsi/graphify | `pip install graphifyy==0.8.44` |
+
+Every plugin and skill that has a permissive upstream licence (MIT, Apache-2.0) is copied; none was refused.
+
+## Refreshing a copy
+
+Replace the whole folder with the new upstream version in one commit with the subject `vendor(<name>): <old> to <new>`, keep or re-add its licence file, and update the row above. Never edit inside a copy. See `README.md`.

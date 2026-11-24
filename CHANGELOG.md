@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 - 2026-11-24
+
+The repository now holds a copy of every third-party plugin and skill the setup uses, and is a private plugin marketplace.
+
+- **Plugins.** Unmodified copies under `plugins/`: superpowers 7.0.2, caveman 4.1.0, ponytail 5.3.3, savvy-progress 1.2.1. `.claude-plugin/marketplace.json` (marketplace `team-setup`) lists them; the installer does not copy plugins. README explains adding the marketplace and that only one copy of a plugin may be enabled.
+- **Skills.** Unmodified copies under `vendor/skills/`: impeccable 4.8.1, github-issues, graphify (skill only; the program is pinned as `graphifyy==0.8.44`). `install.sh` installs them to `~/.claude/skills/<name>/` with the usual dry run, backup and `--check`; a target that is a link or junction is skipped with one line.
+- **Licences.** All seven upstreams are MIT or Apache-2.0. Each copy has its licence file (added from upstream where the copy had none); `THIRD-PARTY-NOTICES.md` has one row per copy. `.gitattributes` stores `plugins/` and `vendor/` without line-ending conversion.
+- **Checks.** `selftest.sh` checks `marketplace.json`, the notices rows, the licence files, the vendored-skill install and the link guard. `check-no-secrets.sh` keeps scanning the copies; `secrets-allow.txt` allows, per folder, the categories that upstream test fixtures hold (new `@<category>` entry form). `check-generic.sh` skips `plugins/` and `vendor/`.
+- **Installer fix.** `install.sh` now builds its file list from the repository folder, so it also works when started from another directory (before, it listed nothing then).
+
 ## 0.3.0 - 2026-11-24
 
 A layout a new teammate understands at a glance, generic rules split from a project overlay, and learning in two lists.

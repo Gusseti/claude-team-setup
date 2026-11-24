@@ -176,6 +176,56 @@ ok "orchestrate, SKILL, learn, house rules and all agents point to the project o
 bash "$R/scripts/check-split-map.sh" >/dev/null; ok "check-split-map: every old rule line has a row in docs/split-map.md" $?
 grep -q 'check-split-map.sh' "$R/scripts/selftest.sh"; ok "selftest runs check-split-map" $?
 
+# 8f third-party copies: marketplace file, notices rows, licence files, vendored skills and the link guard
+node -e '
+const fs = require("fs"), path = require("path");
+const root = process.argv[1];
+const m = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin/marketplace.json"), "utf8"));
+const bad = [];
+if (!m.name) bad.push("name");
+if (!m.owner || !m.owner.name) bad.push("owner.name");
+if (!Array.isArray(m.plugins) || !m.plugins.length) bad.push("plugins[]");
+const listed = new Set();
+for (const p of (m.plugins || [])) {
+  if (!p.name || typeof p.source !== "string" || !p.source.startsWith("./")) { bad.push("plugin entry " + JSON.stringify(p.name)); continue; }
+  listed.add(path.basename(p.source));
+  const pj = path.join(root, p.source, ".claude-plugin/plugin.json");
+  if (!fs.existsSync(pj)) { bad.push(p.source + " has no .claude-plugin/plugin.json"); continue; }
+  const j = JSON.parse(fs.readFileSync(pj, "utf8"));
+  if (j.name !== p.name) bad.push(p.name + " differs from plugin.json name " + j.name);
+  if (p.version && j.version && p.version !== j.version) bad.push(p.name + " version " + p.version + " differs from plugin.json " + j.version);
+}
+for (const d of fs.readdirSync(path.join(root, "plugins"))) if (!listed.has(d)) bad.push("plugins/" + d + " is not in marketplace.json");
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }' "$R"; ok "marketplace.json parses, has the required fields, every source holds a matching plugin.json and every plugins/ folder is listed" $?
+bad=0
+for d in "$R"/plugins/*/ "$R"/vendor/skills/*/; do
+  [ -d "$d" ] || continue
+  n="$(basename "$d")"; rel="${d#"$R"/}"; rel="${rel%/}"
+  grep -qF "\`$rel/\`" "$R/THIRD-PARTY-NOTICES.md" || { echo "no row in THIRD-PARTY-NOTICES.md: $rel"; bad=1; }
+  ls "$d" | grep -qiE '^(licen[cs]e|copying)' || { echo "no licence file: $rel"; bad=1; }
+done
+ok "every folder under plugins/ and vendor/skills/ has a THIRD-PARTY-NOTICES.md row and a licence file" $bad
+bad=0
+for d in "$R"/vendor/skills/*/; do n="$(basename "$d")"; [ -f "$CLAUDE_HOME/skills/$n/SKILL.md" ] && [ -f "$CLAUDE_HOME/skills/$n/LICENSE" ] || { echo "not installed: skills/$n"; bad=1; }; done
+ok "--apply installs every vendored skill to skills/<name>/ (SKILL.md and LICENSE)" $bad
+[ ! -e "$CLAUDE_HOME/plugins" ]; ok "the installer never copies plugins" $?
+# a skill folder that is a link is never written through or replaced
+vs="$(basename "$(ls -d "$R"/vendor/skills/*/ | head -1)")"
+mkdir -p "$T/elsewhere"; echo keep > "$T/elsewhere/SKILL.md"
+mv "$CLAUDE_HOME/skills/$vs" "$T/moved-$vs"
+if MSYS=winsymlinks:nativestrict ln -s "$T/elsewhere" "$CLAUDE_HOME/skills/$vs" 2>/dev/null && [ -L "$CLAUDE_HOME/skills/$vs" ]; then
+  out="$(I --apply --only skills)"; rc=$?
+  [ $rc -eq 0 ] && echo "$out" | grep -q "^linked .*skills/$vs  (linked elsewhere, skipped)" && [ -L "$CLAUDE_HOME/skills/$vs" ] && [ "$(cat "$T/elsewhere/SKILL.md")" = keep ] && [ "$(ls "$T/elsewhere" | wc -l | tr -d ' ')" = 1 ]
+  ok "a vendored skill whose target is a link is skipped with one line, never written through or replaced" $?
+  [ "$(I --check 2>/dev/null | tail -1)" = "0 file(s) differ" ]; ok "--check skips a linked skill and still counts 0" $?
+  rm -f "$CLAUDE_HOME/skills/$vs"
+else
+  rm -rf "$CLAUDE_HOME/skills/$vs"   # ln -s fell back to a plain copy here (no symlink right): drop it, the guard is not tested
+  ok "a vendored skill whose target is a link is skipped (symbolic links unavailable here: not tested)" 0
+fi
+mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
+I --check >/dev/null; ok "the install matches the repo again after the link test" $?
+
 # 9 byte budgets (the harness that loads these two files refuses larger ones)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 28672 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 28672 bytes, SKILL.md ($src2) at most 16384 bytes" $?

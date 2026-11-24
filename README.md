@@ -18,6 +18,9 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `learning/` | not installed | the setup's own improvement list: open and applied proposals (see "Learning" below) |
 | `settings/` | printed, or merged with `--merge-hooks` | hook wiring and the plugin list |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
+| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only). Installed like the core skills; a target that is a link is skipped |
+| `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
+| `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
 
 **Never included:** credentials, `.env` files, `settings.json` itself, memory, session logs, plugin caches, state files (queue, freeze, Terra status), `*.bak` files. `scripts/check-no-secrets.sh` enforces this on every commit.
@@ -26,9 +29,9 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
-- Plugins from `settings/hooks.template.json`: `caveman`, `ponytail`, `savvy-progress`. Add the ones you want with `/plugin`.
-- Third-party skills the agents expect (not in this repo, install them yourself): `graphify` (code knowledge graph; opt-in), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), and the synced Notion/other skills if you use them.
-- Superpowers skills (`superpowers:brainstorming`, `systematic-debugging`, ...) are named in the rules.
+- Plugins the setup uses: `superpowers`, `caveman`, `ponytail`, `savvy-progress`. This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
+- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server). Notion and other synced skills are not part of this repository.
+- Superpowers skills (`superpowers:brainstorming`, `systematic-debugging`, ...) are named in the rules; they come from the `superpowers` plugin.
 
 ## Install
 
@@ -53,6 +56,24 @@ The installer never deletes a file, never overwrites `settings.json` or `CLAUDE.
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
 
 **Drift check** (for a loop or a scheduled task): `bash install.sh --check` prints one line per file that is new or differs from this repo, then `N file(s) differ`, and exits 1 when N is not 0. It prints nothing else, writes nothing and needs no queue slot.
+
+## Plugins and third-party skills
+
+`THIRD-PARTY-NOTICES.md` lists every copy with its version, upstream, licence and date. All of it is unmodified upstream text; each folder keeps its licence file.
+
+**Skills** (`vendor/skills/<name>/`): `install.sh` installs each file to `~/.claude/skills/<name>/` with the same dry run, backup and `--check` rules as the core files (`--only skills` limits the run). When `~/.claude/skills/<name>` is a symbolic link or a junction, the installer never writes through it and never replaces it: it prints one line (`linked ... (linked elsewhere, skipped)`) and goes on.
+
+**Plugins** (`plugins/<name>/`): the installer does not copy them. Add this repository as a marketplace, then install the ones you want:
+
+```
+/plugin marketplace add <owner>/<repo>            # in Claude Code; a git URL or a local path to a clone also works
+claude plugin marketplace add <path or repo>      # the same from a terminal
+/plugin install superpowers@team-setup            # likewise caveman@team-setup, ponytail@team-setup, savvy-progress@team-setup
+```
+
+Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `caveman@caveman`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
+
+**Refreshing a copy to a newer upstream version.** Take the new version from upstream (the release tag or commit named in `THIRD-PARTY-NOTICES.md` shows where it came from), replace the whole folder with it (keep the licence file; add the upstream licence text when the copy has none), update the row in `THIRD-PARTY-NOTICES.md` and the `version` in `.claude-plugin/marketplace.json`, run `bash scripts/selftest.sh`, and commit it as one commit with the subject `vendor(<name>): <old> to <new>`. Never edit a file inside a copy: the next refresh would erase the edit, and the copy would no longer be upstream's. A change you need goes upstream, or into this setup's own rules.
 
 ## Config: two layers
 

@@ -36,9 +36,13 @@ When `--check` reports drift, read the diff. A live edit that is right goes into
 | Run ledgers and reports (`learning-ledger.md`, `nit-ledger.md`, `dispatch-ledger.md`, reviews) | `TEAM_REPORTS_DIR` of the project, local | no | append only: one line per append, never rewrite a whole file, keep the file's line endings |
 | SETUP learn proposals | `learning/proposals-open.md` and `learning/applied.md` here | yes, here | append a row; apply only on the owner's word (`learning/README.md`) |
 | PROJECT learn proposals | the project's tracker (guards) or its local `learn-proposals-open.md` | no (local file) | the Master files guards; a rule change waits for the owner |
-| Vendored third-party plugins and skills (a later task adds them) | this repository, in their own folder with their licence file | yes, here | never edit a vendored copy; update it from upstream as a whole, with its licence file |
+| Vendored third-party plugins and skills (`plugins/`, `vendor/skills/`) | this repository, in their own folder with their licence file; one row each in `THIRD-PARTY-NOTICES.md` | yes, here | never edit a vendored copy by hand; replace it from upstream as a whole in one commit `vendor(<name>): <old> to <new>`, with its licence file (`README.md`) |
 | Backups `backup-team-setup-<time>/` | `~/.claude`, made by the installer | never | machine only; delete by hand when no longer needed |
 | Personal files: `settings.json`, the user's own `CLAUDE.md`, memory, credentials, session logs | the user's `~/.claude` | never | this repository neither contains nor touches them (the installer never overwrites them) |
+
+## Third-party copies
+
+`plugins/` and `vendor/` hold third-party copies. Never edit a file in them by hand. Reason: they must stay identical to upstream, so a refresh is a plain replacement and the licence notice stays true. The checks reword nothing there: `check-generic.sh` skips them, and `check-no-secrets.sh` still scans them (example values in upstream test fixtures are allowed per folder and category in `scripts/secrets-allow.txt`).
 
 ## What never enters this repository
 

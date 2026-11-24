@@ -21,6 +21,10 @@
 #                project rule overlay: orchestrate.md, agents.md, learn.md), both checked into that project, from project-template/,
 #                each only when it is missing (dry run without --apply); nothing else is installed.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
+# Third-party skills: every file under vendor/skills/<name>/ is installed to <CLAUDE_HOME>/skills/<name>/ (scope "skills", same dry run,
+#                backup and --check rules as the core files). When <CLAUDE_HOME>/skills/<name> is a symbolic link or a junction it is
+#                never written through or replaced: one line says it is linked elsewhere and the skill is skipped. Plugins under plugins/
+#                are NOT copied by this script: the repo is a plugin marketplace (see README.md).
 # CLAUDE.md is special: it is installed as CLAUDE.team.md, never over your own CLAUDE.md. Add the line @CLAUDE.team.md to it.
 # gate/team-setup.env (the machine config) is created from config/team-setup.env.example only when it does not exist yet.
 set -u
@@ -73,9 +77,22 @@ items() {
   echo "gate|config/team-setup.env.example|gate/team-setup.env.example"
   echo "gate|project-template/.claude/team-setup.env|gate/project.team-setup.env.example"
   for f in core/hooks/*; do [ -f "$f" ] && echo "hooks|$f|hooks/${f##*/}"; done
+  for f in $(find vendor/skills -type f 2>/dev/null | sort); do echo "skills|$f|skills/${f#vendor/skills/}"; done
   echo "claude|core/rules/CLAUDE.md|CLAUDE.team.md"
   echo "claude|core/rules/RTK.md|RTK.md"
   echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
+}
+# linked_elsewhere <dir>: true when <dir> is a symbolic link or an NTFS junction (its real place differs from its path)
+linked_elsewhere() {
+  local d="$1" real exp
+  [ -L "$d" ] && return 0
+  [ -d "$d" ] || return 1
+  real="$(cd -P "$d" 2>/dev/null && pwd)"; exp="$(cd -P "$(dirname "$d")" 2>/dev/null && pwd)/$(basename "$d")"
+  [ -n "$real" ] && [ "$real" != "$exp" ] && return 0
+  if command -v cygpath >/dev/null 2>&1 && command -v powershell.exe >/dev/null 2>&1; then
+    [ -n "$(powershell.exe -NoProfile -Command "(Get-Item -LiteralPath '$(cygpath -w "$d")' -Force).LinkType" 2>/dev/null | tr -d '\r')" ] && return 0
+  fi
+  return 1
 }
 same() { cmp -s <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
 put() { # put <source> <dest>: temp name, then rename
@@ -105,8 +122,22 @@ mode="DRY RUN (nothing is written; add --apply)"; [ "$APPLY" -eq 1 ] && mode="AP
 [ "$CHECK" -eq 1 ] || echo "install: $mode  repo=$SRC  target=$CLAUDE_HOME${ONLY:+  only=$ONLY}"
 if [ "$APPLY" -eq 1 ] && [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
 
+# vendored skills whose target folder is a link: skipped, one line each (on stderr under --check, which prints only the count on stdout)
+LINKED=" "
+if want skills; then
+  for sd in "$SRC"/vendor/skills/*/; do
+    [ -d "$sd" ] || continue
+    sn="$(basename "$sd")"
+    if linked_elsewhere "$CLAUDE_HOME/skills/$sn"; then
+      LINKED="$LINKED$sn "
+      if [ "$CHECK" -eq 1 ]; then echo "linked   skills/$sn  (linked elsewhere, skipped)" >&2; else printf '%-8s %s  (linked elsewhere, skipped)\n' linked "skills/$sn"; fi
+    fi
+  done
+fi
+
 while IFS='|' read -r scope rel dest; do
   want "$scope" || continue
+  case "$dest" in skills/*) sn="${dest#skills/}"; sn="${sn%%/*}"; case "$LINKED" in *" $sn "*) continue ;; esac ;; esac
   d="$CLAUDE_HOME/$dest"
   if [ ! -e "$d" ]; then st=new; elif same "$SRC/$rel" "$d"; then st=same; else st=changed; fi
   if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$dest"; fi
@@ -116,7 +147,7 @@ while IFS='|' read -r scope rel dest; do
     mkdir -p "$(dirname "$BK/$dest")" && cp -p "$d" "$BK/$dest" || { echo "install: backup of $dest failed, file left alone" >&2; nfail=$((nfail+1)); continue; }
   fi
   put "$SRC/$rel" "$d" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); }
-done < <(items)
+done < <(cd "$SRC" && items)
 
 if [ "$CHECK" -eq 1 ]; then
   echo "$((nnew+nchg)) file(s) differ"

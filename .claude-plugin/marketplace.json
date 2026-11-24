@@ -1,0 +1,31 @@
+{
+  "name": "team-setup",
+  "owner": { "name": "claude-team-setup maintainers" },
+  "metadata": { "description": "Unmodified copies of the third-party plugins the team setup uses, kept in this repository so one clone rebuilds the setup." },
+  "plugins": [
+    {
+      "name": "superpowers",
+      "source": "./plugins/superpowers",
+      "description": "Core skills library for Claude Code: TDD, debugging, collaboration patterns, and proven techniques.",
+      "version": "7.0.2"
+    },
+    {
+      "name": "caveman",
+      "source": "./plugins/caveman",
+      "description": "Ultra-compressed communication mode. Shortens prose while preserving technical terms, code, commands, and exact errors.",
+      "version": "4.1.0"
+    },
+    {
+      "name": "ponytail",
+      "source": "./plugins/ponytail",
+      "description": "Lazy senior dev mode. Forces the simplest, shortest solution that actually works: YAGNI, stdlib first, no unrequested abstractions.",
+      "version": "5.3.3"
+    },
+    {
+      "name": "savvy-progress",
+      "source": "./plugins/savvy-progress",
+      "description": "Progress bar above the prompt for /savvy-flow, plus an agents panel: running, finished and planned subagents with model, task progress, context, cost and time.",
+      "version": "1.2.1"
+    }
+  ]
+}
