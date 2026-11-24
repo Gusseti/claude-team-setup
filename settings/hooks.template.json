@@ -1,0 +1,46 @@
+{
+  "_readme": "Template, not a settings file. install.sh --merge-hooks merges ONLY the 'hooks' block into ~/.claude/settings.json (skips entries that are already wired). Commands use $HOME, which expands in bash, zsh and PowerShell (not in cmd.exe). 'enabledPlugins' and 'extraKnownMarketplaces' are the plugins the setup was built with; they are never merged: add the ones you want yourself (Claude Code: /plugin). Hook scripts that are installed but not wired here: graphify-nav.js (opt-in, needs the graphify skill), precommit.js (called by a git-hooks wrapper that is not part of this repo), caveman-statusline.ps1 (status line of the caveman plugin), railway-watch-bg.ps1 (started by railway-watch.js).",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/agent-model-announce.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/context-pack-gate.js\"" }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/test-queue-wrap.js\"" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/railway-watch.js\"" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/checks.js\"" }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "caveman@caveman": true,
+    "savvy-progress@claude-kit": true,
+    "ponytail@ponytail": true
+  },
+  "extraKnownMarketplaces": {
+    "caveman": { "source": { "source": "github", "repo": "JuliusBrussee/caveman" } },
+    "claude-kit": { "source": { "source": "github", "repo": "johnnyvizz/claude-kit" } },
+    "ponytail": { "source": { "source": "github", "repo": "DietrichGebert/ponytail" } }
+  }
+}

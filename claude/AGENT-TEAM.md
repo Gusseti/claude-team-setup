@@ -1,0 +1,48 @@
+# Global Agent Team (index)
+
+This file is a map only. It holds no rules, so it cannot contradict them. Rules live in:
+
+| What | Where |
+|---|---|
+| Each agent's role, method and report format | `~/.claude/agents/<name>.md` |
+| Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.md` (auto-loaded into every subagent) |
+| How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`) |
+| Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
+| graphify protocol | "graphify-first" in `~/.claude/CLAUDE.md` |
+
+## Members (`~/.claude/agents/`)
+Facts from each file's frontmatter (2026-11-23). Effort: `frontend`, `backend`, `tester`, `reviewer` at high; the Haiku helpers at medium.
+
+| Agent | Model | maxTurns | Notes |
+|---|---|---|---|
+| `quick` | claude-haiku-5-5 | 15 | small fully specified edits; escalates anything else |
+| `check` | claude-haiku-5-5 | 20 | runs checks, read-only tools |
+| `documenter` | claude-haiku-5-5 | 25 | docs |
+| `explorer` | claude-haiku-5-5 | 25 | read-only scout, `memory: project` |
+| `frontend` | claude-sonnet-5-5 | 80 | UI; only agent with the `Skill` tool (impeccable) |
+| `backend` | claude-sonnet-5-5 | 80 | server logic; schema changes go to `migration` |
+| `migration` | claude-sonnet-5-5 (Opus override when destructive) | 80 | schema changes, backfill scripts, census and data-check SQL; writes migrations, never runs them |
+| `tester` | claude-sonnet-5-5 | 80 | tests only |
+| `reviewer` | claude-opus-5-5 | 60 | reviews every PR (owner rule 2026-11-20: one PR per batch, Opus plus Terra when Terra has quota), `memory: project`, only agent with `Agent` (spawns up to 5 Sonnet verifiers) |
+| `pr-reviewer` | gpt-6.1-terra (via T3 `delegate_task`, loads `reviewer.md`) | 60 | second review of every PR when Terra has quota; skipped while `~/.claude/gate/terra-status.txt` says out |
+
+`memory: project` gives explorer and reviewer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
+
+## Commands (`~/.claude/commands/`)
+- `/orchestrate <task>`: the lead. Runs in the main session (subagents lack `AskUserQuestion`, `Workflow`, `EnterPlanMode`).
+- `/team-review [range]`: run the reviewer on current changes.
+
+## Hooks and scripts
+- `hooks/agent-model-announce.js` (PreToolUse on `Agent`): prints agent, model (frontmatter or override) and task at dispatch. Warns on drift only when an Output template hardcodes a model name; the current templates use a placeholder, so agents report the model they really run as. `FALLBACK_MODELS` in the hook is used only when a file has no `model:` line.
+- `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
+- `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
+- `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
+
+## Settings worth knowing
+- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in `~/.claude/settings.json` caps nesting at 2 layers (lead -> agent -> reviewer's verifiers).
+- Agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) are deliberately not used: higher cost, no nesting, no `/resume`.
+
+## Skills in use
+- `impeccable` (github.com/pbakaus/impeccable, installed with `npx skills add`, updated with `npx skills update -g`): used by `frontend`; `docs/design.md` stays the design source of truth.
+- `github-issues` (github/awesome-copilot): issue creation and labels.
+- Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Skills and method").

@@ -1,0 +1,14 @@
+# local state and secrets never go in
+.env
+*.env
+!config/team-setup.env.example
+*.log
+*.bak
+*.bak-*
+*.pre-*.bak
+freeze.txt
+terra-status.txt
+.credentials.json
+node_modules/
+backup-team-setup-*/
+.claude/

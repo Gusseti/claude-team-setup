@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Master dispatch backlog: one row per open issue with a suggested route.
+# usage: bash backlog.sh [ledger-file]     (run from inside the repo)
+# columns: issue, route, severity, epic, labels, title
+# route: GO            = may be dispatched
+#        SKIP:<reason> = do not dispatch (epic, claimed, blocked, owner-action, assigned)
+#        claimed       = agent label, old `status: in-progress` label, or GitHub native status In progress / In review
+#        SENT:<date>   = dispatched by the master thread less than 48 h ago and still open
+# severity: C = critical (risk: critical/migration, security, priority: critical, owner-decision)
+#           N = normal, S = small (docs, chore)
+[ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
+LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
+OWNER=$(gh repo view --json owner --jq .owner.login) || exit 1
+NAME=$(gh repo view --json name --jq .name) || exit 1
+
+gh api graphql --paginate -F owner="$OWNER" -F name="$NAME" -f query='
+query($owner:String!,$name:String!,$endCursor:String){
+  repository(owner:$owner,name:$name){
+    issues(states:OPEN,first:100,after:$endCursor,orderBy:{field:CREATED_AT,direction:DESC}){
+      pageInfo{hasNextPage endCursor}
+      nodes{number title status{name} parent{number} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
+    }
+  }
+}' --jq '
+.data.repository.issues.nodes[]
+| ([.labels.nodes[].name]) as $l
+| ($l | index("risk: critical") != null) as $crit
+| (if   ($l|index("type: epic"))                                        then "SKIP:epic"
+   elif ($l|index("gusseti-claude-cloud")) then "SKIP:cloud"
+   elif ($l|index("agent: claude")) or ($l|index("gusseti-claude-local")) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
+   elif ($l|index("status: blocked"))                                    then "SKIP:blocked"
+   elif ($l|index("status: owner-action"))                               then "SKIP:owner-action"
+   elif ($l|index("status: owner-decision"))                             then "GO"
+   elif .assignees.totalCount > 0                                        then "SKIP:assigned"
+   else "GO" end) as $r
+| (if $crit or ($l|index("risk: migration")) or ($l|index("type: security")) or ($l|index("priority: critical")) or ($l|index("status: owner-decision")) then "C"
+   elif ($l|index("type: docs")) or ($l|index("type: chore"))            then "S"
+   else "N" end) as $sev
+| [ "#\(.number)",
+    $r,
+    $sev,
+    (if .parent then "E\(.parent.number)" else "-" end),
+    ($l | map(select(test("^(type|priority|risk|status|agent|area)")) | sub("^type: ";"") | sub("^priority: ";"p:") | sub("^risk: ";"r:") | sub("^status: ";"s:") | sub("^area: ";"a:")) | join(",")),
+    .title[0:80] ] | @tsv' > /tmp/master-dispatch-backlog.tsv || exit 1
+
+# Mark issues the master thread already sent in the last 48 hours.
+CUTOFF=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M)
+LEDGER="$LEDGER" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
+BEGIN { ledger = ENVIRON["LEDGER"]; while ((getline line < ledger) > 0) { n = split(line, f, " "); if (f[1] < cutoff) continue
+          for (i = 3; i <= n; i++) if (f[i] ~ /^#[0-9]+$/) sent[f[i]] = f[1] " " f[2] } }
+{ if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' /tmp/master-dispatch-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > /tmp/master-dispatch-routed.tsv
+cat /tmp/master-dispatch-routed.tsv
+
+echo "--"
+cut -f2 /tmp/master-dispatch-routed.tsv | sed 's/\*$//; s/:.*//' | sort | uniq -c | tr '\n' ' '; echo
+
+# Ready issues grouped by area label (or epic when unlabelled): one batch = one group (owner rule 2026-11-16).
+echo "-- GO by area/epic (count: issues)"
+awk -F'\t' '$2=="GO"{g="";n=split($5,l,",");for(i=1;i<=n;i++)if(l[i]~/^a:/){g=l[i];break}
+  if(g=="")g=($4!="-")?"epic "$4:"no-area";grp[g]=grp[g]" "$1;cnt[g]++}
+  END{for(g in grp)printf "%3d  %-28s%s\n",cnt[g],g,grp[g]}' /tmp/master-dispatch-routed.tsv | sort -rn

@@ -1,0 +1,63 @@
+# Verification gate
+
+One persistent worktree (`$TEAM_REPO/.claude/worktrees/<TEAM_GATE_WORKTREE>`) where all ready branches are merged
+into `origin/staging` and checked once, instead of every builder running the heavy checks on its own.
+
+## One-time setup (PowerShell; never delete a junction recursively)
+```powershell
+cd $TEAM_REPO
+git fetch -q origin
+git worktree add --detach .claude\worktrees\<TEAM_GATE_WORKTREE> origin/staging
+foreach ($p in 'server','client','admin','tests') {
+  New-Item -ItemType Junction -Path ".claude\worktrees\<TEAM_GATE_WORKTREE>\$p\node_modules" -Target ".claude\worktrees\<TEAM_SHARED_INSTALL_WORKTREE>\$p\node_modules"
+}
+New-Item -ItemType Junction -Path ".claude\worktrees\<TEAM_GATE_WORKTREE>\node_modules" -Target "node_modules"   # only if the repo root has one
+```
+(<TEAM_SHARED_INSTALL_WORKTREE> holds the current Express 5 / TS 6 install. If a package has no node_modules there, run `npm ci` in that package of <TEAM_GATE_WORKTREE> instead.
+Prisma client: the first jest run may need `npx prisma generate` in `server`, a code-generation step, not a database call.)
+
+## Use
+```bash
+bash ~/.claude/gate/gate.sh prepare feat/a fix/b      # merges, or reports MERGE-CONFLICT with files
+bash ~/.claude/gate/gate.sh jest                      # lane A, Haiku `check` agent 1
+bash ~/.claude/gate/gate.sh build                     # lane B, Haiku `check` agent 2 (runs at the same time)
+```
+Both lanes print a compact `PASS` / `FAIL` list. A red result goes back to the owning builder with the failing items.
+To attribute a failure to a branch: run `prepare` with only that branch and rerun the failing lane.
+Keep the worktree and the jest cache (`%TEMP%\jest-cache-gate`) between runs: warm cache saves about a minute per run.
+
+## One command for a batch
+```bash
+bash ~/.claude/gate/gate.sh prepare feat/a fix/b
+bash ~/.claude/gate/gate.sh all     # run with run_in_background; build lane in parallel with full jest shard 1/2 then 2/2; one summary, ends with GATE PASS or GATE FAIL
+```
+No agent is needed: read the last lines of the output file when the single notification arrives. On FAIL the summary lists the failing suites and test names; known flake: rate-limit/api-v1-edge-and-parser-select (rerun alone).
+
+## Builder worktrees
+`bash ~/.claude/gate/new-worktree.sh <name> <branch> [base]` creates the worktree and the node_modules junctions before a builder is dispatched, and refuses an existing name. Never remove a worktree with git worktree remove (it follows the junctions).
+
+## Real-DB test lanes (2026-11-12)
+`rdb-lock.sh` now has two lanes, so two real-database jest runs can go at once:
+- lane A: MySQL 127.0.0.1:3308 + Redis 127.0.0.1:6380 (`TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS`)
+- lane B: MySQL 127.0.0.1:3309 + Redis 127.0.0.1:6381 (`sh /d/Workspace/mysql-test-b/start-testdb-b.sh`, `sh /d/Workspace/redis-test/start-redis-b.sh`; data in `D:/Workspace/mysql-test-b/data`, reset by deleting it and running mysqld `--initialize-insecure` with `D:/Workspace/mysql-test-b/my.ini`)
+A run takes lane A if free, else lane B if both of its servers answer, else waits. On lane B the script rewrites `TEST_DATABASE_URL` (port 3308 -> 3309, database name kept) and `TEST_REDIS_URL` (6381). Callers keep passing the lane A URLs. `RDB_LANES=1` forces lane A only. Files: `rdb-lock.sh` is a forwarder (its bytes after the old wait loop are kept at their old offset on purpose, so runs that were already waiting in the old script keep working), `rdb-lock-lanes2.sh` is the real script (guarded takeover of stale locks); `gate.sh` does not use the lock and keeps lane A. Backup of the old script: `rdb-lock.sh.bak-2026-11-12`.
+
+## Machine-wide queue (owner rule 2026-11-17)
+
+`slots.sh` holds one queue for all heavy work on this PC, in `$TMPDIR/jt-slots`:
+- 2 slots. `jt.sh` and `heavy.sh <command>` (next build, full tsc, whole-package lint) each take one.
+- Jest gets 2 workers, or 4 when no other slot is busy, CPU is under 40 % and at least 8 GB RAM is free. A caller-set `--maxWorkers`/`-w`/`--runInBand` wins.
+- `gate.sh` (jest, full-jest, build, scoped-jest, auto, all) creates `excl`: new takers wait, the gate waits until both slots drain, then runs alone. Its own lanes inherit `GATE_EXCL_HELD=1` and take nothing.
+- Lock order is always slot first, `rdb-lock.sh` second, so a queued run cannot deadlock with the gate.
+- A dead holder's slot is reaped after its pid is gone (6 s grace). Clear a stuck queue with `rm -rf "$TMPDIR/jt-slots"` only when no test runs.
+- `rdb-lock.sh` takes a slot too (no-op inside jt.sh/gate.sh). The PreToolUse hook `~/.claude/hooks/test-queue-wrap.js` rewrites raw `npx jest`/`next build`/`tsc`/`eslint`/`npm test|typecheck|build|lint` Bash commands into `heavy.sh` (jest gets `--maxWorkers=${JT_WORKERS:-2}`); other commands go to the RTK hook. PowerShell-tool commands are not wrapped.
+Backups of the pre-queue scripts: `rdb-lock.sh.bak-2026-11-17`, `jt.sh.bak-2026-11-17`, `gate.sh.bak-2026-11-17`.
+
+## Master tools (built 2026-11-24 from the open learn proposals)
+
+- `regen-prisma-clients.sh [--check] [<token>...]`: both shared Prisma clients (main checkout and `<TEAM_SHARED_INSTALL_WORKTREE>`) against `origin/staging`. `--check` is read-only and compares the `schema.prisma` copy Prisma writes next to each client. The real run takes the whole queue (`slot_excl`), generates from a temp copy of the staging schema with a dummy `DATABASE_URL` (no database call), then checks again. Does nothing when both are current. Master only, never from an unmerged branch. The generate step itself is unproven until the next migration merge (the check and the no-op path are tested).
+- `gate.sh warm`: builds or checks the gate's real-DB template alone on lane A (19 s when current). `full-jest` and `scoped-jest` now do the same before the workers start (`warm_template`; `GATE_NO_WARM=1` skips it): the main jest config builds no template in its global setup, so the first worker used to build it while the others waited on a 120 s lock.
+- `freeze.sh on [minutes] <reason> | off | status`: release freeze. While it is on, `jt.sh`, `heavy.sh` and `rdb-lock.sh` refuse new runs outside the gate with exit 4 (the check sits in `slot_take` in `slots.sh`). Default 120 minutes, at most 480; it ends by itself, so a forgotten freeze cannot block work for ever. `FREEZE_OK=1` overrides. The gate is never frozen; runs already started are not stopped.
+- `learn-metrics.mjs`: new fields `ratchetLaneRuns` and `ratchetLaneMin` (jest runs naming the `meta` or `scripts` folder or a golden, error-mapping or characterization file; an upper bound because mixed runs count whole). First numbers: B272 8 runs 13 min, B269 9 runs 5 min, B273 2 runs under 1 min, S20 1 run 1 min.
+- Release preflight: in the repo, not here (`scripts/release.mjs` runs `server/scripts/migration-preflight.js` and `--write` refuses on an unjudged REVIEW; PR #3036).
+Backups: `slots.sh.bak-2026-11-24`, `gate.sh.bak-2026-11-24`, `learn-metrics.mjs.bak-2026-11-24`.
