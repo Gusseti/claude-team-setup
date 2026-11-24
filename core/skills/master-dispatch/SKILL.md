@@ -51,7 +51,7 @@ Issues, in this order:
 - #<n> <title>: <note>
 Staging now: <the 3-6 master-status lines that matter for these areas, copied inline>
 One PR for the whole batch (all issues, fixes and follow-ups as commits); one Opus review of its final diff.
-Proof suites: <exact test files that prove each issue, plus the importers of any changed shared module or signature (grep them, list them in the PR body); never whole folders, see orchestrate.md step 4> (learn B187)
+Proof suites: <exact test files that prove each issue; the rest of the proof set is orchestrate.md step 4 (list what ran in the PR body); never whole folders> (learn B187)
 Rules as usual: project CLAUDE.md, `.claude/team/orchestrate.md` if it exists, ~/.claude/commands/orchestrate.md. Do not read master-status.md whole; `tail -8` it only before a real-DB run or a merge. Push and open the PR as soon as the first commit exists; after every builder report check HEAD equals origin/<branch>. Search open issues touching the same files before claiming; pull in small ones that fit, list bigger ones. You may merge your own PR into staging when CLAUDE.md allows (a migration PR: see the overlay's brief additions). For a `status: owner-decision` issue read its comments first; build only if answered, else post options and a recommendation.
 Time box 60 minutes from claim to an open PR (at 45 without one, split or report the blocker).
 Small problems: gather every NITS: line into ONE comment on the rolling nits issue (no new issue per batch; the Master refreshes its index comment after each batch). Before filing, an item whose path is in the PR's file list and tagged other-batch or post-merge goes back to the builder branch as a fix (learn B199).
