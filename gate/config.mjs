@@ -1,24 +1,56 @@
 // config.mjs: the .mjs/.js twin of config.sh. import { team } from './config.mjs'; team('TEAM_REPO').
-// Reads ~/.claude/gate/team-setup.env (or TEAM_SETUP_ENV): plain KEY=value or KEY="value" lines; $HOME, ${HOME},
-// $USERPROFILE and $TEAM_REPO inside a value are expanded. A key set in the file beats the environment, like config.sh.
+// Same lookup per key as config.sh: the project file (<project root>/.claude/team-setup.env), then the machine file
+// (~/.claude/gate/team-setup.env, or TEAM_SETUP_ENV), then the process environment, then the fallback. The project root is
+// git's top level of the current directory (TEAM_REPO outside a repository); TEAM_PROJECT_ENV names another project file.
+// Both files: plain KEY=value or KEY="value" lines; $HOME, ${HOME}, $USERPROFILE and $TEAM_REPO inside a value are
+// expanded. TEAM_REPO defaults to the main working tree of the repository. teamConfig(cwd) reads for another directory
+// (merge-guard.js uses it with the cwd of the hook input).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const file = process.env.TEAM_SETUP_ENV || path.join(here, 'team-setup.env');
-const vals = {};
-try {
-  for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
-    if (m) vals[m[1]] = m[2] ?? m[3] ?? m[4] ?? '';
-  }
-} catch { /* no file: only the environment is read */ }
+const fwd = s => s.replaceAll(String.fromCharCode(92), '/');
 
-const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
-const expand = s => s.replace(/\$\{?(HOME|USERPROFILE|TEAM_REPO)\}?/g, (_, k) => (k === 'TEAM_REPO' ? (vals.TEAM_REPO || '') : home).replaceAll(String.fromCharCode(92), '/'));
-export function team(key, fallback = '') {
-  const v = vals[key] ?? process.env[key];
-  return v === undefined || v === '' ? fallback : expand(v);
+function parse(file) {
+  const vals = {};
+  try {
+    for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
+      if (m) vals[m[1]] = m[2] ?? m[3] ?? m[4] ?? '';
+    }
+  } catch { /* no file: the next layer answers */ }
+  return vals;
 }
+
+function gitDirs(cwd) {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const [top = '', common = ''] = out.split(/\r?\n/);
+    return { top, main: common ? fwd(path.dirname(common)) : '' };
+  } catch {
+    return { top: '', main: '' };
+  }
+}
+
+export function teamConfig(cwd = process.cwd()) {
+  const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
+  const machine = parse(process.env.TEAM_SETUP_ENV || path.join(here, 'team-setup.env'));
+  const { top, main } = gitDirs(cwd);
+  const expandWith = (s, repo) => s.replace(/\$\{?(HOME|USERPROFILE|TEAM_REPO)\}?/g, (_, k) => fwd(k === 'TEAM_REPO' ? repo : home));
+  const repoRaw = machine.TEAM_REPO ?? process.env.TEAM_REPO ?? main;
+  const root = top || (repoRaw ? expandWith(repoRaw, main) : '');
+  const projFile = process.env.TEAM_PROJECT_ENV || (root ? path.join(root, '.claude', 'team-setup.env') : '');
+  const project = projFile ? parse(projFile) : {};
+  const raw = k => project[k] ?? machine[k] ?? process.env[k];
+  const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
+  return function team(key, fallback = '') {
+    if (key === 'TEAM_REPO') return repo || fallback;
+    const v = raw(key);
+    return v === undefined || v === '' ? fallback : expandWith(v, repo);
+  };
+}
+
+export const team = teamConfig();

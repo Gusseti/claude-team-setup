@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -51,11 +51,11 @@ assert.strictEqual(judge(pr('No-review (head 52c5f1470): docs only')).ok, false)
 assert.strictEqual(judge(pr('No-review: docs only')).ok, false);
 
 // Which tool calls are merges.
-assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'Gusseti/Inventro-wms', expectedHeadSha: HEAD } }), { number: 3036, repo: 'Gusseti/Inventro-wms' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'acme/widgets', expectedHeadSha: HEAD } }), { number: 3036, repo: 'acme/widgets' });
 assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'cd x && gh pr merge 3038 --merge --match-head-commit abc1234' } }), { number: '3038', repo: '' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge https://github.com/Gusseti/Inventro-wms/pull/3038 --merge' } }), { number: '3038', repo: 'Gusseti/Inventro-wms' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge --merge -R Gusseti/Inventro-wms' } }), { number: '', repo: 'Gusseti/Inventro-wms' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/Gusseti/Inventro-wms/pulls/3038/merge -f sha=abc' } }), { number: '3038', repo: 'Gusseti/Inventro-wms' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge https://github.com/acme/widgets/pull/3038 --merge' } }), { number: '3038', repo: 'acme/widgets' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge --merge -R acme/widgets' } }), { number: '', repo: 'acme/widgets' });
+assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/acme/widgets/pulls/3038/merge -f sha=abc' } }), { number: '3038', repo: 'acme/widgets' });
 assert.strictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr view 3038 && gh pr list' } }), null);
 assert.strictEqual(mergeTarget({ tool_name: 'Read', tool_input: {} }), null);
 
@@ -92,4 +92,35 @@ try {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log('merge-guard selftest: ok');
+// Guarded repositories: MERGE_GUARD_REPOS, else TEAM_GH_REPO by the lookup order project file > machine file > environment.
+(async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-guard-cfg-'));
+  const keys = ['MERGE_GUARD_REPOS', 'TEAM_SETUP_ENV', 'TEAM_PROJECT_ENV', 'TEAM_GH_REPO'];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    const proj = path.join(d, 'proj');
+    const plain = path.join(d, 'plain');
+    fs.mkdirSync(path.join(proj, '.claude'), { recursive: true });
+    fs.mkdirSync(plain);
+    fs.writeFileSync(path.join(d, 'gitconfig'), '');
+    execFileSync('git', ['init', '-q'], { cwd: proj, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(d, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } });
+    const machine = path.join(d, 'machine.env');
+    for (const k of keys) delete process.env[k];
+    process.env.TEAM_SETUP_ENV = path.join(d, 'missing.env');
+    assert.deepStrictEqual(await guardedRepos(proj), [], 'nothing configured: nothing guarded');
+    process.env.TEAM_GH_REPO = 'env/one';
+    assert.deepStrictEqual(await guardedRepos(proj), ['env/one'], 'the environment is the last layer');
+    fs.writeFileSync(machine, 'TEAM_GH_REPO="mach/two"\n');
+    process.env.TEAM_SETUP_ENV = machine;
+    assert.deepStrictEqual(await guardedRepos(proj), ['mach/two'], 'the machine file beats the environment');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\n');
+    assert.deepStrictEqual(await guardedRepos(proj), ['acme/widgets'], 'the project file of the hook cwd beats the machine file');
+    assert.deepStrictEqual(await guardedRepos(plain), ['mach/two'], 'a cwd outside the project does not see its file');
+    process.env.MERGE_GUARD_REPOS = 'a/b, C/d';
+    assert.deepStrictEqual(await guardedRepos(proj), ['a/b', 'c/d'], 'MERGE_GUARD_REPOS beats every file');
+  } finally {
+    for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+  console.log('merge-guard selftest: ok');
+})().catch((err) => { console.error(err); process.exit(1); });

@@ -16,23 +16,29 @@
 // Recommended line: `Review: <model> (<effort>), reviewed head <sha>. Verdict: APPROVE.`
 //
 // Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
-// Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO from ~/.claude/gate/team-setup.env.
+// Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO: the project file of the directory the
+// hook runs in (<project root>/.claude/team-setup.env), then ~/.claude/gate/team-setup.env, then the environment (gate/config.mjs).
 // Any other repository passes untouched; with neither set, nothing is guarded.
 // CLI: node merge-guard.js --check <pr number> [owner/repo]   (exit 0 pass, 1 refuse, 2 could not read the PR)
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
-function teamRepo() {
-  try {
-    const file = process.env.TEAM_SETUP_ENV || path.join(__dirname, '..', 'gate', 'team-setup.env');
-    return (/^\s*(?:export\s+)?TEAM_GH_REPO=["']?([^"'\s#]+)/m.exec(fs.readFileSync(file, 'utf8')) || [])[1] || '';
-  } catch {
-    return '';
+/** Guarded repositories (lower case) for a directory: MERGE_GUARD_REPOS, else TEAM_GH_REPO through the shared lookup of gate/config.mjs. */
+async function guardedRepos(cwd) {
+  let list = process.env.MERGE_GUARD_REPOS || '';
+  if (!list) {
+    try {
+      const { teamConfig } = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
+      list = teamConfig(cwd || process.cwd())('TEAM_GH_REPO');
+    } catch {
+      list = '';
+    }
   }
+  return list.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
 }
-const GUARDED = (process.env.MERGE_GUARD_REPOS || teamRepo()).toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
 const SHA = '[0-9a-f]{7,40}';
 const VERDICT = /\b(APPROVED?|REQUEST(?:S|ED)?\s+CHANGES)\b/;
 const first = (re, text) => (re.exec(text) || [])[1] || null;
@@ -143,7 +149,7 @@ function deny(reason) {
   process.exit(0);
 }
 
-function main() {
+async function main() {
   if (process.argv[2] === '--check') {
     let pr;
     try { pr = readPr(process.argv[3], process.argv[4]); } catch (err) { console.error(`merge-guard: could not read the PR: ${String(err.stderr || err.message).trim()}`); process.exit(2); }
@@ -156,6 +162,7 @@ function main() {
   const target = mergeTarget(input);
   if (!target) process.exit(0);
   const cwd = input.cwd || process.cwd();
+  const GUARDED = await guardedRepos(cwd);
   let pr;
   try {
     pr = readPr(target.number, target.repo, cwd);
@@ -172,4 +179,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget };
+module.exports = { parseVerdict, parseWaiver, judge, sameOwnChange, mergeTarget, guardedRepos };
