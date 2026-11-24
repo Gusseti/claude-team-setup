@@ -125,6 +125,22 @@ Still open after this round: G37 (the stale cached pass; reproduce first), G42 (
 
 The same commit e5c3e17 carries the owner rule itself: the procedure in `learning/README.md`, the learn step and the weekly review in `learn.md`, two lines of `SKILL.md` and the machine key `TEAM_SETUP_THREAD`. Marked `Weekly:` instead of applied: G37 (cause not proven). Four questions for the weekly review are at the top of `learning/proposals-open.md`.
 
+## Applied on 2026-11-24, seventh round (automatic; rows sent by the Master after B344 and a hung run seen that evening)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R121 | B344 | No review is asked for until the PR body is final for the head under review: the map of every expected result to its test, the evidence and the check receipt line. | `core/commands/orchestrate.md` step 5 | a4499ce |
+| R122 | B344 | An expected result that says a behaviour stays as it is is written `E<n> (regression guard). ...`; its test asserts the behaviour and need not fail without the change, and the reviewer does not block on that. Only the issue or the brief sets the mark. `issue-lint.sh` now counts such a line (it did not). | `core/rules/CLAUDE.md` (house rule "Expected results"), `core/commands/orchestrate.md` (Tracker), `core/agents/reviewer.md`, `core/skills/master-dispatch/briefs.md`, `core/gate/issue-lint.sh` | 2f2a665 |
+
+Scripts and guards of the same round:
+
+| # | From | What | Where | Commit | Tested how | Not tested |
+|---|---|---|---|---|---|---|
+| G47 | Master, B348 reproduction run | `jt.sh` stops jest and its child processes `JT_EXIT_WAIT` seconds (default 30) after the result file exists, keeps the run's own result and exit code and prints `jt: jest did not exit after the run ...`. Warn mode (R119): the run is not turned red. The flaky rerun goes through the same function. | `core/gate/jt.sh` (`_jt_run`, `_jt_kill_tree`) | 8ed3d01 | selftest 8l (3 checks, a stand-in runner that hangs after its result) and one live run with the real runner: a test that leaves a timer open, in band, returned after the limit with the line and exit 0, and no runner process was left | a hung run on the real-database path (the lane lock sees the nested `jt.sh` end normally, by reading); a non-Windows machine (the process tree is stopped another way there) |
+| G48 (first half) | Master | A run that has to wait for a real-database lane prints which configured lanes do not answer. The wait message now comes before the give-up check. | `core/gate/rdb-lock-lanes4.sh` | e0a4c2a, 772e60b | selftest 8m (2 checks: three lanes with closed ports are named; lanes switched off with `RDB_LANES` are not) | a lane whose MySQL answers with another version (it is named the same way, by reading) |
+
+Marked `Weekly:` instead of applied: the second half of G48 (a start command per lane that the lock script runs).
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
