@@ -11,6 +11,7 @@ Read this file before you write a batch or sweep brief (`SKILL.md`, Dispatch ste
 - **Optional items.** An optional item is left out when its files are in an open staging red or in another live batch's brief (grep both before the launch). If it stays, the brief says the builder commits each finished item on its own, so a withdrawal keeps the done part (learn B279).
 - **Deferred twice.** A nits item that two batches or sweeps left unfixed gets its own batch at the next launch, or is closed with a reason; count the deferrals with `grep -c "#<n>"` in `dispatch-ledger.md` (learn B282).
 - **A small nit in a barred folder (owner 2026-11-24, learn B288).** A one-line nit in a folder a brief would bar goes into the next brief for the same area as a named file; it never gets a batch of its own.
+- **Goal and expected results (owner 2026-11-24).** An issue the Master files passes `bash ~/.claude/gate/issue-lint.sh --stdin` first (`--template` prints the sections). Before a batch brief run `issue-lint.sh <N>...` on its issues: an issue with a `WARN` gets its goal and numbered results written into the body from its evidence before the launch, or leaves the batch as `status: owner-decision` with the question. The brief quotes the `E<n>` lines of each issue.
 - **Colour questions.** An owner question about a colour or token quotes the current CSS value (learn B265).
 - **Migrations.** A migration brief says "scope first": a migration is named only after a read-only check shows it is needed (learn B270).
 

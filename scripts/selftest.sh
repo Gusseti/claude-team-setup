@@ -290,6 +290,24 @@ out="$(bash "$CLAUDE_HOME/gate/late-log.sh" "$T/late.log")"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^FAIL: a test logged after it was done' && echo "$out" | grep -q 'mail/outbox.test.ts:88' && ! echo "$out" | grep -q node_modules; ok "late-log fails the log and names the test file, without the node_modules frames" $?
 grep -q 'late-log.sh' "$CLAUDE_HOME/gate/jt.sh" && [ "$(grep -c 'late_log "' "$CLAUDE_HOME/gate/gate.sh")" = 3 ]; ok "jt.sh and the three jest lanes of gate.sh call late-log" $?
 
+# 8g issue-lint.sh: an issue states a goal and numbered expected results (a stand-in gh, no network)
+mkdir -p "$T/il/bin" "$T/il/rep"
+printf '#!/usr/bin/env bash\n[ -r "$FAKE_ISSUES/$3.md" ] && cat "$FAKE_ISSUES/$3.md"\n' > "$T/il/bin/gh"; chmod +x "$T/il/bin/gh"
+il() { ( cd "$T" && PATH="$T/il/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_REPORTS_DIR="$T/il/rep" FAKE_ISSUES="$T/il/rep" bash "$CLAUDE_HOME/gate/issue-lint.sh" "$@" 2>/dev/null ); }
+printf '### Goal\r\n\r\nNo over-pick.\r\n\r\n### Expected results\r\n\r\nE1. 5 of 5 -> 200\r\n- **E2.** 6 of 5\r\n  -> 400\r\n' > "$T/il/rep/1.md"
+printf '## Problem\nx\n## Acceptance\nrun the tests\n' > "$T/il/rep/2.md"
+printf 'No-results: epic, the sub-issues carry the work\n' > "$T/il/rep/3.md"
+out="$(TEAM_ISSUE_LINT=block il --stdin < "$T/il/rep/1.md")"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ]; ok "issue-lint passes a goal with numbered results (form headings, CRLF, a wrapped line)" $?
+out="$(printf '## Goal\n_No response_\n## Expected results\nE1. works\nE1. a -> b\n' | TEAM_ISSUE_LINT=block il --stdin)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | tr '\n' ' ')" = "NO-OUTCOME E1 DUP E1 NO-GOAL " ]; ok "issue-lint names an empty goal, a result with no outcome and a number used twice" $?
+il --template | TEAM_ISSUE_LINT=block il --stdin | grep -qx TEMPLATE; ok "issue-lint flags the unfilled template" $?
+out="$(il 1 2 3)"; rc=$?
+[ "$rc" = 0 ] && [ "$out" = $'PASS #1\nWARN #2: NO-GOAL, NO-RESULTS\nWAIVED #3: epic, the sub-issues carry the work' ] && [ "$(wc -l < "$T/il/rep/issue-lint.log" | tr -d ' ')" = 3 ]; ok "issue-lint in warn mode: PASS, WARN and WAIVED, exit 0, one log line each" $?
+TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/null; rc2=$?; il 404 >/dev/null; rc3=$?
+[ "$rc1" = 1 ] && [ "$rc2" = 0 ] && [ "$rc3" = 2 ]; ok "issue-lint: block mode exits 1, off exits 0, an unreadable issue exits 2" $?
+grep -q '^  - code-review-and-quality$' "$CLAUDE_HOME/agents/reviewer.md" && [ -f "$CLAUDE_HOME/skills/code-review-and-quality/references/shared/security-checklist.md" ]; ok "the reviewer preloads the review skill, and the skill is installed with its checklists" $?
+
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 32768 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 32768 bytes, SKILL.md ($src2) at most 16384 bytes" $?

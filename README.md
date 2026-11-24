@@ -18,7 +18,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `learning/` | not installed | the setup's own improvement list: open and applied proposals (see "Learning" below) |
 | `settings/` | printed, or merged with `--merge-hooks` | hook wiring and the plugin list |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
-| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only). Installed like the core skills; a target that is a link is skipped |
+| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`. Installed like the core skills; a target that is a link is skipped |
 | `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
@@ -30,7 +30,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
 - Plugins the setup uses: `superpowers`, `caveman`, `ponytail`, `savvy-progress`. This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
-- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server). Notion and other synced skills are not part of this repository.
+- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; preloaded into the `reviewer` agent, whose file says where the house rules win). Notion and other synced skills are not part of this repository.
 - Superpowers skills (`superpowers:brainstorming`, `systematic-debugging`, ...) are named in the rules; they come from the `superpowers` plugin.
 
 ## Install
@@ -94,6 +94,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_TMP_DIR` | machine | jest cache and gate output | `%LOCALAPPDATA%/Temp` on Windows, else `$TMPDIR` or `/tmp` |
 | `TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS` | machine | commands that start test lane A (only printed in a "not running" message) | none |
 | `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
+| `TEAM_ISSUE_LINT` | machine | what `gate/issue-lint.sh` does with an issue that has no goal or no numbered expected results: `warn`, `block` or `off` | `warn` |
 | `TEAM_MERGE_GUARD_CHECK` | machine | what `hooks/merge-guard.js` does when no check receipt (`gate/check-receipt.sh`) covers the PR head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |

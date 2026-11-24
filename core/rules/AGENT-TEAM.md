@@ -48,4 +48,5 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 ## Skills in use
 - `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used by `frontend`; `docs/design.md` stays the design source of truth.
 - `github-issues` (github/awesome-copilot): issue creation and labels.
+- `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Preloaded into `reviewer` through the `skills:` line of its agent file; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
 - Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Skills and method").
