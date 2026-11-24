@@ -46,6 +46,7 @@ Migrated on 2026-11-24 from the first project's local list: rows R1 to R18 and G
 |---|---|---|
 | G3 | B272 | A `backlog.sh` check that refuses a nits-issue brief whose cited `path:line` no longer matches the integration branch. |
 | G11 | S23, also S24 (the 3 leftover items S24 cleared were untagged nits items; same cost as R12) | A check in the nits-comment step (the sweep or batch poster, or `backlog.sh`) that refuses a checkbox line without a `[reason: other-batch \| risky \| big]` tag. Would have stopped S23's three untagged items before posting; the rule already exists (`orchestrate.md`, "Fix nits in scope first"), so this makes it mechanical. |
+| G16 | B301 | `hooks/merge-guard.js`: read the latest verdict of each reviewer, not the first verdict line of a comment, and refuse the merge when a reviewer's latest verdict asks for changes, unless the comment states the fix-loop exception of `orchestrate.md` step 6 (the orchestrator ruled the open points below the blocking bar after round 2, with a final strong-model approval). In B301 a PR merged on the strong-model approval while the second reviewer's last verdict asked for changes; the rule allowed it, the hook did not check it. Depends on the owner's answer to the project question (which text gives: the project merge rule or step 6). |
 
 ## Rejected
 
