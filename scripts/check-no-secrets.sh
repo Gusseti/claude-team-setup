@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # check-no-secrets.sh: fail (exit 1, prints file:line) when a tracked or new file holds personal data, a secret shape or a .bak file.
 # Deliberate matches go in scripts/secrets-allow.txt (glob|text on the line|reason; the reason is required).
+# A text of the form @<category> (for example @e-mail address, the label this script prints) allows every hit of that one category
+# in the files the glob matches: used only for third-party copies under plugins/ and vendor/, whose test fixtures hold example values.
 # Run it by hand or as the pre-commit hook (git config core.hooksPath .githooks).
 set -u
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 ALLOW=scripts/secrets-allow.txt
 files="$( (git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*' | sed 's|^\./||') | grep -v -E '^scripts/(check-no-secrets\.sh|secrets-allow\.txt)$')"
 
-allowed() { # allowed <file> <line text>
+allowed() { # allowed <file> <line text> <category label>
   local g s r
   [ -r "$ALLOW" ] || return 1
   while IFS='|' read -r g s r; do
     case "$g" in ""|"#"*) continue ;; esac
     [ -n "$s" ] && [ -n "$r" ] || continue
     case "$1" in $g) ;; *) continue ;; esac
-    case "$2" in *"$s"*) return 0 ;; esac
+    case "$s" in "@"*) [ "$s" = "@$3" ] && return 0 ;; *) case "$2" in *"$s"*) return 0 ;; esac ;; esac
   done < "$ALLOW"
   return 1
 }
@@ -26,7 +28,7 @@ scan() { # scan <label> <grep -E flags> <regex>
   [ -n "$out" ] || return 0
   while IFS= read -r line; do
     f="${line%%:*}"; t="${line#*:}"; n="${t%%:*}"; t="${t#*:}"
-    allowed "$f" "$t" && continue
+    allowed "$f" "$t" "$label" && continue
     echo "$f:$n: $label: $(printf '%s' "$t" | cut -c1-110)"
     hits=$((hits+1))
   done <<< "$out"

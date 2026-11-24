@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.ps1 text eol=crlf
 *.png binary
+# Third-party copies are stored byte for byte: no line-ending conversion, so they stay identical to upstream.
+plugins/** -text
+vendor/** -text
