@@ -49,6 +49,12 @@ The full text and evidence of each row is in the history of `learning/proposals-
 | R66 | B318 | A batch on a shared recorded file merges early, and only one such batch runs. | `briefs.md` | dcc67f8 |
 | R69 | S33 | A dead-file sweep lists every candidate first. | `briefs.md` | 7cc86f6 |
 
+Guards applied in the same round:
+
+| # | From | Guard | Commit |
+|---|---|---|---|
+| G3, G11 | B272, S23 | `core/gate/nits-lint.sh`: a read-only check of the open lines of the rolling nits issue. It prints a line without a reason tag (G11) and a line whose cited file is gone from the integration branch or whose cited line is past the end (G3). Tested by the selftest on seven sample lines; not yet run against a real issue. It does not check that a tag is the right one for the item. | 5ecaa79 |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
