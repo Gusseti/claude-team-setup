@@ -42,3 +42,4 @@ Migrated on 2026-11-24 from the first project's local list: rows R1 to R18 and G
 ## Rejected
 
 Rejected rows move to the "Rejected" section of `learning/applied.md`.
+| R131 evidence | B355 | evidence for R131 (no text change asked) | Terra never ran in B350 to B355 (6 batches; B355: HTTP 400 at start, tried once, comment on PR #3213). B355 merged on Opus APPROVE and a delta APPROVE on the final head 0a343bc0e. | Evidence only |
