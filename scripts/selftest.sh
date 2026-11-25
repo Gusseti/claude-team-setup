@@ -281,6 +281,18 @@ echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; r
 [ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ]; ok "check-receipt refuses a modified tracked file" $?
 crg checkout -q -- a.txt; FAKE_PR_HEAD="$crh" cr 7 'echo changed > a.txt' >/dev/null; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt gives no receipt when the check changed a tracked file" $?
+mkdir -p "$T/crrun"; printf '{"testResults":[{"name":"/w/tests/a.test.js"}]}' > "$T/crrun/result.json"
+cat > "$T/relguard.sh" <<'EOF'
+while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done
+echo "related 1, ran $(grep -c . "$list")"; grep -q 'a.test.js$' "$list"
+EOF
+jtline="echo 'jt: pass, full log $T/crrun/jest.log (run folder with result.json)'"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 "$jtline")"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 1 test files ran): related 1, ran 1$'; ok "check-receipt adds the related-tests line from the guard, fed with the files jt.sh ran" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 1): related tests (guard on this head, 0 test files ran)'; ok "check-receipt warns, in warn mode, when a related test did not run" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 1): related tests'; ok "check-receipt fails, in block mode, when a related test did not run" $?
 
 # 8d late-log.sh (learn G32): a jest log with "Cannot log after tests are done" fails, and the place is printed
 printf 'PASS a.test.ts\nTests: 2 passed, 2 total\n' > "$T/clean.log"

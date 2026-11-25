@@ -42,6 +42,7 @@
 - **Learn step waits for the gate** (learn R143): the escapes cell says `pending` until the post-merge gate verdict, never 0.
 - **`jt.sh` names the log of a green run too** (a batch's nit): the last line is `jt: pass, full log <path>`, so the run folder with `result.json` and the per-suite times can be found. `issue-lint.sh` says in its header how a caller that needs the exit code gets block mode for one call (warn mode exits 0 by design).
 - **Final report before the deploy wait** (learn R146): a batch sends its final report before it waits for a deploy; the live check follows as a second message.
+- **Related-tests line in the check receipt** (learn R148, script part, warn mode): with the machine key `TEAM_RELATED_TESTS_CMD` set, `check-receipt.sh` runs the project's related-tests guard on the receipt's head, fed with the test files its `jt.sh` runs actually ran, and adds the result as a line. Warn by default; `TEAM_RELATED_TESTS_MODE=block` fails the receipt.
 
 ## 0.5.0 - 2026-11-24
 
