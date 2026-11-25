@@ -146,6 +146,9 @@ const n = (all.match(/checks\.js/g) || []).length;
 process.exit(s.theme === "dark" && n === 1 && all.includes("test-queue-wrap.js") && all.includes("agent-model-announce.js") ? 0 : 1);' "$CLAUDE_HOME/settings.json"; ok "merged settings.json is valid, keeps theme, no duplicate hook" $?
 ls "$CLAUDE_HOME"/backup-team-setup-*/settings.json >/dev/null 2>&1; ok "settings.json backed up before the merge" $?
 I --apply --merge-hooks --only hooks | grep -q 'nothing to add'; ok "second merge adds nothing" $?
+node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));s.hooks.PreToolUse=s.hooks.PreToolUse.filter(g=>g.matcher!=="PowerShell");require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
+I --apply --merge-hooks --only hooks >/dev/null
+node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ps=s.hooks.PreToolUse.filter(g=>g.matcher==="PowerShell");const bash=s.hooks.PreToolUse.filter(g=>g.matcher==="Bash");process.exit(ps.length===1&&JSON.stringify(ps).includes("secret-print-guard.js")&&JSON.stringify(bash).split("secret-print-guard.js").length===2?0:1)' "$CLAUDE_HOME/settings.json"; ok "hook merge adds a matcher block that is missing, although its hook already sits under another matcher" $?
 
 # 8b --init-project: the project config from the example, only when missing
 mkdir -p "$T/newproj"

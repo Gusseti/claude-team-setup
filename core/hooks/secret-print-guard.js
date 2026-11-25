@@ -8,7 +8,8 @@
 // A command is refused when, outside every command substitution `$( ... )` or backticks and outside an input redirect
 // `< <file>`, it names a path under a secrets folder (`.claude/secrets/` by default; TEAM_SECRETS_DIRS adds more,
 // comma-separated path parts) AND it uses a reader that prints (cat, head, tail, sed, awk, grep, less, more, type, nl,
-// cut, od, xxd, strings, echo, printf, Get-Content, gc, Select-String, sls). Allowed: `curl -H "x: $(cat <file>)"`,
+// cut, od, xxd, strings, Get-Content, gc, Select-String, sls), or echo or printf a value read from such a file through a
+// substitution. Echoing the path itself prints no secret and is allowed. Allowed: `curl -H "x: $(cat <file>)"`,
 // `sudo -S cmd < <file>`, a path in an argument of a command that does not print it (`cp`, `ls`, `test -f`).
 // Mode: TEAM_SECRET_PRINT_GUARD (environment or machine file): `block` (the default: a leak cannot be taken back, so
 // a warning before the run would not help), `warn` (one line of context, the command runs) or `off`.
@@ -18,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-const READERS = /(^|[\s;|&(!{])(cat|head|tail|sed|awk|gawk|grep|egrep|rg|less|more|type|nl|cut|od|xxd|hexdump|strings|tac|echo|printf|get-content|gc|select-string|sls)(\.exe)?(?=\s|$)/i;
+const READERS = /(^|[\s;|&(!{])(cat|head|tail|sed|awk|gawk|grep|egrep|rg|less|more|type|nl|cut|od|xxd|hexdump|strings|tac|get-content|gc|select-string|sls)(\.exe)?(?=\s|$)/i;
 
 /** The command text with substitutions and input redirects taken out (nested `$( )` are removed from the inside out). */
 function outerText(cmd) {
@@ -41,7 +42,7 @@ function judgeCommand(cmd, extra) {
   // An echo or printf whose own arguments hold the secret (also through a substitution) prints it.
   for (const seg of String(cmd || '').replace(/\\/g, '/').toLowerCase().split(/;|&&|\|\||\||\n/)) {
     const p = parts.find((x) => seg.includes(x));
-    if (p && /^\s*(echo|printf|write-output|write-host)\b/.test(seg)) return `the command prints a value read from a file under ${p} with \`${seg.trim().split(/\s+/)[0]}\`. Pass the file only into the command that uses it, never into echo or printf (learn R154).`;
+    if (p && /^\s*(echo|printf|write-output|write-host)\b/.test(seg) && !outerText(seg).includes(p)) return `the command prints a value read from a file under ${p} with \`${seg.trim().split(/\s+/)[0]}\`. Pass the file only into the command that uses it, never into echo or printf (learn R154).`;
   }
   // A reader and a secrets path in one pipeline, outside substitutions and input redirects. A pipe joins: `cat <file> | sed` prints.
   let part = '';

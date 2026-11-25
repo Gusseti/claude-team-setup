@@ -22,6 +22,8 @@ const allowed = [
   `test -f ${S} && echo present`,
   `ls -l ~/.claude/secrets/`,
   `cat README.md`,
+  `echo "key file: ${S}"`,
+  `test -r ${S} || echo "missing: ${S}"`,
   `grep -rn secrets docs/`,
 ];
 for (const c of refused) assert.ok(judgeCommand(c), `should refuse: ${c}`);

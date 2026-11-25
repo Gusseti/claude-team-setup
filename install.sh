@@ -179,16 +179,16 @@ const bs = String.fromCharCode(92);
 const key = c => { const x = String(c).split(bs).join("/"); const i = x.indexOf("/hooks/"); return i < 0 ? x : "hooks:" + x.slice(i + 7).replace(/["\x27]/g, "").trim(); };
 cur.hooks = cur.hooks || {};
 const have = new Set();
-for (const [ev, groups] of Object.entries(cur.hooks)) for (const g of groups) for (const h of (g.hooks || [])) have.add(ev + "|" + key(h.command));
+for (const [ev, groups] of Object.entries(cur.hooks)) for (const g of groups) for (const h of (g.hooks || [])) have.add(ev + "|" + (g.matcher || "") + "|" + key(h.command));
 const added = [];
 for (const [ev, groups] of Object.entries(t.hooks)) {
   for (const g of groups) {
-    const fresh = (g.hooks || []).filter(h => !have.has(ev + "|" + key(h.command)));
+    const fresh = (g.hooks || []).filter(h => !have.has(ev + "|" + (g.matcher || "") + "|" + key(h.command)));
     if (!fresh.length) continue;
     cur.hooks[ev] = cur.hooks[ev] || [];
     let dst = cur.hooks[ev].find(x => x.matcher === g.matcher);
     if (!dst) { dst = Object.assign({}, g, { hooks: [] }); cur.hooks[ev].push(dst); }
-    for (const h of fresh) { dst.hooks.push(h); have.add(ev + "|" + key(h.command)); added.push(ev + " [" + (g.matcher || "") + "] " + h.command); }
+    for (const h of fresh) { dst.hooks.push(h); have.add(ev + "|" + (g.matcher || "") + "|" + key(h.command)); added.push(ev + " [" + (g.matcher || "") + "] " + h.command); }
   }
 }
 if (!added.length) { console.log("hooks:    nothing to add, settings.json already wires every hook"); process.exit(0); }
