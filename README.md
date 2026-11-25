@@ -98,6 +98,8 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_MERGE_GUARD_CHECK` | machine | what `hooks/merge-guard.js` does when no check receipt (`gate/check-receipt.sh`) covers the PR head: `warn`, `block` or `off` | `warn` |
 | `TEAM_RELATED_TESTS_CMD` | machine | The project's related-tests guard as one command that takes `--ran-list <file>` (for example `node scripts/check-related-tests.mjs --base origin/<integration branch>`). When set, `check-receipt.sh` adds a related-tests line from it, fed with the test files the receipt's `jt.sh` runs ran. Unset: no line. |
 | `TEAM_RELATED_TESTS_MODE` | machine | `warn` (default: a guard that does not pass adds a WARN line), `block` (it fails the receipt) or `off`. |
+| `TEAM_SECRET_PRINT_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/secret-print-guard.js`, which refuses a Bash or PowerShell command that would print a file of the secrets folder into the tool output. | `block` |
+| `TEAM_SECRETS_DIRS` | machine | More secrets folders for that hook, comma-separated path parts (`.claude/secrets/` is always one). | none |
 | `TEAM_REVIEWERS` | machine | comma list of the reviewer names as the review verdict comments write them; with it `hooks/merge-guard.js` asks that the latest verdict of each listed reviewer approves the PR head | none: the question is not asked |
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |

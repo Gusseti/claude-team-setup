@@ -12,8 +12,15 @@
       {
         "matcher": "Bash",
         "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/secret-print-guard.js\"" },
           { "type": "command", "command": "node \"$HOME/.claude/hooks/test-queue-wrap.js\"" },
           { "type": "command", "command": "node \"$HOME/.claude/hooks/merge-guard.js\"", "timeout": 60 }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/secret-print-guard.js\"" }
         ]
       },
       {
