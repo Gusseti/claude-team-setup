@@ -237,6 +237,17 @@ Not applied: R139 (BIG, the Master asks the owner).
 | R146 | B361 | The staging live check of a merged UI PR is sent after the batch final report, never in place of it. Folded into the live-check sentence of step 7. | `core/commands/orchestrate.md` step 7 | cdf4f7a |
 
 
+## Applied on 2026-11-25, twentieth round (automatic; rows sent by the Master after B357 and B365)
+
+Scripts and guards:
+
+| # | From | What | Where | Commit | Tested how | Not tested |
+|---|---|---|---|---|---|---|
+| R148 (script part) | B365 | With the machine key `TEAM_RELATED_TESTS_CMD`, `check-receipt.sh` runs the project's related-tests guard on the receipt's head with `--ran-list`, fed with the test files its `jt.sh` runs ran (from their `result.json`), and adds the verdict as a receipt line. Warn mode by default (R119); `TEAM_RELATED_TESTS_MODE=block` fails the receipt. The row stays open for block mode and the `orchestrate.md` sentence. | `core/gate/check-receipt.sh`, `README.md`, `config/team-setup.env.example` | 0447352 | selftest 8c (3 cases: a guard fed with the files a stand-in jt run ran; warn mode; block mode) | the real project guard (its jest lookup was not run from here); a cached `jt.sh` result whose run folder was cleaned (its files are then missing from the list, so the guard warns) |
+
+Not applied: R147 (cap of `SKILL.md`, see the weekly question).
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
