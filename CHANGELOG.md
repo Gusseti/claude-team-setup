@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Leftovers are parked** (owner decision 2026-11-25, learn R150): a leftover of a batch's own fix gets an issue and a batch only when it is medium or higher AND reproduced; every other NITS line (now with a priority and `reproduced` or `reasoned`) is one line on the parked list, new project key `TEAM_PARKED_ISSUE`, with no batch or sweep until the owner asks. Agents never file leftover issues; the Master sorts at close-out (`ticks.md`). A reviewer point below the bar is not chased with a new review round.
 - **Owner answers of 2026-11-25:** a clean merge of the base with a passing check needs no new verdict (R139; the merge guard already refuses a head with own changes after the reviewed one); a reviewer that cannot run at all is a written gap and the other reviewer's verdict carries the merge (R131); the related-tests line of the receipt comes from the guard (R148); the red run of the E-line tests happens in the builder's own worktree, tests first (R145).
 - **Master ticks in their own file** (owner decision 2026-11-25): the every-tick checks moved from `SKILL.md` to `skills/master-dispatch/ticks.md`, which adds held PRs (learn R147), reviewers out (R131) and claim labels at close-out (R149).
 - **Builder self-check in its own file** (owner decision 2026-11-25): the list moved from `commands/orchestrate.md` to `core/rules/builder-self-check.md`, installed as `~/.claude/builder-self-check.md`, with its own cap of 12288 bytes. Builder agents read that file; builder briefs name it.

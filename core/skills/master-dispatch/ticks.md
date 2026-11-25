@@ -12,4 +12,6 @@ Held PRs, every tick (learn B357): a PR held for a reviewer's verdict (the hold 
 
 Reviewers out (owner 2026-11-25, learn B351): when a listed reviewer could not start in two batches in a row, put `REVIEWER OUT: <name> since <UTC time> (<error>)` at the top of `master-status.md`; batches then do not start it and merge on the other reviewer. Remove the line when it starts again (a held PR or the next batch tries it once).
 
+Leftovers, at close-out (owner 2026-11-25, project decision "park low leftovers"): read the batch's comment on the parked list (`TEAM_PARKED_ISSUE`). A line that is medium or high AND `reproduced` (a failing test or a user-visible effect) gets its own issue and a place in the batch queue; every other line stays parked: no issue, no batch, no sweep, until the owner asks. Batches never file leftover issues; one that did gets its issue closed as not planned with the line moved to the parked list.
+
 Claim labels, at close-out (learn B364): read the claim label on every issue the batch's merge closed and remove one that stayed (`gh issue edit <n> --remove-label <label>`).

@@ -78,11 +78,13 @@ export TEAM_INTEGRATION_BRANCH=develop # trailing comment
 TEAM_RDB_DB_NAME="projdb"
 TEAM_JT_FIND_HINT="$(touch pwned-marker)"
 TEAM_GATE_WORKTREE="wp"
+TEAM_PARKED_ISSUE="9"
 X
 printf 'TEAM_GATE_WORKTREE="wp"\r\n' >> "$T/proj/.claude/team-setup.env"
 export TEAM_SETUP_ENV="$TW/m.env" TEAM_CLAIM_LABEL=env TEAM_NITS_ISSUE=env TEAM_GH_REPO=env TEAM_RDB_START_DB=envcmd
 same_cfg "project beats machine beats environment beats default (bash and node)" 'proj|2|mach/repo|envcmd|develop|projdb|wp|$(touch pwned-marker)|' "$T/proj" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_GATE_WORKTREE TEAM_JT_FIND_HINT
 [ ! -e "$T/proj/pwned-marker" ]; ok "the project file is parsed, never run" $?
+printf 'TEAM_PARKED_ISSUE="8"\n' >> "$T/m.env"; same_cfg "the parked list is a project key: project 9 beats machine 8, the machine file answers outside" "9|" "$T/proj" TEAM_PARKED_ISSUE; same_cfg "the parked list outside the project" "8|" "$T/plain" TEAM_PARKED_ISSUE
 same_cfg "outside the project the machine file answers" "mach|2|mach/repo|envcmd|" "$T/plain" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
 TEAM_REPO="$TW/proj" same_cfg "outside a repository the project file is found through TEAM_REPO" "proj|" "$T/plain" TEAM_CLAIM_LABEL
 unset TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB

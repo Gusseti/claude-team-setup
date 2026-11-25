@@ -84,7 +84,7 @@ The scripts and hooks read every `TEAM_*` key through `gate/config.sh` (bash) an
 3. the process environment.
 4. the default.
 
-The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_NITS_ISSUE`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_LEARN_LABEL`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
+The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_NITS_ISSUE`, `TEAM_PARKED_ISSUE`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_LEARN_LABEL`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
 
 | Key | Layer | Meaning | Default if unset |
 |---|---|---|---|
@@ -102,6 +102,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |
+| `TEAM_PARKED_ISSUE` | project | the parked list: leftovers that are not medium-or-higher AND reproduced go here as one line each, with no issue or batch until the owner asks (no script reads it) | none (the nits issue is used) |
 | `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | none: required by `backlog.sh`, `console.sh`, `issue-ledger.sh` (a wrong label would show claimed issues as free) |
 | `TEAM_CLAIM_LABEL_CLOUD` | project | the same for cloud agents (the Master leaves those issues alone) | none: required by `backlog.sh`, `console.sh` |
 | `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |
