@@ -38,6 +38,7 @@ for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { e
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
 node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file, the check receipt and the latest verdict per reviewer)" $?
+node "$CLAUDE_HOME/gate/jt-projects.selftest.js" >/dev/null 2>&1; ok "jt-projects self-check (owners of the listed test files, none when a file has no named owner)" $?
 node "$CLAUDE_HOME/hooks/secret-print-guard.selftest.js" >/dev/null 2>&1; ok "secret-print-guard self-check (a reader of a secrets file is refused, a substitution or an input redirect is not)" $?
 node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
@@ -365,6 +366,15 @@ FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 jt a.test.js 
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 TEAM_JT_MAX_WORKERS=5 jt a.test.js >/dev/null; w2="$(grep '^--maxWorkers=' "$T/jt.args")"
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=3 jt a.test.js >/dev/null; w3="$(grep '^--maxWorkers=' "$T/jt.args")"
 [ "$rc1" = 0 ] && [ "$w1" = --maxWorkers=8 ] && [ "$w2" = --maxWorkers=5 ] && [ "$w3" = --maxWorkers=3 ]; ok "jt.sh caps a broker grant of 21 workers at 8 (TEAM_JT_MAX_WORKERS), and keeps a smaller grant" $?
+# jt.sh selects the jest projects that own the test files (a stand-in picomatch: "**/<dir>/**" matches /<dir>/)
+mkdir -p "$T/jtrun/alpha" "$T/jtrun/node_modules/picomatch"; : > "$T/jtrun/alpha/a.test.js"
+printf '%s\n' 'module.exports = (g) => (f) => f.includes("/" + g.split("/")[1] + "/");' > "$T/jtrun/node_modules/picomatch/index.js"
+printf '%s\n' 'module.exports = { projects: [{ displayName: "alpha", testMatch: ["**/alpha/**/*.test.js"] }, { displayName: "beta", testMatch: ["**/beta/**/*.test.js"] }] };' > "$T/jtrun/jest.config.js"
+FAKE_JSON="$(jran alpha/a.test.js)" FAKE_ARGS="$T/jt.args" jt alpha/a.test.js >/dev/null; rc1=$?; s1="$(grep -A1 '^--selectProjects$' "$T/jt.args" | tail -1)"
+FAKE_JSON="$(jran alpha/a.test.js)" FAKE_ARGS="$T/jt.args" jt alpha >/dev/null; s2="$(grep -c '^--selectProjects' "$T/jt.args")"
+FAKE_JSON="$(jran alpha/a.test.js)" FAKE_ARGS="$T/jt.args" JT_NO_SELECT=1 jt alpha/a.test.js >/dev/null; s3="$(grep -c '^--selectProjects' "$T/jt.args")"
+rm -rf "$T/jtrun/jest.config.js" "$T/jtrun/node_modules" "$T/jtrun/alpha"
+[ "$rc1" = 0 ] && [ "$s1" = alpha ] && [ "$s2" = 0 ] && [ "$s3" = 0 ]; ok "jt.sh adds --selectProjects for the owning project, not for a path pattern or with JT_NO_SELECT=1" $?
 out="$(FAKE_JSON="$(jran a.test.js)" jt --files-from=list.txt)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: 1 of 2 listed test files did not run .*: sub/b.test.js$'; ok "jt.sh fails a --files-from run in which a listed file did not run, and names it" $?
 jt --files-from empty.txt >/dev/null; rc1=$?; jt --files-from missing.txt >/dev/null; rc2=$?; jt --files-from >/dev/null; rc3=$?

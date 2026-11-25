@@ -169,6 +169,20 @@ if [ -n "$JT_LIST" ]; then
   if command -v cygpath >/dev/null 2>&1; then JT_FILTER=$(cygpath -w "$JT_FILTER"); JT_FILES_FROM=$(cygpath -w "$JT_LIST"); fi
   set -- --filter="$JT_FILTER" "${_jt_args[@]}"
 fi
+# Project auto-select (owner answer 2026-11-25): with a multi-project jest config, jest builds a file map for every
+# project on each run (11 s for 86 projects, 0.8 s for one). jt-projects.js names the projects that own the listed or
+# given test files, and jest gets --selectProjects for them. Nothing is added when the caller names projects, a file has
+# no named owner, an argument is a path pattern or the config cannot be read. JT_NO_SELECT=1 turns it off.
+case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
+  if [ -z "${JT_NO_SELECT:-}" ]; then
+    _jt_sel="$(node "$(dirname "${BASH_SOURCE[0]}")/jt-projects.js" "${JT_FILES_FROM:-}" "$@" 2>/dev/null)"
+    if [ -n "$_jt_sel" ]; then
+      read -r -a _jt_selp <<< "$_jt_sel"
+      set -- "$@" --selectProjects "${_jt_selp[@]}"
+      echo "jt: projects: ${#_jt_selp[@]} selected" >&2
+    fi
+  fi ;;
+esac
 case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *)
   : "${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
   # One test run of a batch gets at most TEAM_JT_MAX_WORKERS (default 8), whatever the broker grants (owner 2026-11-25,
