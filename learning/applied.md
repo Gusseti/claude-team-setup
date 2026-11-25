@@ -215,6 +215,13 @@ Not applied: R135 (BIG, the Master asks the owner) and R137 (marked `Weekly:` by
 
 Not applied: R139 (BIG, the Master asks the owner).
 
+## Applied on 2026-11-25, seventeenth round (automatic; row sent by the Master after B353)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R141 | B353 | A fix for a bug shape greps the sibling files of the same kind (route group, page type) as well as the folder; each hit is fixed in this PR or listed with its reason. Folded into point (15), which already had the folder grep and the list of sites left; the row proposed the fix-in-scope rule instead. | `core/commands/orchestrate.md` Builder self-check (15) | 2d0ffb9 |
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
