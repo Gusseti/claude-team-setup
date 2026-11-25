@@ -72,11 +72,7 @@ At the end: close or note every issue, release claims, run clean-worktrees.sh --
 
 Routine information goes to `master-status.md`, not messages (replace the file, under 30 lines, newest first, UTC dates): known red suites; `TESTS: PAUSED` or `TESTS: OK`; more entries from the overlay. Message a thread only for an owner answer, a stop order, or a nudge.
 
-Staging health, every tick (learn B193): the version endpoint of the staging API (URL in the project's `CLAUDE.md`) must show a commit that starts with `git rev-parse --short=8 origin/staging` 30 min after the last staging merge; if not, read the latest deployment (command: overlay), and a FAILED first row goes to the top of `master-status.md` as `STAGING RED` plus one line to the user.
-
-Setup drift, every tick: `bash "$TEAM_SETUP_REPO/install.sh" --check`; repo ahead: install when quiet (`learning/README.md`); other drift is one line to the user.
-
-Gate cadence (owner 2026-11-24, learn B302): after 10 merged PRs or 2 hours since the last full gate, run it on staging with threads alive; it waits for both queue slots (about 8 minutes stall).
+Every tick: the checks in `ticks.md` in this skill folder (staging health, setup drift, gate cadence, held PRs, reviewers out, claim labels).
 
 ## Incoming reports
 

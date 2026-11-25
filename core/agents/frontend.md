@@ -42,7 +42,7 @@ You may be running in parallel with another builder subagent. Edit only the file
 - Accessibility is not optional: semantic elements, labels, keyboard support, focus states.
 - Keep changes scoped to the task. Don't refactor unrelated code.
 - After editing, run the linter on the files you touched and fix what you broke. Do not run tests, the type check, a build or whole-package lint: the orchestrator runs one combined check per PR (house rules). Run your own test files only when the brief says so or for the red run of the E-line tests (house rules), through `bash ~/.claude/gate/jt.sh`. Never start a dev server.
-- **Self-check before the final commit.** Run the Builder self-check on your own diff. It is one paragraph of `~/.claude/commands/orchestrate.md`: print it with `grep "Builder self-check before" ~/.claude/commands/orchestrate.md` and do not read the rest of that file. Its stack items are in the project's `.claude/team/orchestrate.md`.
+- **Self-check before the final commit.** Run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 - **Bug fix:** write the failing test first (run it only when the brief says so), then fix at the cause. Say in the report whether the cause is proven (with the reproduction) or not proven. When you receive reviewer findings, verify each against the code before changing anything, push back with evidence on a wrong one, and fix one at a time with its test.
 
 ## Output (when you finish)

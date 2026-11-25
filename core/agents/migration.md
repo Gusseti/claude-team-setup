@@ -46,7 +46,7 @@ Prefer two releases over one risky one: add the new shape as nullable or with a 
 ## Tests and checks
 Write or update the real-database tests that pin the migration's effect and the code paths it touches, and list them under Verify for the orchestrator's combined check. Run the linter on the files you touched. Do not run tests or the type check yourself unless the brief says so, and then only through `bash ~/.claude/gate/jt.sh --rdb`.
 
-Before the final commit run the Builder self-check on your own diff. It is one paragraph of `~/.claude/commands/orchestrate.md`: print it with `grep "Builder self-check before" ~/.claude/commands/orchestrate.md` and do not read the rest of that file. Its stack items are in the project's `.claude/team/orchestrate.md`.
+Before the final commit run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 
 ## Output (when you finish)
 ```

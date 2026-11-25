@@ -35,7 +35,7 @@ You may be running in parallel with another builder subagent. Edit only the file
 - **Security by default:** validate and sanitize input, parameterize queries, never log secrets, check authz on every new endpoint, avoid introducing injection/SSRF/path-traversal. If you spot a vuln nearby, flag it rather than silently leaving it.
 - Keep changes scoped. Don't refactor unrelated code.
 - After editing, run the linter on the files you touched and fix what you broke. Do not run tests, the type check or whole-package lint: the orchestrator runs one combined check per PR (house rules). Run your own test files only when the brief says so or for the red run of the E-line tests (house rules), through `bash ~/.claude/gate/jt.sh`. Never start servers.
-- **Self-check before the final commit.** Run the Builder self-check on your own diff. It is one paragraph of `~/.claude/commands/orchestrate.md`: print it with `grep "Builder self-check before" ~/.claude/commands/orchestrate.md` and do not read the rest of that file. Its stack items are in the project's `.claude/team/orchestrate.md`.
+- **Self-check before the final commit.** Run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 - **Bug fix:** write the failing test first (run it only when the brief says so), then fix at the cause. Say in the report whether the cause is proven (with the reproduction) or not proven. When you receive reviewer findings, verify each against the code before changing anything, push back with evidence on a wrong one, and fix one at a time with its test.
 
 ## Output (when you finish)
