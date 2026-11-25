@@ -176,6 +176,12 @@ Scripts and guards of the same round:
 
 Not applied: R131 (marked `Weekly:` by the Master).
 
+## Applied on 2026-11-25, twelfth round (owner answer to a `Weekly:` row)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R132 | B345 | Before the first push a builder runs only the new test files it wrote for E lines, once, through `jt.sh`, against the unchanged code; each must fail, and the report names that red run. The row loosened the owner rule of 2026-11-17 (builders do not run tests unless the brief says so), so it went to the owner, who answered "yes" on 2026-11-25. Placed in the house rules, not in `orchestrate.md` (842 bytes left there). | `core/rules/CLAUDE.md` (Checks, Expected results), `core/agents/backend.md`, `core/agents/frontend.md` | 443af0b |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
