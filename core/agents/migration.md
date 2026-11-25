@@ -44,7 +44,7 @@ Prefer two releases over one risky one: add the new shape as nullable or with a 
 - Add or update the script's row in the project's script inventory when it has one, and name the script under Owner steps.
 
 ## Tests and checks
-Write or update the real-database tests that pin the migration's effect and the code paths it touches, and list them under Verify for the orchestrator's combined check. Run the linter on the files you touched. Do not run tests or the type check yourself unless the brief says so, and then only through `bash ~/.claude/gate/jt.sh --rdb`.
+Write or update the real-database tests that pin the migration's effect and the code paths it touches, and list them under Verify for the orchestrator's combined check. Run the linter on the files you touched. Then run only the test files you wrote or changed, once, through `bash ~/.claude/gate/jt.sh --rdb`, before you commit, and fix what is red (owner 2026-11-25, learn R159); never the full suite, another builder's files or the type check.
 
 Before the final commit run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 

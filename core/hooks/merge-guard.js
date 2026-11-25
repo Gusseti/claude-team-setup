@@ -92,7 +92,10 @@ function parseCheck(body) {
   return sha && sha.toLowerCase();
 }
 
-/** { ok, reason }: does a check receipt cover the PR head? Same shape and same `sameChange` as judge(). */
+/**
+ * { ok, reason }: does a full check receipt cover the PR head? Same shape and same `sameChange` as judge(). A delta
+ * receipt ("Delta check: PASS", posted after a fix) never counts: the full check runs once on the head that merges (learn R160).
+ */
 function judgeCheck(pr, sameChange = () => false) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
@@ -107,7 +110,7 @@ function judgeCheck(pr, sameChange = () => false) {
   if (waiver) return { ok: true, reason: `check waiver for head ${short}: ${waiver}` };
   const last = checked.length ? checked[checked.length - 1] : null;
   if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
-  const how = `Run the combined check on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
+  const how = `Run the full combined check (not --delta) on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
     + `or, for a PR that needs no check, post the comment "No-check (head ${short}): <reason>".`;
   return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
 }

@@ -43,6 +43,8 @@ assert.strictEqual(judgeCheck(pr(receipt('52c5f1470'))).ok, false);
 assert.match(judgeCheck(pr(receipt('52c5f1470'))).reason, /after the last checked commit 52c5f1470/);
 assert.strictEqual(judgeCheck(pr(receipt('52c5f1470')), (checked, head) => checked === '52c5f1470' && head === HEAD).ok, true);
 // The waiver names the head; the review waiver does not waive the check, nor the other way round.
+assert.strictEqual(judgeCheck(pr(`Delta check: PASS (head ${HEAD})\n\n- PASS: fix tests`)).ok, false, 'a delta receipt is not the full check (learn R160)');
+assert.strictEqual(judgeCheck(pr(`Delta check: PASS (head ${HEAD})`), () => true).ok, false, 'a delta receipt is not an older full receipt either');
 assert.strictEqual(judgeCheck(pr('No-check (head 164e17809): docs only, no code')).ok, true);
 assert.strictEqual(judgeCheck(pr('No-check (head 52c5f1470): docs only')).ok, false, 'a waiver for another commit');
 assert.strictEqual(judgeCheck(pr('No-review (head 164e17809): dependabot')).ok, false);

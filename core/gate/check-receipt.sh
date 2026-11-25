@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
@@ -17,14 +17,18 @@
 # commands made (jt.sh names its run folder: "full log <dir>/jest.log"), never from a typed list. Mode
 # TEAM_RELATED_TESTS_MODE: `warn` (the default: a guard that does not pass adds a WARN line, the receipt still
 # passes), `block` (it fails the receipt like a failed command) or `off`. Without the key there is no such line.
+# --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
+# "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
+# full check runs once, on the head that merges.
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-dry=""; [ "${1:-}" = "--dry-run" ] && { dry=1; shift; }
+dry=""; delta=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -54,7 +58,7 @@ if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
 fi
 rmode="${TEAM_RELATED_TESTS_MODE:-warn}"
-if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ]; then
+if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   ranf="$(mktemp)"
   printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
     rj="$(dirname "$lg")/result.json"; [ -r "$rj" ] || continue
@@ -73,7 +77,8 @@ fi
 if [ -n "$failed" ]; then
   printf 'Check: FAIL (head %s), nothing posted\n%s' "$head" "$lines"; exit 1
 fi
-body="Check: PASS (head $head)"$'\n\n'"$lines"
+kind="Check"; [ -n "$delta" ] && kind="Delta check"
+body="$kind: PASS (head $head)"$'\n\n'"$lines"
 if [ -n "$dry" ]; then printf '%s' "$body"; exit 0; fi
 printf '%s' "$body" | gh pr comment "$pr" -R "$TEAM_GH_REPO" --body-file - >/dev/null || { echo "check-receipt: the check passed but the comment could not be posted on PR #$pr" >&2; exit 2; }
-echo "check-receipt: posted \"Check: PASS (head ${head:0:9})\" on PR #$pr"
+echo "check-receipt: posted \"$kind: PASS (head ${head:0:9})\" on PR #$pr"
