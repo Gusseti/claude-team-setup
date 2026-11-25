@@ -261,6 +261,13 @@ Not applied: R147 (cap of `SKILL.md`, see the weekly question).
 | R149 | B364 | At close-out the Master reads the claim label on every issue the merge closed and removes one that stayed. | `core/skills/master-dispatch/ticks.md` | 61109ee |
 
 
+## Applied on 2026-11-25, twenty-second round (owner decision, project decisions row 57)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R150 | owner 2026-11-25 | A leftover of a batch's own fix gets an issue and a batch only when it is medium or higher AND reproduced (a failing test or a user-visible effect); every other NITS line is one line on the parked list (new project key `TEAM_PARKED_ISSUE`), with no batch or sweep until the owner asks. NITS lines carry a priority and `reproduced` or `reasoned`; agents never file leftover issues; the Master sorts at close-out; a reviewer point below the bar is not chased with a new review round. | `core/rules/CLAUDE.md` (Small problems), `core/commands/orchestrate.md` (nits steps, project values), `core/skills/master-dispatch/{SKILL.md,ticks.md}`, `core/gate/config.{sh,mjs}`, `README.md`, `project-template/.claude/team-setup.env`, `scripts/selftest.sh` | 2bbb067 |
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
