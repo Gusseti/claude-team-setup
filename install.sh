@@ -95,7 +95,33 @@ linked_elsewhere() {
   fi
   return 1
 }
-same() { cmp -s <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
+# statuses <apply 0|1>: reads scope|source|destination lines and adds |new, |same or |changed (line endings ignored) and a
+# result: empty, `backupfail` or `writefail`. With 1 it writes each new or changed file (a changed one is first copied to
+# $BK with its times, then the new one goes to a temp name and is renamed). One node pass for every file: starting
+# `tr`, `tr`, `cmp`, `mkdir`, `cp` and `mv` per file took 50 to 150 s per install on Windows (owner answer 2026-11-25).
+winpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+statuses() {
+  node -e '
+const fs = require("fs"), path = require("path"), [src, home, apply, bk] = process.argv.slice(1);
+const bytes = (f) => fs.readFileSync(f, "latin1").replace(/\r/g, "");
+for (const line of fs.readFileSync(0, "utf8").split("\n")) {
+  if (!line) continue;
+  const [, rel, dest] = line.split("|"), d = path.join(home, dest);
+  let st = "new";
+  if (fs.existsSync(d)) { try { st = bytes(path.join(src, rel)) === bytes(d) ? "same" : "changed"; } catch { st = "changed"; } }
+  let res = "";
+  if (apply === "1" && st !== "same") {
+    try { if (st === "changed") { fs.mkdirSync(path.dirname(path.join(bk, dest)), { recursive: true }); fs.cpSync(d, path.join(bk, dest), { preserveTimestamps: true }); } }
+    catch { res = "backupfail"; }
+    if (!res) {
+      const tmp = d + ".new." + process.pid;
+      try { fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(path.join(src, rel), tmp); fs.renameSync(tmp, d); }
+      catch { try { fs.rmSync(tmp, { force: true }); } catch {} res = "writefail"; }
+    }
+  }
+  console.log(line + "|" + st + "|" + res);
+}' "$(winpath "$SRC")" "$(winpath "$CLAUDE_HOME")" "$1" "$(winpath "$BK")"
+}
 put() { # put <source> <dest>: temp name, then rename
   local tmp="$2.new.$$"
   mkdir -p "$(dirname "$2")" && cp "$1" "$tmp" && mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
@@ -136,19 +162,22 @@ if want skills; then
   done
 fi
 
-while IFS='|' read -r scope rel dest; do
-  want "$scope" || continue
-  case "$dest" in skills/*) sn="${dest#skills/}"; sn="${sn%%/*}"; case "$LINKED" in *" $sn "*) continue ;; esac ;; esac
-  d="$CLAUDE_HOME/$dest"
-  if [ ! -e "$d" ]; then st=new; elif same "$SRC/$rel" "$d"; then st=same; else st=changed; fi
+# selected: the items of the chosen scope, without vendored skills whose folder is linked elsewhere
+selected() {
+  while IFS='|' read -r scope rel dest; do
+    want "$scope" || continue
+    case "$dest" in skills/*) sn="${dest#skills/}"; sn="${sn%%/*}"; case "$LINKED" in *" $sn "*) continue ;; esac ;; esac
+    printf '%s|%s|%s\n' "$scope" "$rel" "$dest"
+  done
+}
+while IFS='|' read -r scope rel dest st res; do
   if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$dest"; fi
   case "$st" in new) nnew=$((nnew+1)) ;; changed) nchg=$((nchg+1)) ;; same) nsame=$((nsame+1)) ;; esac
-  [ "$APPLY" -eq 1 ] && [ "$st" != same ] || continue
-  if [ "$st" = changed ]; then
-    mkdir -p "$(dirname "$BK/$dest")" && cp -p "$d" "$BK/$dest" || { echo "install: backup of $dest failed, file left alone" >&2; nfail=$((nfail+1)); continue; }
-  fi
-  put "$SRC/$rel" "$d" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); }
-done < <(cd "$SRC" && items)
+  case "$res" in
+    backupfail) echo "install: backup of $dest failed, file left alone" >&2; nfail=$((nfail+1)) ;;
+    writefail) echo "install: writing $dest failed" >&2; nfail=$((nfail+1)) ;;
+  esac
+done < <(cd "$SRC" && items | selected | statuses "$APPLY")
 
 if [ "$CHECK" -eq 1 ]; then
   echo "$((nnew+nchg)) file(s) differ"
