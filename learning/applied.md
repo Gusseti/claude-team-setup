@@ -268,6 +268,26 @@ Not applied: R147 (cap of `SKILL.md`, see the weekly question).
 | R150 | owner 2026-11-25 | A leftover of a batch's own fix gets an issue and a batch only when it is medium or higher AND reproduced (a failing test or a user-visible effect); every other NITS line is one line on the parked list (new project key `TEAM_PARKED_ISSUE`), with no batch or sweep until the owner asks. NITS lines carry a priority and `reproduced` or `reasoned`; agents never file leftover issues; the Master sorts at close-out; a reviewer point below the bar is not chased with a new review round. | `core/rules/CLAUDE.md` (Small problems), `core/commands/orchestrate.md` (nits steps, project values), `core/skills/master-dispatch/{SKILL.md,ticks.md}`, `core/gate/config.{sh,mjs}`, `README.md`, `project-template/.claude/team-setup.env`, `scripts/selftest.sh` | 2bbb067 |
 
 
+## Applied on 2026-11-25, twenty-third round (automatic; rows sent by the Master after B362 to B370)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R154 | B369 | A secret goes only into the command that uses it (`"$(cat <file>)"` or `< <file>`), is never printed to check it, and a redaction pattern is tested on a dummy value. Applied although secrets are a BIG area: it only tightens the rule. | `core/rules/CLAUDE.md` (Databases) | 3772ab9 |
+| R151 | B368 | Before an owner question about a production step, the Master checks for a rehearsal on a non-production copy; without one every option that runs the step starts with "Not rehearsed, downtime not measured" and the recommended option is the rehearsal. Applied although production is a BIG area: it adds a question and loosens nothing. | `core/skills/master-dispatch/ticks.md` | bfed3c1 |
+| R153 | B368 | A PR that adds or changes a production runbook step names its rehearsal in the step; "not measured" only keeps the step marked not ready. The reviewer asks for that line. | `core/commands/orchestrate.md` (safety paragraph), `core/agents/reviewer.md` | bfed3c1 |
+| R155 | B366 | After a merge that changes a business rule a live smoke flow covers, the Master runs that smoke on staging as soon as the deploy shows the merge commit. | `core/skills/master-dispatch/ticks.md` | bfed3c1 |
+| R156 | B370 | The reviewer checks a test that pins a business result against the rule in the issue or the brief, not against the code; code and test agreeing against the rule is blocking. | `core/agents/reviewer.md` | bfed3c1 |
+| R158 | B370 | When the right behaviour behind a red is not clear, a diagnose-only batch (pinned failing test plus one owner question) comes first; a red with a clear cause gets its fix batch at once. | `core/skills/master-dispatch/ticks.md` | bfed3c1 |
+
+Scripts and guards:
+
+| # | From | What | Where | Commit | Tested how | Not tested |
+|---|---|---|---|---|---|---|
+| G60 | B369 | PreToolUse hook `secret-print-guard.js` (Bash and PowerShell) refuses a reader on a file of the secrets folder outside a substitution or an input redirect, and `echo`/`printf` of a value read from it. Block by default (a warning cannot take a leak back); `TEAM_SECRET_PRINT_GUARD=warn|off`, `TEAM_SECRETS_DIRS`. Registered in `settings/hooks.template.json`. | `core/hooks/secret-print-guard.js`, `settings/hooks.template.json`, `README.md` | 3772ab9 | `secret-print-guard.selftest.js` in the selftest: 8 refused and 7 allowed command shapes, the three modes through the hook itself | a reader through an alias, a script or a variable that holds the path (a text check cannot see it); a live session with the hook merged into `settings.json` |
+
+Also in bfed3c1: the reviewer's NITS line format of R150 (priority, reproduced or reasoned), which the R150 commit missed. Not applied: R157 (`Weekly:`, review policy).
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
