@@ -288,6 +288,16 @@ Scripts and guards:
 Also in bfed3c1: the reviewer's NITS line format of R150 (priority, reproduced or reasoned), which the R150 commit missed. Not applied: R157 (`Weekly:`, review policy).
 
 
+## Applied on 2026-11-25, twenty-fourth round (owner decisions, project decisions rows 63 to 65)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R159 | owner 2026-11-25 | Each builder runs only the test files it wrote or changed, once, through `jt.sh`, before it commits, and fixes what is red; never the full suite, another builder's files, the type check or a build. Replaces "builders do not run tests" of 2026-11-17. The no-test lane is unchanged. | `core/rules/CLAUDE.md` (Checks), `core/agents/{backend,frontend,migration}.md`, `core/commands/orchestrate.md` step 4 | c356831 |
+| R160 | owner 2026-11-25 | After a check or review fix, `check-receipt.sh --delta` runs only the fix's tests and posts `Delta check: PASS (head <sha>)` without the related-tests guard; the merge guard counts only a full receipt. A base-only merge on top of a full receipt still counts that receipt (learn B330 kept). | `core/gate/check-receipt.sh`, `core/hooks/merge-guard.js`, `orchestrate.md` step 4, selftests | c356831 |
+| R161 | owner 2026-11-25 | The second reviewer runs in parallel and advises, never blocks: the PR merges on the Opus approval; its finding is fixed first only when Opus agrees it is a real bug, the rest is parked; no second round. Replaces the hold rule (R147) for it; R157 falls away. | `orchestrate.md` Reviews, `core/agents/reviewer.md` | c356831 |
+
+Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR, one browser run on the final head (`core/skills/master-dispatch/briefs.md`). Not tested live: the delta flow on a real PR.
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
