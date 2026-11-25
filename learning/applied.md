@@ -182,6 +182,14 @@ Not applied: R131 (marked `Weekly:` by the Master).
 |---|---|---|---|---|
 | R132 | B345 | Before the first push a builder runs only the new test files it wrote for E lines, once, through `jt.sh`, against the unchanged code; each must fail, and the report names that red run. The row loosened the owner rule of 2026-11-17 (builders do not run tests unless the brief says so), so it went to the owner, who answered "yes" on 2026-11-25. Placed in the house rules, not in `orchestrate.md` (842 bytes left there). | `core/rules/CLAUDE.md` (Checks, Expected results), `core/agents/backend.md`, `core/agents/frontend.md` | 443af0b |
 
+## Applied on 2026-11-25, thirteenth round (automatic; rows sent by the Master after B352)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R133 | B352 | When two open PRs would change the same hunk, one batch owns it and the other brief says to wait for its merge; a batch that fixes a red integration branch goes at once and waits for nobody (the Master's note on the row). Placed in `briefs.md`, as the dispatcher compares the files before a launch, and because `orchestrate.md` has 842 bytes left. | `core/skills/master-dispatch/briefs.md` ("Lines by kind of work") | 4b75048 |
+
+Not applied: R134 (marked `Weekly:` by the Master).
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
