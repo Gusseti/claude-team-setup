@@ -230,6 +230,13 @@ Not applied: R139 (BIG, the Master asks the owner).
 | R143 | B355, B360 | The learn step waits for the post-merge gate verdict when a gate run follows the merge; until then the escapes cell says `pending`, never 0, and the line is corrected when the verdict comes. | `core/skills/master-dispatch/learn.md` step 4 | ca89b5d |
 
 
+## Applied on 2026-11-25, nineteenth round (automatic; row sent by the Master after B361)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R146 | B361 | The staging live check of a merged UI PR is sent after the batch final report, never in place of it. Folded into the live-check sentence of step 7. | `core/commands/orchestrate.md` step 7 | cdf4f7a |
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
