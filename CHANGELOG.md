@@ -40,6 +40,7 @@
 - **Sibling files of a bug shape** (learn R141): Builder self-check (15) greps the shape in the sibling files of the same kind too (route group, page type), not only in the folder.
 - **Contract change of a shared helper** (learn R142): a changed retry or error contract makes the helper a shared signature; its importers and the direct tests of each function it wraps are proof suites. The sentence on a builder running its own tests moved out of `orchestrate.md`; the house rules already say it.
 - **Learn step waits for the gate** (learn R143): the escapes cell says `pending` until the post-merge gate verdict, never 0.
+- **`jt.sh` names the log of a green run too** (a batch's nit): the last line is `jt: pass, full log <path>`, so the run folder with `result.json` and the per-suite times can be found. `issue-lint.sh` says in its header how a caller that needs the exit code gets block mode for one call (warn mode exits 0 by design).
 
 ## 0.5.0 - 2026-11-24
 

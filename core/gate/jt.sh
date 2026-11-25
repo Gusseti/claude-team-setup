@@ -311,7 +311,7 @@ fi
 [ -n "$NOTRUN" ] && echo "$NOTRUN"
 [ -n "$JT_HUNG" ] && echo "jt: jest did not exit after the run (a test left a handle open: a timer, a socket or a server) and was stopped after ${JT_EXIT_WAIT:-30} s. The result above is the run's own; find the handle with --detectOpenHandles and close it. Full log $LOG"
 [ -n "$OPENH" ] && { echo "jt: open handles reported by jest:"; echo "$OPENH"; }
-[ "$CODE" -ne 0 ] && echo "jt: exit $CODE, full log $LOG"
+if [ "$CODE" -ne 0 ]; then echo "jt: exit $CODE, full log $LOG"; else echo "jt: pass, full log $LOG (run folder with result.json)"; fi
 } | tee "$DIR/summary.txt"
 
 # Testdeck tag lines after the summary (appended to summary.txt too, so a cache hit replays them), then the store.

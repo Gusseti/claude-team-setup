@@ -22,7 +22,9 @@
 # Mode: the machine key TEAM_ISSUE_LINT (or the environment): `warn` (the default: problems are printed, exit 0),
 # `block` (exit 1 on a problem) or `off`. Every answer is one line (`PASS`, `WAIVED`, `WARN` or `REFUSE`) in
 # issue-lint.log in the reports folder; --stdin is not logged.
-# Exit code: 0 clean, waived or warn mode; 1 a problem in block mode; 2 an issue could not be read.
+# Exit code: 0 clean, waived or warn mode; 1 a problem in block mode; 2 an issue could not be read. A caller that
+# acts on the exit code (for example before `gh issue create`) sets the mode for that one call:
+# `TEAM_ISSUE_LINT=block bash ~/.claude/gate/issue-lint.sh --stdin`.
 # It checks the shape, not that a result is the right one: that is the reviewer's question.
 set -u
 if [ "${1:-}" = "--template" ]; then
