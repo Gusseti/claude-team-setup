@@ -222,6 +222,14 @@ Not applied: R139 (BIG, the Master asks the owner).
 | R141 | B353 | A fix for a bug shape greps the sibling files of the same kind (route group, page type) as well as the folder; each hit is fixed in this PR or listed with its reason. Folded into point (15), which already had the folder grep and the list of sites left; the row proposed the fix-in-scope rule instead. | `core/commands/orchestrate.md` Builder self-check (15) | 2d0ffb9 |
 
 
+## Applied on 2026-11-25, eighteenth round (automatic; rows sent by the Master after B360)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R142 | B355, B360 | A changed retry or error contract of a shared helper makes it a shared signature: its importers and the direct tests of each function it wraps are proof suites, never the narrowed set alone. Folded into the shared-signature sentence of the combined check; the sentence "A builder on a hard bug may run its own test files once if its brief says so" was dropped to make room, as the house rule Checks says the same. | `core/commands/orchestrate.md` Workflow 4 (combined check) | 9129e3c |
+| R143 | B355, B360 | The learn step waits for the post-merge gate verdict when a gate run follows the merge; until then the escapes cell says `pending`, never 0, and the line is corrected when the verdict comes. | `core/skills/master-dispatch/learn.md` step 4 | ca89b5d |
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
