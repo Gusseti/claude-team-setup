@@ -206,6 +206,15 @@ Not applied: R135 (BIG, the Master asks the owner) and R137 (marked `Weekly:` by
 | R135 | B349 | A reviewer whose last verdict is REQUEST CHANGES on an older head and that cannot run on the final head holds the merge: the PR stays open until it gives a verdict on the final head, or the owner decides; a `Ruling` comment does not replace that verdict. Owner decision 2026-11-25, option (a), by question dialog (project decisions file, row 46). Not changed: the merge guard still accepts a `Ruling (head <sha>)` comment for a reviewer that asks for changes (it runs in warn mode, and it cannot tell whether the reviewer could run); R131 (a reviewer that never gave any verdict) stays a weekly question. | `core/commands/orchestrate.md` step 5 (verdicts and late commits) | c29405f |
 
 
+## Applied on 2026-11-25, sixteenth round (automatic; rows sent by the Master after B354 and B350)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R138 | B354 | A new scanner, matcher, guard or codemod gets one fixture per form it skips. Folded into the existing over-match sentence of point (9) (the cap left no room for a new point). | `core/commands/orchestrate.md` Builder self-check (9) | 568442f |
+| R140 | B350 | A doc comment that promises a behaviour (never, only, always) is checked against its code before the push and after each fix of that code. Folded into point (14), which already greps changed behaviour in comments. | `core/commands/orchestrate.md` Builder self-check (14) | 0756da2 |
+
+Not applied: R139 (BIG, the Master asks the owner).
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
