@@ -281,7 +281,7 @@ echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; r
 [ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ]; ok "check-receipt refuses a modified tracked file" $?
 crg checkout -q -- a.txt; FAKE_PR_HEAD="$crh" cr 7 'echo changed > a.txt' >/dev/null; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt gives no receipt when the check changed a tracked file" $?
-mkdir -p "$T/crrun"; printf '{"testResults":[{"name":"/w/tests/a.test.js"}]}' > "$T/crrun/result.json"
+crg checkout -q -- a.txt; mkdir -p "$T/crrun"; printf '{"testResults":[{"name":"/w/tests/a.test.js"}]}' > "$T/crrun/result.json"
 cat > "$T/relguard.sh" <<'EOF'
 while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done
 echo "related 1, ran $(grep -c . "$list")"; grep -q 'a.test.js$' "$list"
