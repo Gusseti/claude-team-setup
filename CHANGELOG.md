@@ -33,6 +33,7 @@
 - **How a subagent waits for a command** (learn R128; in four batches 37 of 748 tool calls failed, about half in one loop of `sleep` then read, then a call of a tool subagents do not have): a new house rule names the one wait command that works, and `orchestrate.md` states the argument shape of `t3_background_wait` (`taskIds`, a list) and of `delegate_task` (provider, model and options inside `target`).
 - **Red run for expected results** (learn R132, owner answer 2026-11-25): before the first push a builder runs only its new E-line test files once against the unchanged code; each must fail, and the report names that red run. It is the one test run a builder may do without the brief asking.
 - **Two batches on one hunk** (learn R133): when two open PRs would change the same hunk, one batch owns it and the other waits for its merge; a batch that fixes a red integration branch never waits.
+- **Missing-test check** (learn R136): Builder self-check (20), each new branch or error path has a test in the same PR, named in the PR body; a golden that leaves out a table the change writes gets a section first.
 
 ## 0.5.0 - 2026-11-24
 
