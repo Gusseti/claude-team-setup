@@ -190,6 +190,15 @@ Not applied: R131 (marked `Weekly:` by the Master).
 
 Not applied: R134 (marked `Weekly:` by the Master).
 
+## Applied on 2026-11-25, fourteenth round (automatic; rows sent by the Master after B349)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R136 | B349 | Each new branch or error path in the diff has a test in the same PR, named in the PR body; a golden or snapshot that leaves out a table the change writes gets a section for it first. | `core/commands/orchestrate.md` Builder self-check (20) | 7fb8657 |
+
+Not applied: R135 (BIG, the Master asks the owner) and R137 (marked `Weekly:` by the Master).
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
