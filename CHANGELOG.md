@@ -35,6 +35,7 @@
 - **Two batches on one hunk** (learn R133): when two open PRs would change the same hunk, one batch owns it and the other waits for its merge; a batch that fixes a red integration branch never waits.
 - **Missing-test check** (learn R136): Builder self-check (20), each new branch or error path has a test in the same PR, named in the PR body; a golden that leaves out a table the change writes gets a section first.
 - **A reviewer that cannot run holds the merge** (learn R135, owner decision 2026-11-25): when a reviewer's last verdict is REQUEST CHANGES on an older head and it cannot run on the final head, the PR stays open until it gives a verdict on the final head, or the owner decides.
+- **Fixtures for skipped forms** (learn R138): Builder self-check (9), a new scanner, guard or codemod gets one fixture per form it skips before the first push.
 
 ## 0.5.0 - 2026-11-24
 
