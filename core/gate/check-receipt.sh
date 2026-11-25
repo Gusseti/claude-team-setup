@@ -17,6 +17,9 @@
 # commands made (jt.sh names its run folder: "full log <dir>/jest.log"), never from a typed list. Mode
 # TEAM_RELATED_TESTS_MODE: `warn` (the default: a guard that does not pass adds a WARN line, the receipt still
 # passes), `block` (it fails the receipt like a failed command) or `off`. Without the key there is no such line.
+# Cap (learn R162): the guard gets TEAM_RELATED_TESTS_CAP (default 300) in its environment. Over the cap it checks only
+# the tests that import the changed file directly plus the tests of its own area, and its last line starts with
+# "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
 # "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
 # full check runs once, on the head that merges.
@@ -68,11 +71,13 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   nran="$(grep -c . "$ranf")"
   rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
   echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD --ran-list <$nran files>" >&2
-  rout="$(set -o pipefail; bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1 | tee /dev/stderr)"; rrc=$?
+  rcap="${TEAM_RELATED_TESTS_CAP:-300}"
+  rout="$(set -o pipefail; TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1 | tee /dev/stderr)"; rrc=$?
   rm -f "$ranf"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rmode" = block ]; then res="FAIL (exit $rrc)"; failed=1; else res="WARN (exit $rrc)"; fi
-  lines="$lines- $res: related tests (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
+  rlabel="related tests"; case "$rsum" in [Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
+  lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
 fi
 if [ -n "$failed" ]; then
   printf 'Check: FAIL (head %s), nothing posted\n%s' "$head" "$lines"; exit 1

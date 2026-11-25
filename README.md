@@ -97,6 +97,8 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_ISSUE_LINT` | machine | what `gate/issue-lint.sh` does with an issue that has no goal or no numbered expected results: `warn`, `block` or `off` | `warn` |
 | `TEAM_MERGE_GUARD_CHECK` | machine | what `hooks/merge-guard.js` does when no check receipt (`gate/check-receipt.sh`) covers the PR head: `warn`, `block` or `off` | `warn` |
 | `TEAM_RELATED_TESTS_CMD` | machine | The project's related-tests guard as one command that takes `--ran-list <file>` (for example `node scripts/check-related-tests.mjs --base origin/<integration branch>`). When set, `check-receipt.sh` adds a related-tests line from it, fed with the test files the receipt's `jt.sh` runs ran. Unset: no line. |
+| `TEAM_RELATED_TESTS_CAP` | machine | The related-tests guard gets it in its environment: over this many related files it checks only the direct importers of the changed file and the tests of its own area, and the receipt says capped (learn R162). | `300` |
+| `TEAM_JT_MAX_WORKERS` | machine | The most jest workers one `jt.sh` run takes, whatever the test broker grants; a run inside the gate keeps the gate's count (learn R163). | `8` |
 | `TEAM_RELATED_TESTS_MODE` | machine | `warn` (default: a guard that does not pass adds a WARN line), `block` (it fails the receipt) or `off`. |
 | `TEAM_SECRET_PRINT_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/secret-print-guard.js`, which refuses a Bash or PowerShell command that would print a file of the secrets folder into the tool output. | `block` |
 | `TEAM_SECRETS_DIRS` | machine | More secrets folders for that hook, comma-separated path parts (`.claude/secrets/` is always one). | none |

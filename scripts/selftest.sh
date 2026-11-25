@@ -297,6 +297,9 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 1 test files ran): related 1, ran 1$'; ok "check-receipt adds the related-tests line from the guard, fed with the files jt.sh ran" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 1): related tests (guard on this head, 0 test files ran)'; ok "check-receipt warns, in warn mode, when a related test did not run" $?
+printf '%s\n' 'echo "capped: 1483 related files over $TEAM_RELATED_TESTS_CAP, checked direct importers and own area"' > "$T/relcap.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --dry-run 7 'true')"; rc=$?
@@ -358,6 +361,10 @@ printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/j
 jran() { ( cd "$T/jtrun" && node -e 'const p=require("path");console.log(JSON.stringify({numTotalTestSuites:2,numPassedTestSuites:2,numFailedTestSuites:0,numPendingTestSuites:0,numTotalTests:2,numPassedTests:2,numFailedTests:0,numPendingTests:0,numTodoTests:0,testResults:process.argv.slice(1).map(f=>({name:p.resolve(f),status:"passed",assertionResults:[]}))}))' "$@" ); }
 FAKE_JSON="$(jran a.test.js sub/b.test.js)" FAKE_ARGS="$T/jt.args" jt --files-from list.txt >/dev/null; rc=$?
 [ "$rc" = 0 ] && grep -q '^--filter=.*jt-filter\.js$' "$T/jt.args" && ! grep -q 'files-from\|list\.txt' "$T/jt.args"; ok "jt.sh --files-from hands the runner a filter module instead of the file names" $?
+FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 jt a.test.js >/dev/null; rc1=$?; w1="$(grep '^--maxWorkers=' "$T/jt.args")"
+FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 TEAM_JT_MAX_WORKERS=5 jt a.test.js >/dev/null; w2="$(grep '^--maxWorkers=' "$T/jt.args")"
+FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=3 jt a.test.js >/dev/null; w3="$(grep '^--maxWorkers=' "$T/jt.args")"
+[ "$rc1" = 0 ] && [ "$w1" = --maxWorkers=8 ] && [ "$w2" = --maxWorkers=5 ] && [ "$w3" = --maxWorkers=3 ]; ok "jt.sh caps a broker grant of 21 workers at 8 (TEAM_JT_MAX_WORKERS), and keeps a smaller grant" $?
 out="$(FAKE_JSON="$(jran a.test.js)" jt --files-from=list.txt)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: 1 of 2 listed test files did not run .*: sub/b.test.js$'; ok "jt.sh fails a --files-from run in which a listed file did not run, and names it" $?
 jt --files-from empty.txt >/dev/null; rc1=$?; jt --files-from missing.txt >/dev/null; rc2=$?; jt --files-from >/dev/null; rc3=$?

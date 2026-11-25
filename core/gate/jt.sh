@@ -169,7 +169,16 @@ if [ -n "$JT_LIST" ]; then
   if command -v cygpath >/dev/null 2>&1; then JT_FILTER=$(cygpath -w "$JT_FILTER"); JT_FILES_FROM=$(cygpath -w "$JT_LIST"); fi
   set -- --filter="$JT_FILTER" "${_jt_args[@]}"
 fi
-case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *) set -- --maxWorkers="${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}" "$@";; esac
+case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *)
+  : "${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
+  # One test run of a batch gets at most TEAM_JT_MAX_WORKERS (default 8), whatever the broker grants (owner 2026-11-25,
+  # learn R163: a grant of 21 took about 10 GB). Inside a gate the gate's own count stays.
+  if [ -z "${GATE_EXCL_HELD:-}" ]; then
+    [ -n "${TEAM_JT_MAX_WORKERS:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+    _jt_cap="${TEAM_JT_MAX_WORKERS:-8}"
+    case "$JT_WORKERS$_jt_cap" in *[!0-9]*) ;; *) [ "$JT_WORKERS" -gt "$_jt_cap" ] && JT_WORKERS=$_jt_cap ;; esac
+  fi
+  set -- --maxWorkers="$JT_WORKERS" "$@";; esac
 echo "jt: --maxWorkers=${JT_WORKERS:-caller}" >&2
 
 DIR="${TMPDIR:-/tmp}/jt-$$-$(date +%s)"
