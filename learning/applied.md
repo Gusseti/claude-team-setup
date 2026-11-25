@@ -248,6 +248,19 @@ Scripts and guards:
 Not applied: R147 (cap of `SKILL.md`, see the weekly question).
 
 
+## Applied on 2026-11-25, twenty-first round (owner answers in a question dialog, project decisions file rows 52 to 55)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| Cap (row 52) | owner | The Builder self-check moved out of `orchestrate.md` into `core/rules/builder-self-check.md` (installed as `~/.claude/builder-self-check.md`, cap 12288 bytes in the selftest); builder agents read the file, builder briefs name it. The same kind of split for `SKILL.md`: the every-tick checks moved to `skills/master-dispatch/ticks.md`. `orchestrate.md` 36819 to 29865 bytes, `SKILL.md` 16363 to 15755 bytes. | `core/rules/builder-self-check.md`, `core/commands/orchestrate.md`, `core/skills/master-dispatch/{SKILL.md,ticks.md,learn.md}`, `core/agents/{backend,frontend,migration,tester}.md`, `install.sh`, `scripts/selftest.sh`, `core/rules/AGENT-TEAM.md` | 61109ee |
+| R139 | PR #3203, owner row 53 | A clean merge of `origin/<base>` with a passing check needs no new verdict. The guard half was already in the merge guard (`sameOwnChange`: the PR's own diff against the base must be the same at the reviewed commit and the head), so only the rule text changed. | `core/commands/orchestrate.md` (verdicts and late commits) | 61109ee |
+| R131 | B351, owner row 54 | A listed reviewer that cannot run at all and has no verdict on the PR: merge on the other reviewer, write `Reviewer gap (head <sha>): <name> could not run: <error>` on the PR. After two batches the Master puts `REVIEWER OUT` in `master-status.md` and batches skip that reviewer. The R135 hold stays. | `core/commands/orchestrate.md`, `core/skills/master-dispatch/ticks.md` | 61109ee |
+| R145 | B356, owner row 55 | The red run of the E-line tests happens in the builder's own worktree: tests first, run red, then the source change; never a second worktree or checkout. The cleanup script is unchanged. | `core/rules/CLAUDE.md` (Expected results) | 61109ee |
+| R147 | B357 | A PR held for a reviewer's verdict is re-checked on every tick as soon as that reviewer gives a verdict on any PR or starts without an error. | `core/skills/master-dispatch/ticks.md` | 61109ee |
+| R148 (sentence) | B365 | The receipt's related-tests line comes from the guard, never typed; each related test a WARN line names is run or listed in the PR body with a reason. | `core/commands/orchestrate.md` Workflow 4 | 61109ee |
+| R149 | B364 | At close-out the Master reads the claim label on every issue the merge closed and removes one that stayed. | `core/skills/master-dispatch/ticks.md` | 61109ee |
+
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
