@@ -305,6 +305,7 @@ Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR
 | # | From | What | Where | Commit |
 |---|---|---|---|---|
 | G61 | B381 | A jt.sh run in which jest writes no JSON result fails, even when jest exits 0; before, such a run passed and check-receipt.sh posted a passing receipt on a red head. | `core/gate/jt.sh`, selftest | 0ea6c4b |
+| G62 | B383 | A jt.sh run in which a path pattern of the call matched no test file fails, one line per pattern, with a hint when Git Bash rewrote a leading slash (`/tests/meta/` reaches jest as `C:/Program Files/Git/tests/meta/`). Fail rather than warn: the run is a check receipt, and a warning on a green receipt is what let the folder drop out. Orchestrate step 4 and the house rule name the form without a leading slash. | `core/gate/jt.sh`, `core/commands/orchestrate.md`, `core/rules/CLAUDE.md`, selftest | a7c0b20 |
 
 ## Applied before this repository tracked proposals (2026-11-24)
 
