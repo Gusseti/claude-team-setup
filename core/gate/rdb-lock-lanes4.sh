@@ -7,7 +7,8 @@
 # harness reaper drop other runs' databases and fail on CPU load. There are four independent lanes, each with its own
 # throwaway MySQL 8.4 and Redis. Lanes A to D and their <mysql>:<redis> ports are TEAM_RDB_LANES in team-setup.env
 # (example: 3308:6380 3309:6381 3310:6382 3311:6383); TEAM_RDB_START_DB / TEAM_RDB_START_REDIS start lane A.
-# A run takes the first free lane (A, B, C, D) whose MySQL and Redis answer (lane A is always eligible), else waits.
+# A run takes the first free lane (A, B, C, D) whose MySQL and Redis answer, else waits. Lane A is the fallback: it is
+# eligible without a check, except when its MySQL port is closed while another configured lane answers.
 # On lanes B-D the script sets TEST_DATABASE_URL (the caller's URL with the lane A port <lane A MySQL port> replaced, database name and
 # query string kept; default mysql://root@127.0.0.1:<port>/$TEAM_RDB_DB_NAME) and TEST_REDIS_URL for the command. Callers keep
 # passing the lane A URLs. RDB_LANES=N limits the lanes to the first N (1 = lane A only). RDB_FORCE_LANE=C pins a lane.
@@ -53,13 +54,23 @@ mysql_greeting_ok() {
   case "$g" in *" $LANE_VERSION."*) return 0 ;; *) return 1 ;; esac
 }
 
-# lane_up <index>: lane A is always eligible (the original behaviour); the others need both servers to answer,
-# and the MySQL must be the lane's 8.4 server.
+# lane_answers <index 1-3>: both servers of the lane answer, and its MySQL is the lane's 8.4 server.
+lane_answers() { (echo > "/dev/tcp/127.0.0.1/${RPORTS[$1]}") 2>/dev/null && mysql_greeting_ok "${MPORTS[$1]}"; }
+
+# lane_up <index>: lanes B-D need both servers to answer, and the MySQL must be the lane's 8.4 server. Lane A is the
+# fallback and stays eligible when nothing else answers (the original behaviour, and what a forced lane A gets), but a
+# run does not take a lane A whose MySQL port is closed while another configured lane answers: it did, and failed with
+# ECONNREFUSED until RDB_FORCE_LANE=B was set.
 lane_up() {
-  local i="$1"
+  local i="$1" j
   [ "$i" -ge "$LANES" ] && return 1
-  [ "$i" -eq 0 ] && return 0
-  (echo > "/dev/tcp/127.0.0.1/${RPORTS[$i]}") 2>/dev/null && mysql_greeting_ok "${MPORTS[$i]}"
+  if [ "$i" -eq 0 ]; then
+    [ "$FORCE" = A ] && return 0
+    (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null && return 0
+    for j in 1 2 3; do [ "$j" -lt "$LANES" ] && lane_answers "$j" && return 1; done
+    return 0
+  fi
+  lane_answers "$i"
 }
 
 # pid_id <pid>: start time of a process (field 22 of /proc/<pid>/stat), empty when the process does not exist.

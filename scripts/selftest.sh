@@ -458,6 +458,17 @@ out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 5961
 out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LANES=1 RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"
 echo "$out" | grep -q 'waiting for a free lane' && ! echo "$out" | grep -q 'not in use'; ok "rdb-lock: lanes switched off with RDB_LANES are not reported" $?
 rm -rf "$T/locks"
+# A free lane A whose MySQL port is closed is not taken while lane B answers (a fake MySQL 8.4 greeting and an open
+# Redis port); with no other lane up, lane A stays the fallback.
+node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n8.4.13\0"))}).listen(59613,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.end()}).listen(59614,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakelane=$!
+mkdir -p "$T/locks2"
+for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/59614) 2>/dev/null && break; sleep 0.3; done
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59613/t$'; ok "rdb-lock: a lane A that is down is skipped while lane B answers" $?
+kill "$fakelane" 2>/dev/null; wait "$fakelane" 2>/dev/null
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59611/t$'; ok "rdb-lock: lane A stays the fallback when no other lane answers" $?
+rm -rf "$T/locks2"
 
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
