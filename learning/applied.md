@@ -300,6 +300,12 @@ Also in bfed3c1: the reviewer's NITS line format of R150 (priority, reproduced o
 
 Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR, one browser run on the final head (`core/skills/master-dispatch/briefs.md`). Not tested live: the delta flow on a real PR.
 
+## Applied on 2026-11-26, twenty-fifth round (sent by the Master, high and reproduced)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| G61 | B381 | A jt.sh run in which jest writes no JSON result fails, even when jest exits 0; before, such a run passed and check-receipt.sh posted a passing receipt on a red head. | `core/gate/jt.sh`, selftest | 0ea6c4b |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
