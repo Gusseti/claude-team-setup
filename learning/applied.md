@@ -306,6 +306,7 @@ Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR
 |---|---|---|---|---|
 | G61 | B381 | A jt.sh run in which jest writes no JSON result fails, even when jest exits 0; before, such a run passed and check-receipt.sh posted a passing receipt on a red head. | `core/gate/jt.sh`, selftest | 0ea6c4b |
 | G62 | B383 | A jt.sh run in which a path pattern of the call matched no test file fails, one line per pattern, with a hint when Git Bash rewrote a leading slash (`/tests/meta/` reaches jest as `C:/Program Files/Git/tests/meta/`). Fail rather than warn: the run is a check receipt, and a warning on a green receipt is what let the folder drop out. Orchestrate step 4 and the house rule name the form without a leading slash. | `core/gate/jt.sh`, `core/commands/orchestrate.md`, `core/rules/CLAUDE.md`, selftest | a7c0b20 |
+| G63 | owner 2026-11-26 (via the Master, B384) | check-receipt.sh runs the commands of one call in parallel lanes: jt.sh commands one at a time in one lane, heavy.sh commands at once, other commands in one lane; the machine queue bounds the heavy work; output per command as one block; receipt order and rules unchanged; `--serial` keeps the old run. Measured on one real call (jest, tests tsc ratchet, tests lint, three node checks; result cache off): 135 s before, 104 s after (31 s, 23 %). The 100 s tsc ratchet is the floor, and it waited about 17 s for a slot while jest and lint held both. | `core/gate/check-receipt.sh`, selftest | 6c53662 |
 
 ## Applied before this repository tracked proposals (2026-11-24)
 
