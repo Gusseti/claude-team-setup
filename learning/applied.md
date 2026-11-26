@@ -308,6 +308,15 @@ Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR
 | G62 | B383 | A jt.sh run in which a path pattern of the call matched no test file fails, one line per pattern, with a hint when Git Bash rewrote a leading slash (`/tests/meta/` reaches jest as `C:/Program Files/Git/tests/meta/`). Fail rather than warn: the run is a check receipt, and a warning on a green receipt is what let the folder drop out. Orchestrate step 4 and the house rule name the form without a leading slash. | `core/gate/jt.sh`, `core/commands/orchestrate.md`, `core/rules/CLAUDE.md`, selftest | a7c0b20 |
 | G63 | owner 2026-11-26 (via the Master, B384) | check-receipt.sh runs the commands of one call in parallel lanes: jt.sh commands one at a time in one lane, heavy.sh commands at once, other commands in one lane; the machine queue bounds the heavy work; output per command as one block; receipt order and rules unchanged; `--serial` keeps the old run. Measured on one real call (jest, tests tsc ratchet, tests lint, three node checks; result cache off): 135 s before, 104 s after (31 s, 23 %). The 100 s tsc ratchet is the floor, and it waited about 17 s for a slot while jest and lint held both. | `core/gate/check-receipt.sh`, selftest | 6c53662 |
 
+## Applied on 2026-11-26, twenty-seventh round (setup points of the weekly review, review issue #2970; automatic)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R164 | weekly review 2026-11-26 | The weekly issue lists every item of "Questions for the weekly review" in `learning/proposals-open.md` with its recommended answer, beside the `Weekly:` rows. Step 5 named rows and questions marked `Weekly:`, but the items of that section carry no such mark. | `learn.md` (weekly step 5) | `learn(weekly-r164)` |
+| R165 | weekly review 2026-11-26 (ledger row B226 has 14 cells) | The learn step counts the cells of its ledger row before it appends: 13, and a `|` inside a cell is written as `/`. | `learn.md` (step 5) | `learn(weekly-r164)` |
+| R167 | weekly review 2026-11-26 (first revert pass due 2026-12-07) | The age of a `(learn <id>)` tag is the date of the commit that added it (`git log -S`), so the 2-week revert pass can read it for every tag, also for ids that are not batch ids. The tags survived the move to this repository (96 distinct ids in `core/`). | `learn.md` (weekly step 4) | `learn(weekly-r164)` |
+| R168 | weekly review 2026-11-26 (owner wait 0 in all 76 batches) | Owner wait was never captured: `learn-metrics.mjs` does not compute it, and no ledger line marked an owner question or its answer. The Master now logs `OWNER-ASK B<n>` and `OWNER-ANSWER B<n>` in `dispatch-ledger.md`, and the learn step takes the minutes between them. | `SKILL.md` (report `owner`), `learn.md` (step 1) | `learn(weekly-r164)` |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
