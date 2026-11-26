@@ -6,3 +6,5 @@ normally, and batch related commands into one call to avoid extra turns.
 Truncated results state their recovery path in their own output. Re-run a
 command as `rtk bypass <cmd>` only when its result is unusable: empty when
 output was clearly expected, contradicting its exit code, or garbled.
+Known rewrite (learn B379): `npx next start -p <port>` fails with "unknown option '-p'"; run
+`node node_modules/next/dist/bin/next start -p <port>` instead.

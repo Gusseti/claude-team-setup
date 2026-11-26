@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **RTK note** (learn B379): `npx next start -p <port>` fails through the output rewrite; the rule file names the direct `node node_modules/next/dist/bin/next` call.
 - **No result is never a pass** (learn B381): when jest exited 0 without writing its JSON result (a teardown that ended the process mid-run), `jt.sh` exited 0, and `check-receipt.sh` posted `Check: PASS` on a head with a failed test. `jt.sh` now fails such a run and says why.
 - **jt.sh selects the jest projects of a run** (owner answer 2026-11-25): with a multi-project jest config, jest built a file map for every project on each run (11 s for 86 projects, 0.8 s for one). The new `gate/jt-projects.js` names the projects that own the listed or given test files, and jt.sh passes `--selectProjects` for them; nothing is added for a path pattern, a file without a named owner, or when the caller names projects (`JT_NO_SELECT=1` turns it off). Measured: a one-file run 16 s to 10 s, a 79-file sample the same 1034 tests.
 - **Faster install** (owner answer 2026-11-25): `install.sh` compares every file in one node pass instead of starting `tr`, `tr` and `cmp` per file, which took 50 to 150 s per run on Windows and about 20 minutes of the selftest.
