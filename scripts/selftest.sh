@@ -356,6 +356,8 @@ out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.te
 [ "$rc1" = 0 ] && ! echo "$out" | grep -q 'name filter' && [ "$rc2" = 0 ]; ok "jt.sh keeps a matching -t run, and an all-skipped run without -t, green" $?
 out="$(FAKE_JSON="$jone" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "^jt: pass, full log .*jest.log "; ok "jt.sh names the log of a green run too" $?
+out="$(FAKE_JSON="" jt a.test.js)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "^jt: jest wrote no JSON result (exit 0), so the run counts as failed"; ok "jt.sh fails a run in which jest exits 0 without a JSON result (learn B381)" $?
 
 # 8i jt.sh --files-from (learn R109): the test files come from a file; a listed file that did not run is a red run
 printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/jtrun/empty.txt"

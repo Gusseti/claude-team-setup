@@ -276,7 +276,10 @@ done
 [ "$FULL" -eq 1 ] && cat "$LOG"
 
 if [ ! -s "$JSON" ]; then
-  echo "jt: jest wrote no JSON result (exit $CODE). Last 20 log lines:"
+  # learn B381: no result is never a pass. A jest that ends with exit 0 before it writes its result (a teardown that
+  # exits the process mid-run) would otherwise give a green run, and check-receipt.sh would post a receipt for it.
+  echo "jt: jest wrote no JSON result (exit $CODE), so the run counts as failed. Last 20 log lines:"
+  [ "$CODE" -eq 0 ] && CODE=1
   tail -n 20 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
   echo "jt: full log $LOG"
   _jt_store
