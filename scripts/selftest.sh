@@ -377,6 +377,9 @@ FAKE_JSON="$(jran alpha/a.test.js)" FAKE_ARGS="$T/jt.args" jt alpha >/dev/null; 
 FAKE_JSON="$(jran alpha/a.test.js)" FAKE_ARGS="$T/jt.args" JT_NO_SELECT=1 jt alpha/a.test.js >/dev/null; s3="$(grep -c '^--selectProjects' "$T/jt.args")"
 rm -rf "$T/jtrun/jest.config.js" "$T/jtrun/node_modules" "$T/jtrun/alpha"
 [ "$rc1" = 0 ] && [ "$s1" = alpha ] && [ "$s2" = 0 ] && [ "$s3" = 0 ]; ok "jt.sh adds --selectProjects for the owning project, not for a path pattern or with JT_NO_SELECT=1" $?
+out="$(FAKE_JSON="$(jran a.test.js)" jt /tests/meta/ a.test.js)"; rc1=$?
+FAKE_JSON="$(jran a.test.js)" jt a.test -c x.config.js --selectProjects p1 p2 --maxWorkers 2 >/dev/null; rc2=$?
+[ "$rc1" = 1 ] && echo "$out" | grep -q '^jt: the pattern ".*tests/meta/" matched no test file, so the run counts as failed: Git Bash rewrites a leading slash to a Windows path before jest sees it, so write it without the slash (tests/meta/)' && [ "$rc2" = 0 ]; ok "jt.sh fails a run in which a path pattern matched no test file, and says why for a leading slash (learn B383)" $?
 out="$(FAKE_JSON="$(jran a.test.js)" jt --files-from=list.txt)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: 1 of 2 listed test files did not run .*: sub/b.test.js$'; ok "jt.sh fails a --files-from run in which a listed file did not run, and names it" $?
 jt --files-from empty.txt >/dev/null; rc1=$?; jt --files-from missing.txt >/dev/null; rc2=$?; jt --files-from >/dev/null; rc3=$?

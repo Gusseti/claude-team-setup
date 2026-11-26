@@ -19,6 +19,20 @@ for _a in "$@"; do
   [ "$_jt_prev" = --files-from ] && JT_LIST="$_a"
   _jt_prev="$_a"
 done
+# learn B383: the path patterns of the call (positional arguments), checked after the run. A pattern that matched no
+# test file fails the run: on Git Bash a leading slash (`/tests/meta/`) reaches jest as `C:/Program Files/Git/tests/meta/`,
+# matches nothing, and the other files of the run passed alone.
+JT_PATTERNS=""; _jt_skip=""; _jt_multi=""
+for _a in "$@"; do
+  if [ -n "$_jt_skip" ]; then _jt_skip=""; continue; fi
+  case "$_a" in -*) _jt_multi="" ;; *) [ -n "$_jt_multi" ] && continue ;; esac
+  case "$_a" in
+    --selectProjects|--projects) _jt_multi=1 ;;
+    --config|-c|--rootDir|--maxWorkers|-w|--testTimeout|--reporters|-t|--testNamePattern|--files-from|--cacheDirectory|--outputFile|--shard|--seed) _jt_skip=1 ;;
+    -*) ;;
+    *) JT_PATTERNS="$JT_PATTERNS$_a"$'\n' ;;
+  esac
+done
 case " $* " in *" --files-from "*|*" --files-from="*)
   if ! grep -q '^[[:space:]]*[^#[:space:]]' "$JT_LIST" 2>/dev/null; then
     echo "jt: refused: the file of --files-from ('$JT_LIST') is missing or names no test file" >&2; exit 2
@@ -307,6 +321,28 @@ OPENH="$(sed -E $'s/\033\\[[0-9;]*m//g' "$LOG" | grep -m1 -A 19 'Jest has detect
 NOTRUN=""
 if [ -n "$JT_FILTER" ]; then NOTRUN="$(node "$JT_FILTER" --not-run "$JSONP")" || { [ "$CODE" -eq 0 ] && CODE=1; }; fi
 
+# learn B383: a path pattern of the call that matched no test file of the run (jest matches it as a regular
+# expression on the file path, either slash) is a red run, one line per pattern.
+UNMATCHED=""
+if [ -n "$JT_PATTERNS" ]; then
+  # The Git Bash root (e.g. C:/Program Files/Git): a pattern that already arrives rewritten starts with it.
+  UNMATCHED="$(JT_MSYS_ROOT="$(cygpath -m / 2>/dev/null)" JT_JSON="$JSONP" JT_PATTERNS="$JT_PATTERNS" node -e '
+const fs = require("fs");
+const names = (JSON.parse(fs.readFileSync(process.env.JT_JSON, "utf8")).testResults || []).flatMap((t) => [t.name, t.name.replace(/\\/g, "/")]);
+// A result without test files is the case jest handles itself ("No tests found" fails the run, or --passWithNoTests); only a pattern
+// that matched nothing while other files ran is checked here.
+if (!names.length) process.exit(0);
+for (const p of process.env.JT_PATTERNS.split("\n").filter(Boolean)) {
+  let re; try { re = new RegExp(p, "i"); } catch { re = null; }
+  if (names.some((n) => (re ? re.test(n) : n.includes(p)))) continue;
+  const root = (process.env.JT_MSYS_ROOT || "").replace(/\/+$/, "");
+  const bare = p.startsWith("/") ? p : root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length) : "";
+  const hint = bare ? ": Git Bash rewrites a leading slash to a Windows path before jest sees it, so write it without the slash (" + bare.replace(/^\/+/, "") + ")" : "";
+  console.log(`jt: the pattern "${p}" matched no test file, so the run counts as failed${hint}`);
+}')"
+  [ -n "$UNMATCHED" ] && [ "$CODE" -eq 0 ] && CODE=1
+fi
+
 {
 JT_JSON="$JSONP" node -e '
 const fs = require("fs"), path = require("path");
@@ -335,6 +371,7 @@ fi
 [ -n "$LATE" ] && echo "$LATE"
 [ -n "$NOMATCH" ] && echo "$NOMATCH"
 [ -n "$NOTRUN" ] && echo "$NOTRUN"
+[ -n "$UNMATCHED" ] && echo "$UNMATCHED"
 [ -n "$JT_HUNG" ] && echo "jt: jest did not exit after the run (a test left a handle open: a timer, a socket or a server) and was stopped after ${JT_EXIT_WAIT:-30} s. The result above is the run's own; find the handle with --detectOpenHandles and close it. Full log $LOG"
 [ -n "$OPENH" ] && { echo "jt: open handles reported by jest:"; echo "$OPENH"; }
 if [ "$CODE" -ne 0 ]; then echo "jt: exit $CODE, full log $LOG"; else echo "jt: pass, full log $LOG (run folder with result.json)"; fi

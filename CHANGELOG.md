@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A path pattern that matched nothing fails the run** (learn B383): on Git Bash a leading slash (`/tests/meta/`) reaches jest as a Windows path and matches no test file, while the other files of the run passed, so a receipt was posted without that folder. `jt.sh` now fails a run in which a path pattern of the call matched no test file, one line per pattern (with the leading-slash hint). The orchestrator and house rules name the form that works: no leading slash.
 - **RTK note** (learn B379): `npx next start -p <port>` fails through the output rewrite; the rule file names the direct `node node_modules/next/dist/bin/next` call.
 - **No result is never a pass** (learn B381): when jest exited 0 without writing its JSON result (a teardown that ended the process mid-run), `jt.sh` exited 0, and `check-receipt.sh` posted `Check: PASS` on a head with a failed test. `jt.sh` now fails such a run and says why.
 - **jt.sh selects the jest projects of a run** (owner answer 2026-11-25): with a multi-project jest config, jest built a file map for every project on each run (11 s for 86 projects, 0.8 s for one). The new `gate/jt-projects.js` names the projects that own the listed or given test files, and jt.sh passes `--selectProjects` for them; nothing is added for a path pattern, a file without a named owner, or when the caller names projects (`JT_NO_SELECT=1` turns it off). Measured: a one-file run 16 s to 10 s, a 79-file sample the same 1034 tests.
