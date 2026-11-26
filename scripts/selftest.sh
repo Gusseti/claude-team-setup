@@ -296,7 +296,7 @@ EOF
 jtline="echo 'jt: pass, full log $T/crrun/jest.log (run folder with result.json)'"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 "$jtline")"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 1 test files ran): related 1, ran 1$'; ok "check-receipt adds the related-tests line from the guard, fed with the files jt.sh ran" $?
-out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=warn cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 1): related tests (guard on this head, 0 test files ran)'; ok "check-receipt warns, in warn mode, when a related test did not run" $?
 printf '%s\n' 'echo "capped: 1483 related files over $TEAM_RELATED_TESTS_CAP, checked direct importers and own area"' > "$T/relcap.sh"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"; rc=$?
@@ -304,18 +304,43 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 # Parallel lanes (owner 2026-11-26): a jt.sh, a heavy.sh and a plain command overlap; the receipt keeps the given order.
-SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh-a; sleep 3' 'echo heavy.sh-b; sleep 3' 'sleep 3; echo plain-c')"; rc=$?; took=$SECONDS
-[ "$rc" = 0 ] && [ "$took" -lt 8 ] && [ "$(echo "$out" | grep '^- PASS' | sed -E 's/.*: //' | tr "
+SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh-a; echo "Tests:       1 passed, 1 total"; sleep 3' 'echo heavy.sh-b; sleep 3' 'sleep 3; echo plain-c')"; rc=$?; took=$SECONDS
+[ "$rc" = 0 ] && [ "$took" -lt 8 ] && [ "$(echo "$out" | grep '^- PASS' | grep -o 'jt.sh-a\|heavy.sh-b\|plain-c' | uniq | tr "
 " " ")" = "jt.sh-a heavy.sh-b plain-c " ]; ok "check-receipt runs jt.sh, heavy.sh and other commands at the same time, receipt lines in the given order (${took}s for three 3 s commands)" $?
-SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 'echo jt.sh-a; sleep 3' 'echo heavy.sh-b; sleep 3')"; rc=$?; took=$SECONDS
+SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 'echo jt.sh-a; echo "Tests:       1 passed, 1 total"; sleep 3' 'echo heavy.sh-b; sleep 3')"; rc=$?; took=$SECONDS
 [ "$rc" = 0 ] && [ "$took" -ge 6 ]; ok "check-receipt --serial runs the commands one after the other" $?
-rm -f "$T/jtlane.log"; FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh; echo s1 >> $T/jtlane.log; sleep 2; echo e1 >> $T/jtlane.log" "echo jt.sh; echo s2 >> $T/jtlane.log; sleep 2; echo e2 >> $T/jtlane.log" >/dev/null; rc=$?
+rm -f "$T/jtlane.log"; FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s1 >> $T/jtlane.log; sleep 2; echo e1 >> $T/jtlane.log" "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s2 >> $T/jtlane.log; sleep 2; echo e2 >> $T/jtlane.log" >/dev/null; rc=$?
 [ "$rc" = 0 ] && [ "$(tr "
 " " " < "$T/jtlane.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs at most one jt.sh command of a call at a time" $?
 out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo heavy.sh; sleep 1; exit 3' 'echo fine')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 3): `echo heavy.sh; sleep 1; exit 3`' && echo "$out" | grep -q '^- PASS: `echo fine`'; ok "check-receipt in parallel: a failed command still fails the call and posts nothing" $?
-out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --dry-run 7 'true')"; rc=$?
-[ "$rc" = 1 ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 1): related tests'; ok "check-receipt fails, in block mode, when a related test did not run" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 1): related tests'; ok "check-receipt fails by default (block mode) when a related test did not run" $?
+printf '%s\n' 'echo "related set of 900 is over the limit 300"; exit 3' > "$T/relover.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relover.sh" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- CAPPED (exit 3): related tests, capped at 300 (guard on this head, 0 test files ran): related set of 900 is over the limit 300$'; ok "check-receipt passes a guard that is over the cap (exit 3) and states why" $?
+out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh; echo "jt: --maxWorkers=1"')"; rc1=$?
+out2="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh; echo "Tests:       0 passed, 0 total"')"; rc2=$?
+[ "$rc1" = 1 ] && echo "$out" | grep -q '^- FAIL (no jest totals, learn R169)' && [ "$rc2" = 1 ] && echo "$out2" | grep -q '^Check: FAIL'; ok "check-receipt fails a jt.sh command with no jest totals or 0 tests (learn R169)" $?
+
+# 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
+mkdir -p "$T/bl/bin" "$T/bl/tmp"
+cat > "$T/bl/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+"repo view") echo x ;;
+"api graphql") for r in '1 0' '2 0' '3 4' '9 0'; do set -- $r; printf '#%s\tGO\tN\t-\ta:x\ttitle\t%s\n' "$1" "$2"; done ;;
+esac
+EOF
+chmod +x "$T/bl/bin/gh"
+printf '%s\r\n' '2026-11-01T10:00Z PARTIAL B1 #1 #2 #3 #9' '2026-11-02T10:00Z PARTIAL B2 #1 #3 #9 (left open)' > "$T/bl/two.md"
+printf '%s\n' '2026-11-01T10:00Z PARTIAL B1 #1 #2' '2026-11-02T12:00Z PARTIAL B1 #2' > "$T/bl/one.md"
+bl() { ( cd "$R" && PATH="$T/bl/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_CLAIM_LABEL=a TEAM_CLAIM_LABEL_CLOUD=b TEAM_NITS_ISSUE=9 TEAM_TMP_DIR="$T/bl/tmp" HOME="$T/bl" bash "$CLAUDE_HOME/skills/master-dispatch/backlog.sh" "$1" 2>/dev/null ); }
+route() { echo "$out" | awk -F'\t' -v i="$1" '$1==i{print $2 " " NF}'; }
+out="$(bl "$T/bl/two.md")"
+[ "$(route '#1')" = "SKIP:split 6" ] && [ "$(route '#2')" = "GO 6" ] && [ "$(route '#3')" = "GO 6" ] && [ "$(route '#9')" = "GO 6" ]; ok "backlog refuses a third batch on an unsplit issue; one partial batch, sub-issues and the nits list stay GO" $?
+out="$(bl "$T/bl/one.md")"
+[ "$(route '#1')" = "GO 6" ] && [ "$(route '#2')" = "GO 6" ]; ok "backlog counts one batch once, however often it is logged" $?
 
 # 8d late-log.sh (learn G32): a jest log with "Cannot log after tests are done" fails, and the place is printed
 printf 'PASS a.test.ts\nTests: 2 passed, 2 total\n' > "$T/clean.log"
@@ -369,6 +394,9 @@ out="$(FAKE_JSON="$jone" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "^jt: pass, full log .*jest.log "; ok "jt.sh names the log of a green run too" $?
 out="$(FAKE_JSON="" jt a.test.js)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "^jt: jest wrote no JSON result (exit 0), so the run counts as failed"; ok "jt.sh fails a run in which jest exits 0 without a JSON result (learn B381)" $?
+jzero='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":0,"numPassedTests":0,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"testResults":[]}'
+out="$(FAKE_JSON="$jzero" jt a.test.js)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q "^jt: the run printed no jest totals with at least 1 test, so it counts as failed (learn R169)"; ok "jt.sh fails a run that exits 0 with 0 tests or no jest totals (learn R169)" $?
 
 # 8i jt.sh --files-from (learn R109): the test files come from a file; a listed file that did not run is a red run
 printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/jtrun/empty.txt"

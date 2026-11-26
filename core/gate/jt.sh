@@ -12,7 +12,19 @@
 # Exit code: jest's; 1 also when a green run logged after its tests were done (late-log.sh) or when a name filter
 # (-t) matched no test, or when a file of --files-from did not run. A jest that does not exit after its run is stopped
 # after JT_EXIT_WAIT seconds (default 30) and the run keeps its own result (learn G47).
+# No totals (learn R169): a run that exits 0 but printed no "Tests:" line with at least 1 test exits 1. Twice a run
+# ended that way (once after a Testdeck low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
+# rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
 set -u
+if [ -z "${JT_TOTALS_WRAP:-}" ]; then
+  _jt_out="$(mktemp)"
+  JT_TOTALS_WRAP=1 bash "${BASH_SOURCE[0]}" "$@" | tee "$_jt_out"; _jt_rc=${PIPESTATUS[0]}
+  case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac
+  if [ "$_jt_rc" -eq 0 ] && [ -z "$_jt_list" ] && ! sed 's/\x1b\[[0-9;]*m//g' "$_jt_out" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
+    echo "jt: the run printed no jest totals with at least 1 test, so it counts as failed (learn R169)"; _jt_rc=1
+  fi
+  rm -f "$_jt_out"; exit "$_jt_rc"
+fi
 JT_LIST=""; _jt_prev=""
 for _a in "$@"; do
   case "$_a" in --files-from=*) JT_LIST="${_a#--files-from=}";; esac

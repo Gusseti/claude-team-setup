@@ -308,6 +308,19 @@ Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR
 | G62 | B383 | A jt.sh run in which a path pattern of the call matched no test file fails, one line per pattern, with a hint when Git Bash rewrote a leading slash (`/tests/meta/` reaches jest as `C:/Program Files/Git/tests/meta/`). Fail rather than warn: the run is a check receipt, and a warning on a green receipt is what let the folder drop out. Orchestrate step 4 and the house rule name the form without a leading slash. | `core/gate/jt.sh`, `core/commands/orchestrate.md`, `core/rules/CLAUDE.md`, selftest | a7c0b20 |
 | G63 | owner 2026-11-26 (via the Master, B384) | check-receipt.sh runs the commands of one call in parallel lanes: jt.sh commands one at a time in one lane, heavy.sh commands at once, other commands in one lane; the machine queue bounds the heavy work; output per command as one block; receipt order and rules unchanged; `--serial` keeps the old run. Measured on one real call (jest, tests tsc ratchet, tests lint, three node checks; result cache off): 135 s before, 104 s after (31 s, 23 %). The 100 s tsc ratchet is the floor, and it waited about 17 s for a slot while jest and lint held both. | `core/gate/check-receipt.sh`, selftest | 6c53662 |
 
+## Applied on 2026-11-26, twenty-sixth round (owner answers to the weekly review, project decisions row 115)
+
+One commit, subject `learn(weekly-2026-11-26)`.
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R134 | B352 | A brief that bans a source change for a test names the one-line export as the allowed way to share a value. | `briefs.md` | `learn(weekly-2026-11-26)` |
+| R144 | B356 | Each design frame of a design-led UI issue is its own E line, compared with the screenshot. | `briefs.md`, `builder-self-check.md` (21) | `learn(weekly-2026-11-26)` |
+| R148 | B365 | Related tests in block mode: no receipt, and no merge on a receipt with a related-tests WARN line; a guard over the cap (exit 3) passes on a CAPPED line that states why. | `check-receipt.sh`, `merge-guard.js`, `orchestrate.md` | `learn(weekly-2026-11-26)` |
+| Check receipt mode | weekly review | `TEAM_MERGE_GUARD_CHECK` defaults to `block` (80 PASS, 0 WARN in the log since 2026-11-24). | `merge-guard.js` | `learn(weekly-2026-11-26)` |
+| R166 | weekly review 2026-11-26 | The "Guards wanted" note left the project nit ledger: every line moved to the section "Guards wanted" of the project list `learn-proposals-open.md` (no new issues; the park rule decides). The nit ledger now holds only categories and table rows. | project reports files (not in this repository) | `learn(weekly-2026-11-26)` |
+| Third dispatch | weekly review | `backlog.sh` refuses a third batch on an issue with two partial batches and no sub-issues. | `backlog.sh`, `SKILL.md` | `learn(weekly-2026-11-26)` |
+
 ## Applied on 2026-11-26, twenty-seventh round (setup points of the weekly review, review issue #2970; automatic)
 
 | # | From | What | Where | Commit |
@@ -315,6 +328,7 @@ Also in c356831, Master brief rules (owner 2026-11-25): one feature issue per PR
 | R164 | weekly review 2026-11-26 | The weekly issue lists every item of "Questions for the weekly review" in `learning/proposals-open.md` with its recommended answer, beside the `Weekly:` rows. Step 5 named rows and questions marked `Weekly:`, but the items of that section carry no such mark. | `learn.md` (weekly step 5) | `learn(weekly-r164)` |
 | R165 | weekly review 2026-11-26 (ledger row B226 has 14 cells) | The learn step counts the cells of its ledger row before it appends: 13, and a `|` inside a cell is written as `/`. | `learn.md` (step 5) | `learn(weekly-r164)` |
 | R167 | weekly review 2026-11-26 (first revert pass due 2026-12-07) | The age of a `(learn <id>)` tag is the date of the commit that added it (`git log -S`), so the 2-week revert pass can read it for every tag, also for ids that are not batch ids. The tags survived the move to this repository (96 distinct ids in `core/`). | `learn.md` (weekly step 4) | `learn(weekly-r164)` |
+| R169 | B393 (PR receipt marked invalid; medium, reproduced) | `check-receipt.sh` fails a `jt.sh` command that exits 0 but prints no jest `Tests:` line with at least 1 test ("no jest totals"). The B393 receipt read PASS with the test line "jt: --maxWorkers=1" and a related-tests line that counted 0 files. A second case (B399, PR #3319, high, reproduced): a run that Testdeck stopped for low RAM and requeued ended with exit 0 and no totals, and a delta receipt read PASS. So `jt.sh` itself now exits 1 for a run without totals (the outermost call checks the output of the rest; `--listTests` excepted). | `check-receipt.sh`, `jt.sh`, selftest | `learn(weekly-2026-11-26)` |
 | R168 | weekly review 2026-11-26 (owner wait 0 in all 76 batches) | Owner wait was never captured: `learn-metrics.mjs` does not compute it, and no ledger line marked an owner question or its answer. The Master now logs `OWNER-ASK B<n>` and `OWNER-ANSWER B<n>` in `dispatch-ledger.md`, and the learn step takes the minutes between them. | `SKILL.md` (report `owner`), `learn.md` (step 1) | `learn(weekly-r164)` |
 
 ## Applied before this repository tracked proposals (2026-11-24)
@@ -336,6 +350,9 @@ Rule changes applied on 2026-11-24 (owner: apply the pending proposals; they are
 
 | # | From | Proposal | Rejected | Reason |
 |---|---|---|---|---|
+| R137 | B349 | A fix brief that widens a shared write path names the callers whose suites the combined check must run. | 2026-11-26 | Owner: covered by R148, the related-tests guard now blocks a check that leaves a related suite out. |
+| R124 | B346 | A risky nit in stock, auth, tenant or migration code goes to the nits issue, sweeps never take it, so it waits for a person. | 2026-11-24 | No rule change: the sweep step already says such lines are never swept and move into a real issue. |
+| R157 | B362 | A time limit in the brief for a PR held for a second reviewer that is out. | 2026-11-25 | Covered by R161: the second reviewer advises and never blocks, so no PR is held for it. |
 | R5 | B272, B275 | Follow-up fixes steered into an open PR run only the suites the fix names. | 2026-11-24 | Already covered: `orchestrate.md` step 4 says "do not rerun passing suites" and "rerun only failed files and the type check". |
 | R7 | B269 | The third proposal of the B269 learn step. | 2026-11-24 | No text exists to apply; it is only in one project's learning ledger. |
 | R27 | B290 | `issue-ledger.sh` skips umbrella issues the Master holds. | 2026-11-24 | Already covered: `orchestrate.md` Tracker says a parent whose sub-issues carry the work gets status `backlog`; the Master sets it with `issue-status.sh backlog <n>`. No script change. |

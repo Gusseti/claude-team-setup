@@ -45,6 +45,13 @@ assert.strictEqual(judgeCheck(pr(receipt('52c5f1470')), (checked, head) => check
 // The waiver names the head; the review waiver does not waive the check, nor the other way round.
 assert.strictEqual(judgeCheck(pr(`Delta check: PASS (head ${HEAD})\n\n- PASS: fix tests`)).ok, false, 'a delta receipt is not the full check (learn R160)');
 assert.strictEqual(judgeCheck(pr(`Delta check: PASS (head ${HEAD})`), () => true).ok, false, 'a delta receipt is not an older full receipt either');
+// Related tests (learn R148): a receipt that ran fewer related files than the guard names does not count; a capped one does.
+const fewer = `${receipt(HEAD)}\n- WARN (exit 1): related tests (guard on this head, 0 test files ran): RELATED TESTS not in the run`;
+assert.strictEqual(judgeCheck(pr(fewer)).ok, false);
+assert.match(judgeCheck(pr(fewer)).reason, /ran fewer related test files/);
+assert.strictEqual(judgeCheck(pr(fewer), () => false, false).ok, true, 'TEAM_RELATED_TESTS_MODE warn or off');
+assert.strictEqual(judgeCheck(pr(`${receipt(HEAD)}\n- CAPPED (exit 3): related tests, capped at 300 (guard on this head, 2 test files ran): over the limit`)).ok, true);
+assert.strictEqual(judgeCheck(pr(fewer, 'No-check (head 164e17809): the cap, stated')).ok, true);
 assert.strictEqual(judgeCheck(pr('No-check (head 164e17809): docs only, no code')).ok, true);
 assert.strictEqual(judgeCheck(pr('No-check (head 52c5f1470): docs only')).ok, false, 'a waiver for another commit');
 assert.strictEqual(judgeCheck(pr('No-review (head 164e17809): dependabot')).ok, false);
@@ -182,6 +189,7 @@ try {
     // The reviewer list and its mode come from the machine file; the checked-in project file cannot set them.
     let s = await checkSetup(proj);
     assert.deepStrictEqual([s.names, s.rmode], [[], 'warn'], 'no list: the reviewer question is not asked');
+    assert.deepStrictEqual([s.mode, s.relatedBlock], ['block', true], 'the check receipt and the related tests block by default (owner 2026-11-26)');
     fs.writeFileSync(machine, 'TEAM_GH_REPO="mach/two"\nTEAM_REVIEWERS="Opus, Terra"\nTEAM_MERGE_GUARD_REVIEWERS="block"\n');
     fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\nTEAM_REVIEWERS=""\nTEAM_MERGE_GUARD_REVIEWERS="off"\n');
     s = await checkSetup(proj);

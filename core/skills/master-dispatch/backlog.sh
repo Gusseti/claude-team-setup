@@ -6,6 +6,9 @@
 #        SKIP:<reason> = do not dispatch (epic, claimed, blocked, owner-action, assigned)
 #        claimed       = agent label, old `status: in-progress` label, or GitHub native status In progress / In review
 #        SENT:<date>   = dispatched by the master thread less than 48 h ago and still open
+#        SKIP:split    = two batches ended PARTIAL on it (ledger lines "<UTC time> PARTIAL B<n> #<issue> ...") and it has
+#                        no sub-issues: split it into sub-issues before any new batch (owner 2026-11-26). The nits and
+#                        parked lists (TEAM_NITS_ISSUE, TEAM_PARKED_ISSUE) never get it.
 # severity: C = critical (risk: critical/migration, security, priority: critical, owner-decision)
 #           N = normal, S = small (docs, chore)
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
@@ -22,7 +25,7 @@ query($owner:String!,$name:String!,$endCursor:String){
   repository(owner:$owner,name:$name){
     issues(states:OPEN,first:100,after:$endCursor,orderBy:{field:CREATED_AT,direction:DESC}){
       pageInfo{hasNextPage endCursor}
-      nodes{number title status{name} parent{number} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
+      nodes{number title status{name} parent{number} subIssues{totalCount} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
     }
   }
 }' --jq '
@@ -45,14 +48,23 @@ query($owner:String!,$name:String!,$endCursor:String){
     $sev,
     (if .parent then "E\(.parent.number)" else "-" end),
     ($l | map(select(test("^(type|priority|risk|status|agent|area)")) | sub("^type: ";"") | sub("^priority: ";"p:") | sub("^risk: ";"r:") | sub("^status: ";"s:") | sub("^area: ";"a:")) | join(",")),
-    .title[0:80] ] | @tsv' > $TB-backlog.tsv || exit 1
+    .title[0:80], (.subIssues.totalCount // 0) ] | @tsv' > $TB-backlog.tsv || exit 1
 
-# Mark issues the master thread already sent in the last 48 hours.
+# Refuse a third batch on an unsplit issue, then mark issues the master thread already sent in the last 48 hours.
+# The last input column is the sub-issue count; it is dropped from the output.
 CUTOFF=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M)
-LEDGER="$LEDGER" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
-BEGIN { ledger = ENVIRON["LEDGER"]; while ((getline line < ledger) > 0) { n = split(line, f, " "); if (f[1] < cutoff) continue
+LEDGER="$LEDGER" LISTS="#${TEAM_NITS_ISSUE:-} #${TEAM_PARKED_ISSUE:-}" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
+BEGIN { ledger = ENVIRON["LEDGER"]; split(ENVIRON["LISTS"], l, " "); for (i in l) list[l[i]] = 1
+        while ((getline line < ledger) > 0) { n = split(line, f, /[ \t\r]+/)
+          p = 0; for (i = 2; i <= 3 && i < n; i++) if (f[i] == "PARTIAL" && f[i+1] ~ /^B[0-9]+$/) p = i
+          if (p) { for (i = p + 2; i <= n && f[i] ~ /^#[0-9]+[,;]?$/; i++) { k = f[i]; sub(/[,;]$/, "", k)
+                     if (!seen[k, f[p+1]]++) partial[k]++ }
+                   continue }
+          if (f[1] < cutoff) continue
           for (i = 3; i <= n; i++) if (f[i] ~ /^#[0-9]+$/) sent[f[i]] = f[1] " " f[2] } }
-{ if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' $TB-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > $TB-routed.tsv
+{ subs = $NF; NF--
+  if (partial[$1] >= 2 && subs + 0 == 0 && !($1 in list) && $2 !~ /^SKIP/) $2 = "SKIP:split"
+  if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' $TB-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > $TB-routed.tsv
 cat $TB-routed.tsv
 
 echo "--"

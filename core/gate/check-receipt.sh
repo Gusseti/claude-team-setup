@@ -25,14 +25,19 @@
 # (a command that takes `--ran-list <file>` and exits 0 when every related test file is in that list), the receipt
 # adds one line from it, run on the same head: the test files come from the result.json of every jt.sh run the
 # commands made (jt.sh names its run folder: "full log <dir>/jest.log"), never from a typed list. Mode
-# TEAM_RELATED_TESTS_MODE: `warn` (the default: a guard that does not pass adds a WARN line, the receipt still
-# passes), `block` (it fails the receipt like a failed command) or `off`. Without the key there is no such line.
+# TEAM_RELATED_TESTS_MODE: `block` (the default, owner 2026-11-26: a guard that does not pass fails the receipt like a
+# failed command), `warn` (it adds a WARN line and the receipt still passes) or `off`. Without the key there is no such
+# line.
 # Cap (learn R162): the guard gets TEAM_RELATED_TESTS_CAP (default 300) in its environment. Over the cap it checks only
 # the tests that import the changed file directly plus the tests of its own area, and its last line starts with
 # "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
+# A guard that exits 3 could not compare within the cap: the receipt passes and states why on its line
+# ("CAPPED (exit 3)" plus the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
 # "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
 # full check runs once, on the head that merges.
+# No totals (learn R169): a jt.sh command that exits 0 but prints no jest "Tests:" line with at least 1 test is a
+# FAIL ("no jest totals"): B393 got a PASS receipt whose test line held only "jt: --maxWorkers=1".
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
@@ -88,13 +93,18 @@ for i in "${!cmds[@]}"; do
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -v '^[[:space:]]*$' | tail -1)"
   allout="$allout$clean"$'\n'
   if [ "$rc" = 0 ]; then res="PASS"; else res="FAIL (exit $rc)"; failed=1; fi
+  case "$c" in *jt.sh*)
+    if [ "$rc" = 0 ] && ! printf '%s\n' "$clean" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
+      res="FAIL (no jest totals, learn R169)"; failed=1
+    fi ;;
+  esac
   lines="$lines- $res: \`$c\`: ${sum:0:160}"$'\n'
 done
 
 if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
 fi
-rmode="${TEAM_RELATED_TESTS_MODE:-warn}"
+rmode="${TEAM_RELATED_TESTS_MODE:-block}"
 if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   ranf="$(mktemp)"
   printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
@@ -109,8 +119,8 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   rout="$(set -o pipefail; TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1 | tee /dev/stderr)"; rrc=$?
   rm -f "$ranf"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
-  if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rmode" = block ]; then res="FAIL (exit $rrc)"; failed=1; else res="WARN (exit $rrc)"; fi
-  rlabel="related tests"; case "$rsum" in [Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
+  if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
+  rlabel="related tests"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
   lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
 fi
 if [ -n "$failed" ]; then
