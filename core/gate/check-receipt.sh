@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
-# Each command is one bash command line, run from the top of the worktree; its output passes through unchanged.
+# Each command is one bash command line, run from the top of the worktree.
+# Parallel lanes (owner 2026-11-26): the commands run at the same time in three lanes. Every jt.sh command runs in one
+# lane, one after the other (two jest runs at once took the PC to 15 MB free RAM); every heavy.sh command starts at
+# once; every other command runs in one lane, one after the other, beside them. The machine queue alone bounds the
+# heavy work: jt.sh and heavy.sh each wait for a slot as they always did. This script holds no slot itself, and
+# each command takes at most one and gives it back when it ends, so no command waits for a slot another command of
+# the same call holds while it waits too: no deadlock. A call asks for at most one jt.sh slot at a time plus one per
+# heavy.sh command, each queued in order like any other thread's request. Output: each command's output is kept and
+# printed as one block when the command ends (a start line first), so two commands never interleave line by line.
+# --serial runs the commands one after the other in the given order, as before (for commands that write the same
+# files in the worktree, such as two tools sharing one cache).
 # The script does not pick the commands: the caller names the proof suites and type checks (orchestrate.md, step 4).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
@@ -26,12 +36,12 @@
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-dry=""; delta=""
-while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -44,10 +54,34 @@ if [ "$prhead" != "$head" ]; then
   echo "check-receipt: refused: HEAD ${head:0:9} is not the head of PR #$pr (${prhead:0:9}); push or pull first" >&2; exit 2
 fi
 
+run="$(mktemp -d)"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
+# run_one <index> <command>: runs one command, keeps its output and exit code, prints it as one block when it ends.
+run_one() {
+  local s=$SECONDS rc
+  echo "check-receipt: [$1] started: $2" >&2
+  bash -c "$2" > "$run/$1.out" 2>&1; rc=$?
+  echo "$rc" > "$run/$1.rc"
+  until mkdir "$run/print.lock" 2>/dev/null; do sleep 0.2; done
+  { echo "check-receipt: [$1] ended, exit $rc, $((SECONDS-s)) s: $2"; cat "$run/$1.out"; } >&2
+  rmdir "$run/print.lock"
+}
+cmds=("$@")
+if [ -n "$serial" ]; then
+  for i in "${!cmds[@]}"; do run_one "$i" "${cmds[$i]}"; done
+else
+  ( for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
+  for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*) run_one "$i" "${cmds[$i]}" & ;; esac; done
+  ( for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
+  wait
+fi
+
+# The receipt keeps the order the caller gave.
 lines=""; failed=""; allout=""
-for c in "$@"; do
-  echo "check-receipt: running: $c" >&2
-  out="$(set -o pipefail; bash -c "$c" 2>&1 | tee /dev/stderr)"; rc=$?
+for i in "${!cmds[@]}"; do
+  c="${cmds[$i]}"
+  rc="$(cat "$run/$i.rc" 2>/dev/null)"; [ -n "$rc" ] || rc=1
+  out="$(cat "$run/$i.out" 2>/dev/null)"
   # The summary of a command is its jest "Tests:" line, else its last line with text; colour codes are dropped.
   clean="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g')"
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"

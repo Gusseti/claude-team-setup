@@ -303,6 +303,17 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
+# Parallel lanes (owner 2026-11-26): a jt.sh, a heavy.sh and a plain command overlap; the receipt keeps the given order.
+SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh-a; sleep 3' 'echo heavy.sh-b; sleep 3' 'sleep 3; echo plain-c')"; rc=$?; took=$SECONDS
+[ "$rc" = 0 ] && [ "$took" -lt 8 ] && [ "$(echo "$out" | grep '^- PASS' | sed -E 's/.*: //' | tr "
+" " ")" = "jt.sh-a heavy.sh-b plain-c " ]; ok "check-receipt runs jt.sh, heavy.sh and other commands at the same time, receipt lines in the given order (${took}s for three 3 s commands)" $?
+SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 'echo jt.sh-a; sleep 3' 'echo heavy.sh-b; sleep 3')"; rc=$?; took=$SECONDS
+[ "$rc" = 0 ] && [ "$took" -ge 6 ]; ok "check-receipt --serial runs the commands one after the other" $?
+rm -f "$T/jtlane.log"; FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh; echo s1 >> $T/jtlane.log; sleep 2; echo e1 >> $T/jtlane.log" "echo jt.sh; echo s2 >> $T/jtlane.log; sleep 2; echo e2 >> $T/jtlane.log" >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(tr "
+" " " < "$T/jtlane.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs at most one jt.sh command of a call at a time" $?
+out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo heavy.sh; sleep 1; exit 3' 'echo fine')"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 3): `echo heavy.sh; sleep 1; exit 3`' && echo "$out" | grep -q '^- PASS: `echo fine`'; ok "check-receipt in parallel: a failed command still fails the call and posts nothing" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 1): related tests'; ok "check-receipt fails, in block mode, when a related test did not run" $?
 

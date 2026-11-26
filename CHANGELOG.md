@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **check-receipt.sh runs a call's commands in parallel** (owner 2026-11-26): every `jt.sh` command in one lane (one jest run at a time), every `heavy.sh` command at once, every other command in one lane beside them; the machine queue still bounds the heavy work. Each command's output is printed as one block when it ends; the receipt keeps the given order and the same rules. `--serial` keeps the old one-by-one run.
 - **A path pattern that matched nothing fails the run** (learn B383): on Git Bash a leading slash (`/tests/meta/`) reaches jest as a Windows path and matches no test file, while the other files of the run passed, so a receipt was posted without that folder. `jt.sh` now fails a run in which a path pattern of the call matched no test file, one line per pattern (with the leading-slash hint). The orchestrator and house rules name the form that works: no leading slash.
 - **RTK note** (learn B379): `npx next start -p <port>` fails through the output rewrite; the rule file names the direct `node node_modules/next/dist/bin/next` call.
 - **No result is never a pass** (learn B381): when jest exited 0 without writing its JSON result (a teardown that ended the process mid-run), `jt.sh` exited 0, and `check-receipt.sh` posted `Check: PASS` on a head with a failed test. `jt.sh` now fails such a run and says why.
