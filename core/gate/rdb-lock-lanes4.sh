@@ -191,6 +191,10 @@ while :; do
   sleep 5
 done
 
+# learn R178: lane A is the fallback when no lane answers; say so in one line instead of a run of connection errors.
+if [ "${LANE_I:-}" = 0 ] && [ -z "${FORCE:-}" ] && ! (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null; then
+  echo "rdb-lock: no test lane answers (lane A MySQL :${MPORTS[0]} is down too); the run goes on, its database tests will fail to connect. Start the lanes outside the agent session (config/test-lanes/README.md of the setup repository, Start the lanes)." >&2
+fi
 echo "$$" > "$LOCK/pid"
 pid_id "$$" > "$LOCK/pidid"
 date +%s > "$LOCK/since"

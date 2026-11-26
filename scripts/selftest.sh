@@ -503,7 +503,7 @@ out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" T
 [ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59613/t$'; ok "rdb-lock: a lane A that is down is skipped while lane B answers" $?
 kill "$fakelane" 2>/dev/null; wait "$fakelane" 2>/dev/null
 out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59611/t$'; ok "rdb-lock: lane A stays the fallback when no other lane answers" $?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59611/t$' && echo "$out" | grep -q '^rdb-lock: no test lane answers (lane A MySQL :59611 is down too)'; ok "rdb-lock: lane A stays the fallback when no other lane answers, and says no lane is up (learn R178)" $?
 rm -rf "$T/locks2"
 
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)

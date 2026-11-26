@@ -30,6 +30,16 @@ Redis (any 7+ build): `redis-server --port <port> --bind 127.0.0.1 --save "" --a
 
 Check a lane: `(echo > /dev/tcp/127.0.0.1/3308) && (echo > /dev/tcp/127.0.0.1/6380) && echo up`.
 
+## Start the lanes
+
+Start them outside every agent session (learn R178). A server started from an agent's shell tool, even with `nohup ... &`, is a child of that session: when the session restarts, the servers die with it, without a shutdown line in their logs (all four MySQL lanes at once; the Redis servers, started elsewhere, lived on). On Windows start each one as a new top-level process, for example from PowerShell:
+
+```powershell
+Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '"C:\Program Files\Git\bin\bash.exe" -c "sh <path>/start-testdb-b.sh"' }
+```
+
+or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
+
 ## Settings that matter
 
 `max_connections=1500`: every test worker holds pools against several test databases. The durability settings (`innodb_flush_log_at_trx_commit=0`, `innodb_doublewrite=OFF`, `sync_binlog=0`, no binary log) are safe only because the data can be thrown away: reset a lane by stopping the server, emptying its data folder and running `--initialize-insecure` again. With these settings a query costs about 0.25 ms; a remote database over a tunnel costs 30 ms or more, which makes a suite unusably slow, so never point a test run at a remote server.
