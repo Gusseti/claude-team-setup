@@ -9,6 +9,8 @@
 #   NO-TAG    the line has no [reason: other-batch | risky | big] tag (orchestrate.md, "Fix nits in scope first")
 #   NO-FILE   the path it cites is not on the integration branch
 #   PAST-END  the line number it cites is past the end of that file
+#   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
+#             changes or Markdown file (a doc line in a touched file is fixed, never tagged; learn R171)
 # The ref is origin/<TEAM_INTEGRATION_BRANCH>; NITS_LINT_REF overrides it. Read-only.
 # Exit code: 0 when the open lines are clean, 1 when it printed a problem, 2 when the issue could not be read.
 # It checks that a tag is there and the cited place exists, not that the tag is right for the item.
@@ -31,6 +33,11 @@ while IFS= read -r line; do
   open=$((open+1))
   item="${line#*- \[ \] }"; short="${item:0:110}"
   printf '%s\n' "$item" | grep -qE '\[reason: *(other-batch|risky|big)[^]]*\]' || { echo "NO-TAG    $short"; bad=1; }
+  if printf '%s\n' "$item" | grep -qE '\[reason: *risky'; then
+    rtag="$(printf '%s\n' "$item" | grep -oE '\[reason: *risky[^]]*\]' | head -1)"
+    if ! printf '%s\n' "$rtag" | grep -qiE 'stock|auth|tenant|migration'; then echo "RISKY     $short"; bad=1
+    else case "${item#\`}" in docs/*|changes/*|*.md[:\ \`]*) echo "RISKY     $short"; bad=1 ;; esac; fi
+  fi
   cite="${item#\`}"; cite="${cite%%[\` ]*}"          # first word, without a leading backtick
   path="${cite%%:*}"; num=""
   case "$cite" in *:[0-9]*) num="${cite#*:}"; num="${num%%[!0-9]*}" ;; esac

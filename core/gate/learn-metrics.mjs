@@ -35,6 +35,8 @@ const files = [main, ...(fs.existsSync(subDir) ? fs.readdirSync(subDir).filter(f
 
 const byModel = {}; const tools = {}; let first = null, last = null, jestRuns = 0, reads = 0, turns = 0;
 const readPaths = {};
+// Active time (learn R173): wall time without the gaps of over 30 minutes between two transcript lines (an owner pause).
+const stamps = [];
 // Wait time: test commands include their queue wait (jt.sh, rdb-lock, heavy.sh); wait tools are thread or background waits.
 const pending = {}; const wait = { testMin: 0, queueWaits: 0, waitToolMin: 0 };
 // Ratchet lane (owner rule 2026-11-24): jest runs that name the meta or scripts folder or a golden, error-mapping or
@@ -46,7 +48,7 @@ const WAITTOOL = /background_wait|thread_wait|Monitor/;
 for (const f of files) {
   for (const e of lines(f)) {
     const t = e.timestamp && Date.parse(e.timestamp);
-    if (t) { first = first === null ? t : Math.min(first, t); last = last === null ? t : Math.max(last, t); }
+    if (t) { first = first === null ? t : Math.min(first, t); last = last === null ? t : Math.max(last, t); stamps.push(t); }
     if (e.type === 'user' && Array.isArray(e.message?.content)) {
       for (const c of e.message.content) {
         if (c.type !== 'tool_result' || !pending[c.tool_use_id]) continue;
@@ -76,11 +78,14 @@ for (const f of files) {
     }
   }
 }
+stamps.sort((a, b) => a - b);
+let activeMs = 0;
+for (let i = 1; i < stamps.length; i++) { const g = stamps[i] - stamps[i - 1]; if (g <= 30 * 60000) activeMs += g; }
 const rereads = Object.entries(readPaths).filter(([, n]) => n > 2).map(([p, n]) => `${path.basename(p)}x${n}`);
 const total = Object.values(byModel).reduce((a, s) => a + s.in + s.out + s.cacheWrite, 0);
 console.log(JSON.stringify({
   id, session: path.basename(main), agents: files.length - 1, turns,
-  minutes: first && last ? Math.round((last - first) / 60000) : null,
+  minutes: first && last ? Math.round((last - first) / 60000) : null, activeMin: first && last ? Math.round(activeMs / 60000) : null,
   tokensNoCacheRead: total, byModel, jestRuns, ratchetLaneRuns: ratchet.runs, ratchetLaneMin: Math.round(ratchet.min),
   testAndQueueMin: Math.round(wait.testMin), queueWaits: wait.queueWaits, waitToolMin: Math.round(wait.waitToolMin), reads, rereads: rereads.slice(0, 8),
   topTools: Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 8),

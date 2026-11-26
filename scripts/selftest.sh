@@ -260,11 +260,19 @@ fi
 mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
 I --check >/dev/null; ok "the install matches the repo again after the link test" $?
 
+# 8a2 learn-metrics.mjs: activeMin leaves out a gap of over 30 minutes (learn R173)
+mkdir -p "$T/lm/home/.claude/projects/-lm-proj" "$T/lm/run"; printf 'TEAM_REPO=/lm/proj\n' > "$T/lm/env"
+for ts in 2026-11-01T10:00:00Z 2026-11-01T10:10:00Z 2026-11-01T12:00:00Z 2026-11-01T12:05:00Z; do
+  printf '{"type":"user","timestamp":"%s","message":{"content":"Master batch B9 brief"}}\n' "$ts"; done > "$T/lm/home/.claude/projects/-lm-proj/s.jsonl"
+out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B9)"
+echo "$out" | grep -q '"minutes":125,"activeMin":15'; ok "learn-metrics gives activeMin without the gaps over 30 minutes (learn R173)" $?
 # 8b nits-lint.sh: an open line needs a reason tag and a cited place that exists (ref HEAD of this repository)
 nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin ); }
 out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^NO-TAG ')" = 1 ] && [ "$(echo "$out" | grep -c '^NO-FILE ')" = 1 ] && [ "$(echo "$out" | grep -c '^PAST-END ')" = 1 ]; ok "nits-lint flags a missing tag, a missing file and a line past the end, and nothing else" $?
 printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
+out="$(printf '%s\n' '- [ ] `README.md:3` - x [reason: risky: auth]' '- [ ] `install.sh:3` - x [reason: risky]' '- [ ] `install.sh:3` - x [reason: risky: stock]' | nl)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^RISKY ')" = 2 ] && ! echo "$out" | grep -q 'stock'; ok "nits-lint lists a bare risky tag and a risky tag on a Markdown line (learn R171)" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
 mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
