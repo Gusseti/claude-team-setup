@@ -4,7 +4,8 @@
 #   bash ~/.claude/gate/regen-prisma-clients.sh [<token>...]           regenerate when stale, then check
 # The two clients: the main checkout (server/node_modules) and the shared install .claude/worktrees/<TEAM_SHARED_INSTALL_WORKTREE> (every worktree
 # junctions to one of them). A client is current when the schema.prisma copy Prisma writes next to it equals
-# origin/$TEAM_INTEGRATION_BRANCH:server/prisma/schema.prisma. Each <token> (a new model or field name) must also be in the client types.
+# origin/$TEAM_INTEGRATION_BRANCH:server/prisma/schema.prisma, spaces and tabs ignored (prisma generate reformats its copy, so an
+# unformatted schema never matched byte for byte and --check said STALE right after a good regenerate; learn R183). Each <token> (a new model or field name) must also be in the client types.
 # The real run takes the whole test queue (slot_excl, like the gate): it waits until running test slots drain and holds
 # new ones for the minute it needs, so no test run reads a half-written client. No database call: prisma generate only,
 # with a dummy DATABASE_URL so a local .env value is never used. Never run it from an unmerged branch (learn B148).
@@ -23,7 +24,7 @@ SHA="$(git -C "$REPO" rev-parse --short=9 origin/$TEAM_INTEGRATION_BRANCH)"
 WANT="$(mktemp)"
 cleanup() { rm -f "$WANT"; local d; for d in "${TARGETS[@]}"; do rm -f "$d/prisma/$TMP_NAME"; done; }
 trap cleanup EXIT
-git -C "$REPO" show origin/$TEAM_INTEGRATION_BRANCH:server/prisma/schema.prisma | tr -d '\r' > "$WANT"
+git -C "$REPO" show origin/$TEAM_INTEGRATION_BRANCH:server/prisma/schema.prisma | tr -d ' \t\r' > "$WANT"
 [ -s "$WANT" ] || { echo "regen: could not read origin/$TEAM_INTEGRATION_BRANCH:server/prisma/schema.prisma" >&2; exit 2; }
 
 # check [<token>...]: one line per client; returns 1 when a client is stale or lacks a token.
@@ -31,7 +32,7 @@ check() {
   local bad=0 d c t
   for d in "${TARGETS[@]}"; do
     c="$d/node_modules/.prisma/client"
-    if [ -r "$c/schema.prisma" ] && tr -d '\r' < "$c/schema.prisma" | cmp -s - "$WANT"; then echo "current: $d"
+    if [ -r "$c/schema.prisma" ] && tr -d ' \t\r' < "$c/schema.prisma" | cmp -s - "$WANT"; then echo "current: $d"
     else echo "STALE:   $d"; bad=1; fi
     for t in "$@"; do
       grep -q -- "$t" "$c/index.d.ts" 2>/dev/null || { echo "MISSING: '$t' in the client types of $d"; bad=1; }

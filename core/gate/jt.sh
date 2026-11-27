@@ -17,6 +17,13 @@
 # rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
 set -u
 if [ -z "${JT_TOTALS_WRAP:-}" ]; then
+  # Main checkout (learn R184): it can be hundreds of commits behind and lacks the shared install, so a proof run there gave
+  # false findings. A warning, not a refusal: run proofs from a worktree on the shared install instead.
+  [ -n "${TEAM_REPO:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh" 2>/dev/null
+  _jt_top="$(git rev-parse --show-toplevel 2>/dev/null)"
+  if [ -n "${TEAM_REPO:-}" ] && [ -n "$_jt_top" ] && [ "$(printf '%s' "${_jt_top%/}" | tr 'A-Z\\' 'a-z/')" = "$(printf '%s' "${TEAM_REPO%/}" | tr 'A-Z\\' 'a-z/')" ]; then
+    echo "jt: warning: this run is in the main checkout ($_jt_top), which may be behind origin and has no shared install; run proofs from a worktree (learn R184)" >&2
+  fi
   _jt_out="$(mktemp)"
   JT_TOTALS_WRAP=1 bash "${BASH_SOURCE[0]}" "$@" | tee "$_jt_out"; _jt_rc=${PIPESTATUS[0]}
   case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac

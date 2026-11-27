@@ -42,6 +42,8 @@ Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ Comma
 
 or with `start-lanes-detached.ps1` here (all four lanes; `-Scripts` names other start scripts), or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
 
+Prove each lane after a start or a version change with one small real-database suite per lane (`RDB_FORCE_LANE=<X> bash ~/.claude/gate/jt.sh --rdb <file>`), run from a worktree on the shared install that is current with the integration branch, never from the main checkout: it can be far behind, and old test files there gave false findings (learn R184; `jt.sh` warns when it runs in the main checkout).
+
 ## Settings that matter
 
 `max_connections=1500`: every test worker holds pools against several test databases. The durability settings (`innodb_flush_log_at_trx_commit=0`, `innodb_doublewrite=OFF`, `sync_binlog=0`, no binary log) are safe only because the data can be thrown away: reset a lane by stopping the server, emptying its data folder and running `--initialize-insecure` again. With these settings a query costs about 0.25 ms; a remote database over a tunnel costs 30 ms or more, which makes a suite unusably slow, so never point a test run at a remote server.

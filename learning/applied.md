@@ -357,6 +357,13 @@ Open for the weekly review from the same steps: R172, R174, R176 (`proposals-ope
 | R181 | owner 2026-11-27 (speed: 12 to 55 jest runs per batch, B375 142) | The ratchet lane runs once per PR in the full check, in a delta check only when a ratchet, golden or meta file changed; an unchanged command is not rerun; TESTDECK_NO_CACHE=1 needs a reason in the PR body. | `orchestrate.md` step 4 | `owner(2026-11-27)` |
 | Sweep score | weekly review 2026-11-26 (owner 2026-11-27) | A sweep row scores k tokens per item fixed, not per closed issue. | `learn.md` step 5 | `owner(2026-11-27)` |
 
+## Applied on 2026-11-27, thirtieth round (sent by the Master after the lanes 9.7.4 switch; automatic)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R183 | Master 2026-11-27 (client regenerate at about 07:24Z) | `regen-prisma-clients.sh --check` compared the schema copy byte for byte; prisma generate reformats that copy and the integration schema is not formatted, so both clients read STALE right after a good regenerate (equal under `diff -w`). The compare now ignores spaces and tabs on both sides. | `core/gate/regen-prisma-clients.sh` | `(learn R183)` |
+| R184 | Master 2026-11-27 (lanes 9.7.4 step 3) | Two false findings (a stale client, a performance_schema need) came from proof runs in the main checkout, 606 commits behind the integration branch. `jt.sh` now warns when it runs in the main checkout (`TEAM_REPO`), and the lane README says to prove lanes from a worktree on the shared install. | `core/gate/jt.sh`, `config/test-lanes/README.md` | `(learn R184)` |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":
