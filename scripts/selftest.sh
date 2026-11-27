@@ -273,6 +273,21 @@ out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md
 printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
 out="$(printf '%s\n' '- [ ] `README.md:3` - x [reason: risky: auth]' '- [ ] `install.sh:3` - x [reason: risky]' '- [ ] `install.sh:3` - x [reason: risky: stock]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^RISKY ')" = 2 ] && ! echo "$out" | grep -q 'stock'; ok "nits-lint lists a bare risky tag and a risky tag on a Markdown line (learn R171)" $?
+# 8b2 nits-lint.sh --pr / --base (learn R192, #3335): a line on a file the PR changes goes back to the batch
+mkdir -p "$T/nlr/bin"; printf 'x\nx\nx\n' > "$T/nlr/a.ts"; printf 'x\nx\nx\n' > "$T/nlr/b.ts"
+( cd "$T/nlr" && G init -q -b main && G add a.ts b.ts && G commit -q -m base && G tag base && echo y >> a.ts && G commit -q -am change ) >/dev/null 2>&1
+printf '#!/usr/bin/env bash\n[ "$1 $2" = "pr diff" ] && printf "a.ts\\r\\n"\n' > "$T/nlr/bin/gh"; chmod +x "$T/nlr/bin/gh"
+nld() { ( cd "$T/nlr" && PATH="$T/nlr/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin "$@" 2>&1 ); }
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big]' | nld --pr 42)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   `a.ts:2`.* - in-diff: fix it in this PR (PR #42)$'; ok "nits-lint --pr fails a line on a file the PR changes and names the PR (#3335 E1)" $?
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big]' | nld --base base)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   a.ts:1 .*in-diff: fix it in this PR (diff base...HEAD)$'; ok "nits-lint --base fails the same line from git diff <ref>...HEAD (#3335 E1)" $?
+out="$(printf '%s\n' '- [ ] `b.ts:2` - x - y - low - reasoned [reason: other-batch]' | nld --pr 42)"; rc=$?
+[ "$rc" = 0 ] && ! echo "$out" | grep -q 'IN-DIFF'; ok "nits-lint --pr passes a line outside the PR's files (#3335 E2)" $?
+a="$(printf '%s\n' 'NITS: none' | nld --pr 42)"; ra=$?; b="$(printf '%s\n' 'NITS: none' | nld)"; rb=$?
+c="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld --base base)"; rcc=$?; d="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld)"; rd=$?
+[ "$ra" = 0 ] && [ "$rb" = 0 ] && [ "$rcc" = 1 ] && [ "$rd" = 1 ] && [ "$(echo "$c" | grep -v '^nits-lint:')" = "$(echo "$d" | grep -v '^nits-lint:')" ]; ok "nits-lint: NITS: none and out-of-diff lines give the same result with and without --pr or --base (#3335 E3, regression guard)" $?
+nld --pr x </dev/null >/dev/null; [ "$?" = 2 ]; ok "nits-lint refuses a PR number that is not a number" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
 mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"

@@ -3,6 +3,9 @@
 #
 #   bash ~/.claude/gate/nits-lint.sh            reads issue TEAM_NITS_ISSUE of TEAM_GH_REPO (body and comments) with gh
 #   bash ~/.claude/gate/nits-lint.sh --stdin    reads the lines from stdin (a comment before it is posted, or a test)
+#   ... --pr <number> | --base <ref>            also fails every line whose path the PR changes (learn R192): the batch
+#                                               fixes it in that PR, it is not parked. --pr reads the changed files with
+#                                               gh pr diff --name-only; --base uses git diff --name-only <ref>...HEAD.
 #
 # Run it from inside the project repository, after a fetch. For every unticked checkbox line that is not `moved to #<n>`
 # it prints one line per problem:
@@ -11,12 +14,25 @@
 #   PAST-END  the line number it cites is past the end of that file
 #   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
 #             changes or Markdown file (a doc line in a touched file is fixed, never tagged; learn R171)
+#   IN-DIFF   (with --pr or --base) the cited file is one the PR changes: "in-diff: fix it in this PR"
 # The ref is origin/<TEAM_INTEGRATION_BRANCH>; NITS_LINT_REF overrides it. Read-only.
-# Exit code: 0 when the open lines are clean, 1 when it printed a problem, 2 when the issue could not be read.
+# Exit code: 0 when the open lines are clean, 1 when it printed a problem, 2 when the issue or the PR's changed files
+# could not be read, or on a usage error.
 # It checks that a tag is there and the cited place exists, not that the tag is right for the item.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-if [ "${1:-}" = "--stdin" ]; then
+usage() { echo "usage: nits-lint.sh [--stdin] [--pr <number> | --base <ref>]" >&2; exit 2; }
+src=issue; pr=""; base=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stdin) src=stdin; shift ;;
+    --pr) [ $# -ge 2 ] || usage; pr="$2"; shift 2; case "$pr" in ''|*[!0-9]*) usage ;; esac ;;
+    --base) [ $# -ge 2 ] || usage; base="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -n "$pr" ] && [ -n "$base" ] && usage
+if [ "$src" = stdin ]; then
   text="$(cat)"
 else
   team_need TEAM_GH_REPO TEAM_NITS_ISSUE
@@ -25,6 +41,17 @@ else
 fi
 ref="${NITS_LINT_REF:-origin/$TEAM_INTEGRATION_BRANCH}"
 export MSYS_NO_PATHCONV=1   # Git Bash would rewrite "<ref>:<path>" as a Windows path list
+# The files the PR changes (renamed files count under their new name).
+changed=""; where=""
+if [ -n "$pr" ]; then
+  team_need TEAM_GH_REPO
+  changed="$(gh pr diff "$pr" --repo "$TEAM_GH_REPO" --name-only)" || { echo "nits-lint: could not read the changed files of PR #$pr" >&2; exit 2; }
+  where="PR #$pr"
+elif [ -n "$base" ]; then
+  changed="$(git diff --name-only "$base...HEAD")" || { echo "nits-lint: could not diff $base...HEAD" >&2; exit 2; }
+  where="diff $base...HEAD"
+fi
+changed="$(printf '%s\n' "$changed" | tr -d '\r')"
 bad=0; open=0
 while IFS= read -r line; do
   line="${line%$'\r'}"
@@ -42,8 +69,9 @@ while IFS= read -r line; do
   path="${cite%%:*}"; num=""
   case "$cite" in *:[0-9]*) num="${cite#*:}"; num="${num%%[!0-9]*}" ;; esac
   case "$path" in */*.*|*.*) ;; *) continue ;; esac    # not a file path: nothing to look up
+  if [ -n "$where" ] && printf '%s\n' "$changed" | grep -qxF -- "$path"; then echo "IN-DIFF   $short - in-diff: fix it in this PR ($where)"; bad=1; fi
   if ! git cat-file -e "$ref:$path" 2>/dev/null; then echo "NO-FILE   $short"; bad=1; continue; fi
   if [ -n "$num" ] && [ "$num" -gt "$(git show "$ref:$path" | wc -l)" ]; then echo "PAST-END  $short"; bad=1; fi
 done <<< "$text"
-echo "nits-lint: $open open line(s) checked against $ref"
+echo "nits-lint: $open open line(s) checked against $ref${where:+, in-diff check against $where}"
 exit "$bad"
