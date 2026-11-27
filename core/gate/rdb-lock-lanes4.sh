@@ -5,7 +5,7 @@
 #
 # Only one real-database jest run may use ONE local test MySQL at a time: parallel runs on the same server make the
 # harness reaper drop other runs' databases and fail on CPU load. There are four independent lanes, each with its own
-# throwaway MySQL 8.4 and Redis. Lanes A to D and their <mysql>:<redis> ports are TEAM_RDB_LANES in team-setup.env
+# throwaway MySQL (version RDB_LANE_VERSION) and Redis. Lanes A to D and their <mysql>:<redis> ports are TEAM_RDB_LANES in team-setup.env
 # (example: 3308:6380 3309:6381 3310:6382 3311:6383); TEAM_RDB_START_DB / TEAM_RDB_START_REDIS start lane A.
 # A run takes the first free lane (A, B, C, D) whose MySQL and Redis answer, else waits. Lane A is the fallback: it is
 # eligible without a check, except when its MySQL port is closed while another configured lane answers.
@@ -17,7 +17,7 @@
 # since, cmd. A lock is stale only when the wrapper AND the workload are both gone (a long run keeps its lane however old
 # it is; a workload that outlives its wrapper still holds the lane). A stale lock is taken over under a guard directory so
 # two waiters never take over the same dead lock. A lock directory that never got a pid file is stale after 30 s.
-# Lanes B-D also need their MySQL to answer with a version starting RDB_LANE_VERSION (default 8.4): port 3309 is also the
+# Lanes B-D also need their MySQL to answer with a version starting RDB_LANE_VERSION (default 9.7, the production version, owner 2026-11-27; it was 8.4): port 3309 is also the
 # 9.7 experiment server in docs/DATABASE-VERSIONS.md, which must not be taken for lane B. If TEST_DATABASE_URL is set it
 # must point at 127.0.0.1:<lane A MySQL port> (the lane A URL) or the run is refused with exit 2 on lanes B-D.
 # A forced lane B-D skips the availability check (used by tests) and prints a warning when its servers do not answer.
@@ -32,7 +32,7 @@ set -u
 team_need TEAM_RDB_LANES
 ROOT="${RDB_LOCK_ROOT:-$HOME/.claude/gate}"
 WAIT_MIN="${RDB_LOCK_WAIT_MIN:-45}"
-LANE_VERSION="${RDB_LANE_VERSION:-8.4}"
+LANE_VERSION="${RDB_LANE_VERSION:-9.7}"
 LANES="${RDB_LANES:-4}"
 FORCE="${RDB_FORCE_LANE:-}"
 
@@ -54,10 +54,10 @@ mysql_greeting_ok() {
   case "$g" in *" $LANE_VERSION."*) return 0 ;; *) return 1 ;; esac
 }
 
-# lane_answers <index 1-3>: both servers of the lane answer, and its MySQL is the lane's 8.4 server.
+# lane_answers <index 1-3>: both servers of the lane answer, and its MySQL is the lane's RDB_LANE_VERSION server.
 lane_answers() { (echo > "/dev/tcp/127.0.0.1/${RPORTS[$1]}") 2>/dev/null && mysql_greeting_ok "${MPORTS[$1]}"; }
 
-# lane_up <index>: lanes B-D need both servers to answer, and the MySQL must be the lane's 8.4 server. Lane A is the
+# lane_up <index>: lanes B-D need both servers to answer, and the MySQL must be the lane's RDB_LANE_VERSION server. Lane A is the
 # fallback and stays eligible when nothing else answers (the original behaviour, and what a forced lane A gets), but a
 # run does not take a lane A whose MySQL port is closed while another configured lane answers: it did, and failed with
 # ECONNREFUSED until RDB_FORCE_LANE=B was set.

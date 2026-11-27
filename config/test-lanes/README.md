@@ -7,9 +7,11 @@ Real-database test runs create throwaway databases on a local MySQL and use a lo
 | Lane | MySQL | Redis | Files here |
 |---|---|---|---|
 | A | 127.0.0.1:3308 | 127.0.0.1:6380 | `my.ini.example` (the start commands are `TEAM_RDB_START_DB` and `TEAM_RDB_START_REDIS` in the machine file) |
-| B | 127.0.0.1:3309 | 127.0.0.1:6381 | `start-testdb-b.sh`, `start-redis-b.sh`, `my-b.ini` |
-| C | 127.0.0.1:3310 | 127.0.0.1:6382 | `start-testdb-c.sh`, `start-redis-c.sh`, `my-c.ini` |
-| D | 127.0.0.1:3311 | 127.0.0.1:6383 | `start-testdb-d.sh`, `start-redis-d.sh`, `my-d.ini` |
+| B | 127.0.0.1:3309 | 127.0.0.1:6381 | `start-testdb-b-97.sh`, `my-b-97.ini`, `start-redis-b.sh` |
+| C | 127.0.0.1:3310 | 127.0.0.1:6382 | `start-testdb-c-97.sh`, `my-c-97.ini`, `start-redis-c.sh` |
+| D | 127.0.0.1:3311 | 127.0.0.1:6383 | `start-testdb-d-97.sh`, `my-d-97.ini`, `start-redis-d.sh` |
+
+MySQL version (owner, 2026-11-27): every lane runs MySQL 9.7.4 with `innodb_native_foreign_keys=ON`, the production version and option, each with its own `data-97` folder. `rdb-lock` takes a lane B to D only when its greeting starts with `RDB_LANE_VERSION` (default `9.7`). Fallback: the 8.4.13 files (`start-testdb-<x>.sh`, `my-<x>.ini`, the `data` folders) stay; to go back, stop the 9.7 servers, start the 8.4 scripts the same detached way and set `RDB_LANE_VERSION=8.4` in the machine file.
 
 The ports are the machine key `TEAM_RDB_LANES` (four `<mysql>:<redis>` pairs); the name of the test database on each lane is the project key `TEAM_RDB_DB_NAME`.
 
@@ -38,7 +40,7 @@ Start them outside every agent session (learn R178). A server started from an ag
 Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '"C:\Program Files\Git\bin\bash.exe" -c "sh <path>/start-testdb-b.sh"' }
 ```
 
-or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
+or with `start-lanes-detached.ps1` here (all four lanes; `-Scripts` names other start scripts), or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
 
 ## Settings that matter
 
