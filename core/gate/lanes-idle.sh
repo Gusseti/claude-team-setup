@@ -39,10 +39,13 @@ greeting_ok() {
 pid_id() { local st; st=$(cat "/proc/$1/stat" 2>/dev/null) || return 0; st=${st##*) }; set -- $st; echo "${20:-}"; }
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$ROOT/.rdb-lanes.log"; }
 
-# detach <script file>: runs the file with bash outside this process tree.
+# detach <script file> [clean]: runs the file with bash outside this process tree. A process made by Win32_Process
+# Create starts without the Git Bash PATH ("exec: sh: not found"), so every generated file sets PATH itself; inline
+# mode runs a "clean" file with an empty environment, so the selftest sees a file that relies on the caller's.
 detach() {
   if [ "${LANES_DETACH:-}" = inline ] || ! command -v powershell.exe >/dev/null 2>&1; then
-    if command -v setsid >/dev/null 2>&1 && [ "${LANES_DETACH:-}" != inline ]; then setsid nohup bash "$1" >/dev/null 2>&1 &
+    if [ "${LANES_DETACH:-}" = inline ] && [ "${2:-}" = clean ]; then nohup env -i "$(command -v bash)" "$1" >/dev/null 2>&1 &
+    elif command -v setsid >/dev/null 2>&1 && [ "${LANES_DETACH:-}" != inline ]; then setsid nohup bash "$1" >/dev/null 2>&1 &
     else nohup bash "$1" >/dev/null 2>&1 & fi
     return 0
   fi
@@ -60,8 +63,8 @@ case "${1:-}" in
     s="${SCRIPTS[$i]:-}"
     [ -n "$s" ] && [ -f "$s" ] || { echo "lanes-idle: no start script for lane ${NAMES[$i]} (TEAM_RDB_LANE_SCRIPTS)" >&2; exit 1; }
     f="$ROOT/.rdb-start-${NAMES[$i]}.sh"
-    printf '#!/bin/sh\nexec sh %q > %q 2>&1\n' "$s" "$(dirname "$s")/mysqld-lane.log" > "$f"
-    detach "$f" || { echo "lanes-idle: could not start lane ${NAMES[$i]} detached" >&2; exit 1; }
+    printf '#!/bin/sh\nexport PATH=%q\nexec sh %q > %q 2>&1\n' "$PATH" "$s" "$(dirname "$s")/mysqld-lane.log" > "$f"
+    detach "$f" clean || { echo "lanes-idle: could not start lane ${NAMES[$i]} detached" >&2; exit 1; }
     for _ in $(seq 1 "${LANES_START_WAIT:-90}"); do
       greeting_ok "${MPORTS[$i]}" && { bash "$SELF" used "$i"; log "started lane ${NAMES[$i]} on demand"; exit 0; }
       sleep 1
@@ -94,7 +97,7 @@ case "${1:-}" in
     w=$(sed -n 1p "$p" 2>/dev/null); wid=$(sed -n 2p "$p" 2>/dev/null)
     if [ -n "$w" ] && kill -0 "$w" 2>/dev/null && [ "$(pid_id "$w")" = "$wid" ]; then exit 0; fi
     f="$ROOT/.rdb-idle-watch.sh"
-    printf '#!/bin/sh\nexec bash %q watch-loop\n' "$SELF" > "$f"
+    printf '#!/bin/sh\nexport PATH=%q\nexec bash %q watch-loop\n' "$PATH" "$SELF" > "$f"
     detach "$f" ;;
   watch-loop)
     p="$ROOT/.rdb-idle-watch"
