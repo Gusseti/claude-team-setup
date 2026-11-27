@@ -7,11 +7,11 @@ Real-database test runs create throwaway databases on a local MySQL and use a lo
 | Lane | MySQL | Redis | Files here |
 |---|---|---|---|
 | A | 127.0.0.1:3308 | 127.0.0.1:6380 | `my.ini.example` (the start commands are `TEAM_RDB_START_DB` and `TEAM_RDB_START_REDIS` in the machine file) |
-| B | 127.0.0.1:3309 | 127.0.0.1:6381 | `start-testdb-b-97.sh`, `my-b-97.ini`, `start-redis-b.sh` |
-| C | 127.0.0.1:3310 | 127.0.0.1:6382 | `start-testdb-c-97.sh`, `my-c-97.ini`, `start-redis-c.sh` |
-| D | 127.0.0.1:3311 | 127.0.0.1:6383 | `start-testdb-d-97.sh`, `my-d-97.ini`, `start-redis-d.sh` |
+| B | 127.0.0.1:3309 | 127.0.0.1:6381 | `start-testdb-b.sh`, `my-b-97.ini`, `start-redis-b.sh` |
+| C | 127.0.0.1:3310 | 127.0.0.1:6382 | `start-testdb-c.sh`, `my-c-97.ini`, `start-redis-c.sh` |
+| D | 127.0.0.1:3311 | 127.0.0.1:6383 | `start-testdb-d.sh`, `my-d-97.ini`, `start-redis-d.sh` |
 
-MySQL version (owner, 2026-11-27): every lane runs MySQL 9.7.4 with `innodb_native_foreign_keys=ON`, the production version and option, each with its own `data-97` folder. `rdb-lock` takes a lane B to D only when its greeting starts with `RDB_LANE_VERSION` (default `9.7`). Fallback: the 8.4.13 files (`start-testdb-<x>.sh`, `my-<x>.ini`, the `data` folders) stay; to go back, stop the 9.7 servers, start the 8.4 scripts the same detached way and set `RDB_LANE_VERSION=8.4` in the machine file.
+MySQL version (owner, 2026-11-27): every lane runs MySQL 9.7.4 with `innodb_native_foreign_keys=ON`, the production version and option, each with its own `data-97` folder. `rdb-lock` takes a lane B to D only when its greeting starts with `RDB_LANE_VERSION` (default `9.7`). Since 2026-11-27 the plain script names (`start-testdb-<x>.sh`) start 9.7.4, so every tool that knows only those names (the Start buttons of the test queue among them) starts the current version; before that a Start button brought lane B up on 8.4 and `rdb-lock` had no lane B. Fallback: the 8.4.13 files (`start-testdb-<x>-84.sh`, `my-<x>.ini`, the `data` folders) stay; to go back, stop the 9.7 servers, start the 8.4 scripts the same detached way and set `RDB_LANE_VERSION=8.4` in the machine file.
 
 The ports are the machine key `TEAM_RDB_LANES` (four `<mysql>:<redis>` pairs); the name of the test database on each lane is the project key `TEAM_RDB_DB_NAME`.
 
@@ -43,6 +43,16 @@ Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ Comma
 or with `start-lanes-detached.ps1` here (all four lanes; `-Scripts` names other start scripts), or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
 
 A version change (a new MySQL release on the lanes) is done only after the full real-database folder set, or a gate run, passes on the new version; until then the old version stays the fallback (learn R185: the move to 9.7.4 was proven with two suites, and the next release gate found 9 reds from it, because 9.7.4 defaults `explain_format` to TREE and has no built-in `MD5()`). Prove each lane after a plain start with one small real-database suite per lane (`RDB_FORCE_LANE=<X> bash ~/.claude/gate/jt.sh --rdb <file>`), run from a worktree on the shared install that is current with the integration branch, never from the main checkout: it can be far behind, and old test files there gave false findings (learn R184; `jt.sh` warns when it runs in the main checkout).
+
+## On demand (owner 2026-11-27)
+
+The lane servers hold memory while nobody runs tests, so with the machine key `TEAM_RDB_LANE_SCRIPTS` (four start scripts, lanes A to D) they run on demand (`core/gate/lanes-idle.sh`):
+
+- a run that finds no free lane that answers starts the first free lane that is down, detached, and waits until it answers (a cold start takes a few seconds);
+- every run records its use, and one detached watcher checks every minute: a lane that nobody locked or used for `TEAM_RDB_IDLE_MIN` minutes (default 15) is shut down cleanly with `TEAM_RDB_MYSQLADMIN ... shutdown`, under its lane lock; the watcher ends when no lane answers;
+- each start and stop is a line in `~/.claude/gate/.rdb-lanes.log`.
+
+Redis is not started or stopped this way: start it once (it is small). A lane started by hand is stopped after the idle time too.
 
 ## Settings that matter
 

@@ -509,6 +509,23 @@ out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" T
 [ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59611/t$' && echo "$out" | grep -q '^rdb-lock: no test lane answers (lane A MySQL :59611 is down too)'; ok "rdb-lock: lane A stays the fallback when no other lane answers, and says no lane is up (learn R178)" $?
 rm -rf "$T/locks2"
 
+# 8n lanes on demand (owner 2026-11-27, lanes-idle.sh): a run that finds every lane down starts the first free lane and
+# records its use; the idle stop leaves a locked or recently used lane alone and stops an idle one under its lock.
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59631,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-a-start.sh"
+mkdir -p "$T/locks3"
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59631:59632 59633:59634 59635:59636 59637:59638" TEAM_RDB_LANE_SCRIPTS="$T/lane-a-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LANES=1 RDB_LOCK_ROOT="$T/locks3" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: lane A (MySQL :59631) is stopped; starting it for this run$' && [ -s "$T/locks3/.rdb-used-A" ] && grep -q 'started lane A on demand' "$T/locks3/.rdb-lanes.log"; ok "rdb-lock on demand: a run with every lane down starts lane A and records its use" $?
+node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59641,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakeidle=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/59641) 2>/dev/null && break; sleep 0.3; done
+printf '#!/bin/sh\necho "$*" > "%s/madm.args"\nkill %s\n' "$T" "$fakeidle" > "$T/madm.sh"; chmod +x "$T/madm.sh"
+mkdir -p "$T/locks4"; echo $(( $(date +%s) - 1200 )) > "$T/locks4/.rdb-used-A"; mkdir "$T/locks4/.rdb-lock"
+idle() { TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59641:59642 59643:59644 59645:59646 59647:59648" TEAM_RDB_MYSQLADMIN="$T/madm.sh" RDB_LOCK_ROOT="$T/locks4" TEAM_RDB_IDLE_MIN="$1" bash "$CLAUDE_HOME/gate/lanes-idle.sh" stop-idle; }
+idle 15; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane that a run holds is not stopped" $?
+rmdir "$T/locks4/.rdb-lock"
+idle 30; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane used within the idle time is not stopped" $?
+idle 15; grep -q -- '-P59641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :59641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
+kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
+
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
 

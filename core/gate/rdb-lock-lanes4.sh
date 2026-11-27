@@ -35,6 +35,10 @@ WAIT_MIN="${RDB_LOCK_WAIT_MIN:-45}"
 LANE_VERSION="${RDB_LANE_VERSION:-9.7}"
 LANES="${RDB_LANES:-4}"
 FORCE="${RDB_FORCE_LANE:-}"
+# On demand (owner 2026-11-27, lanes-idle.sh): with TEAM_RDB_LANE_SCRIPTS set, a run that finds no free lane that answers
+# starts the first free lane that is down, and every run records its use so idle lanes are shut down after a while.
+ONDEMAND="${TEAM_RDB_LANE_SCRIPTS:+1}"
+LANES_IDLE="$(dirname "${BASH_SOURCE[0]}")/lanes-idle.sh"
 
 NAMES=(A B C D)
 LOCKS=("${RDB_LOCK_DIR:-$ROOT/.rdb-lock}" "$ROOT/.rdb-lock-b" "$ROOT/.rdb-lock-c" "$ROOT/.rdb-lock-d")
@@ -67,6 +71,7 @@ lane_up() {
   if [ "$i" -eq 0 ]; then
     [ "$FORCE" = A ] && return 0
     (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null && return 0
+    [ -n "$ONDEMAND" ] && return 1   # on demand, a lane A that is down is started below instead of taken as it is
     for j in 1 2 3; do [ "$j" -lt "$LANES" ] && lane_answers "$j" && return 1; done
     return 0
   fi
@@ -170,6 +175,17 @@ while :; do
       if try_lock "${LOCKS[$i]}"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
     fi
   done
+  if [ -n "$ONDEMAND" ] && [ -z "$FORCE" ]; then
+    for i in 0 1 2 3; do
+      [ "$i" -lt "$LANES" ] || continue
+      mysql_port_open "${MPORTS[$i]}" && continue
+      try_lock "${LOCKS[$i]}" || continue
+      echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"   # owned while the server starts (no 30 s stale rule)
+      echo "rdb-lock: lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) is stopped; starting it for this run" >&2
+      if bash "$LANES_IDLE" start "$i"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
+      rm -rf "${LOCKS[$i]}"
+    done
+  fi
   if [ "$announced" -eq 0 ]; then
     echo "rdb-lock: waiting for a free lane (A pid $(cat "${LOCKS[0]}/pid" 2>/dev/null): $(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
     # learn G48: a configured lane whose servers do not answer is skipped without a word otherwise (after a reboot only
@@ -219,6 +235,7 @@ kill_tree() {
 cleanup() {
   # remove the lock only while it is still ours (a successor may have taken over after we were declared stale)
   if [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && [ "$(cat "$LOCK/pidid" 2>/dev/null)" = "$(pid_id "$$")" ]; then rm -rf "$LOCK"; fi
+  if [ -n "$ONDEMAND" ] && [ -n "$LOCK" ]; then bash "$LANES_IDLE" used "$LANE_I"; bash "$LANES_IDLE" watch; fi
 }
 forward() { SIGNALLED="${SIGNALLED:-} $1"; kill_tree TERM; }
 trap cleanup EXIT
