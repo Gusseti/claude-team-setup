@@ -278,10 +278,12 @@ mkdir -p "$T/nlr/bin"; printf 'x\nx\nx\n' > "$T/nlr/a.ts"; printf 'x\nx\nx\n' > 
 ( cd "$T/nlr" && G init -q -b main && G add a.ts b.ts && G commit -q -m base && G tag base && echo y >> a.ts && G commit -q -am change ) >/dev/null 2>&1
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "pr diff" ] && printf "a.ts\\r\\n"\n' > "$T/nlr/bin/gh"; chmod +x "$T/nlr/bin/gh"
 nld() { ( cd "$T/nlr" && PATH="$T/nlr/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin "$@" 2>&1 ); }
-out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big]' | nld --pr 42)"; rc=$?
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: other-batch]' | nld --pr 42)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   `a.ts:2`.* - in-diff: fix it in this PR (PR #42)$'; ok "nits-lint --pr fails a line on a file the PR changes and names the PR (#3335 E1)" $?
-out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big]' | nld --base base)"; rc=$?
-[ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   a.ts:1 .*in-diff: fix it in this PR (diff base...HEAD)$'; ok "nits-lint --base fails the same line from git diff <ref>...HEAD (#3335 E1)" $?
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned' | nld --base base)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   a.ts:1 .*in-diff: fix it in this PR (diff base...HEAD)$'; ok "nits-lint --base fails an untagged line from git diff <ref>...HEAD (#3335 E1)" $?
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: stock]' | nld --pr 42)"; rc=$?
+[ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-TAGGED ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-TAGGED \[reason: risky: stock\] a.ts:1 .*(PR #42)$' && ! echo "$out" | grep -q '^IN-DIFF   '; ok "nits-lint --pr passes an in-diff line tagged risky or big and lists it with its tag (learn R193)" $?
 out="$(printf '%s\n' '- [ ] `b.ts:2` - x - y - low - reasoned [reason: other-batch]' | nld --pr 42)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'IN-DIFF'; ok "nits-lint --pr passes a line outside the PR's files (#3335 E2)" $?
 a="$(printf '%s\n' 'NITS: none' | nld --pr 42)"; ra=$?; b="$(printf '%s\n' 'NITS: none' | nld)"; rb=$?

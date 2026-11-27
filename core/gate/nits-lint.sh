@@ -14,7 +14,8 @@
 #   PAST-END  the line number it cites is past the end of that file
 #   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
 #             changes or Markdown file (a doc line in a touched file is fixed, never tagged; learn R171)
-#   IN-DIFF   (with --pr or --base) the cited file is one the PR changes: "in-diff: fix it in this PR"
+#   IN-DIFF   (with --pr or --base) the cited file is one the PR changes: "in-diff: fix it in this PR"; a line tagged
+#             [reason: risky ...] or [reason: big] prints IN-DIFF-TAGGED instead and does not fail (learn R193)
 # The ref is origin/<TEAM_INTEGRATION_BRANCH>; NITS_LINT_REF overrides it. Read-only.
 # Exit code: 0 when the open lines are clean, 1 when it printed a problem, 2 when the issue or the PR's changed files
 # could not be read, or on a usage error.
@@ -69,7 +70,13 @@ while IFS= read -r line; do
   path="${cite%%:*}"; num=""
   case "$cite" in *:[0-9]*) num="${cite#*:}"; num="${num%%[!0-9]*}" ;; esac
   case "$path" in */*.*|*.*) ;; *) continue ;; esac    # not a file path: nothing to look up
-  if [ -n "$where" ] && printf '%s\n' "$changed" | grep -qxF -- "$path"; then echo "IN-DIFF   $short - in-diff: fix it in this PR ($where)"; bad=1; fi
+  if [ -n "$where" ] && printf '%s\n' "$changed" | grep -qxF -- "$path"; then
+    # A risky or big item may still be handed over from a file the PR touches (orchestrate.md, "Fix nits in scope first"):
+    # it passes, listed with its tag so the reviewer sees it. Every other in-diff line is fixed in the PR.
+    itag="$(printf '%s\n' "$item" | grep -oE '\[reason: *(risky|big)[^]]*\]' | head -1)"
+    if [ -n "$itag" ]; then echo "IN-DIFF-TAGGED $itag $short ($where)"
+    else echo "IN-DIFF   $short - in-diff: fix it in this PR ($where)"; bad=1; fi
+  fi
   if ! git cat-file -e "$ref:$path" 2>/dev/null; then echo "NO-FILE   $short"; bad=1; continue; fi
   if [ -n "$num" ] && [ "$num" -gt "$(git show "$ref:$path" | wc -l)" ]; then echo "PAST-END  $short"; bad=1; fi
 done <<< "$text"
