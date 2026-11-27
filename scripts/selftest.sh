@@ -333,6 +333,13 @@ grep -q '^earlier line$' "$T/cr-err.log" && grep -q 'related set of 900 is over 
 out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh; echo "jt: --maxWorkers=1"')"; rc1=$?
 out2="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh; echo "Tests:       0 passed, 0 total"')"; rc2=$?
 [ "$rc1" = 1 ] && echo "$out" | grep -q '^- FAIL (no jest totals, learn R169)' && [ "$rc2" = 1 ] && echo "$out2" | grep -q '^Check: FAIL'; ok "check-receipt fails a jt.sh command with no jest totals or 0 tests (learn R169)" $?
+# Fail fast (owner 2026-11-27): the real-DB set starts only after every cheap command passed; a red stops the rest.
+rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh --rdb; echo \"Tests:       1 passed, 1 total\"; echo rdb >> $T/ff.log" "sleep 1; echo cheap >> $T/ff.log")"; rc=$?
+[ "$rc" = 0 ] && [ "$(tr "\n" " " < "$T/ff.log")" = "cheap rdb " ]; ok "check-receipt runs the real-DB set (jt.sh --rdb) only after the cheap commands" $?
+rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh --rdb; echo rdb >> $T/ff.log" 'exit 4' "sleep 1; echo later >> $T/ff.log")"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (exit 4): `exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast: an earlier command failed): `echo jt.sh --rdb' && echo "$out" | grep -q '^- NOT RUN (fail fast.*`sleep 1; echo later'; ok "check-receipt stops at the first red: no later cheap command and no real-DB set starts" $?
+rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 "echo jt.sh --rdb; echo rdb >> $T/ff.log" 'echo jt.sh; echo "jt: --maxWorkers=1"')"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (no jest totals'; ok "check-receipt --serial: a jt.sh run with no totals also stops the real-DB set" $?
 
 # 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
 mkdir -p "$T/bl/bin" "$T/bl/tmp"
@@ -531,6 +538,18 @@ rmdir "$T/locks4/.rdb-lock"
 idle 30; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane used within the idle time is not stopped" $?
 idle 15; grep -q -- '-P59641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :59641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
 kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
+# 8o own-prisma-client.sh (learn R189): refuses the main checkout, the shared-install worktree and a server/node_modules
+# that is a real folder without its marker; --check names a worktree that still reads the shared client
+if command -v cygpath >/dev/null 2>&1; then
+  op="$T/op"; mkdir -p "$op/server/prisma"; echo 'generator client {}' > "$op/server/prisma/schema.prisma"
+  ( cd "$op" && G init -q -b main && G add -A && G commit -q -m init && G worktree add -q -b wq "$op/.claude/worktrees/wq" ) >/dev/null 2>&1
+  mkdir -p "$op/.claude/worktrees/wq/server/node_modules"
+  opc() { ( cd "$1" && TEAM_SETUP_ENV="$T/none.env" TEAM_SHARED_INSTALL_WORKTREE="${2:-wshared}" TEAM_GATE_WORKTREE= bash "$CLAUDE_HOME/gate/own-prisma-client.sh" ${3:-} 2>&1 ); }
+  out="$(opc "$op")"; rc=$?; [ "$rc" = 2 ] && echo "$out" | grep -q 'refused: this is the main checkout'; ok "own-prisma-client refuses the main checkout" $?
+  out="$(opc "$op/.claude/worktrees/wq" wq)"; rc=$?; [ "$rc" = 2 ] && echo "$out" | grep -q 'shared-install or gate worktree'; ok "own-prisma-client refuses the shared-install worktree" $?
+  out="$(opc "$op/.claude/worktrees/wq")"; rc=$?; [ "$rc" = 2 ] && echo "$out" | grep -q 'is not a junction' && [ -d "$op/.claude/worktrees/wq/server/node_modules" ]; ok "own-prisma-client refuses a real node_modules without its marker and leaves it" $?
+  out="$(opc "$op/.claude/worktrees/wq" wshared --check)"; rc=$?; [ "$rc" = 1 ] && echo "$out" | grep -q '^SHARED:'; ok "own-prisma-client --check names a worktree without an own client" $?
+fi
 
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?

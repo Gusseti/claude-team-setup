@@ -41,7 +41,7 @@ try {
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(path.join(root, 'bin', 'gh.cmd'), '@exit /b 1\r\n');
   git(repo, 'push', '-u', 'origin', 'staging');
-  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode', 'wmergeonly', 'wresolved']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
+  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode', 'wmergeonly', 'wresolved', 'wownclient']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
   const sharedInstall = path.join(wt('wshared'), 'tests', 'node_modules', 'typescript'); // the shared install the script checks
   fs.mkdirSync(sharedInstall, { recursive: true });
   fs.writeFileSync(path.join(sharedInstall, 'keep.txt'), 'x');
@@ -54,6 +54,17 @@ try {
   fs.mkdirSync(shared);
   fs.writeFileSync(path.join(shared, 'pkg.txt'), 'x');
   fs.symlinkSync(shared, path.join(wt('wheld'), 'node_modules'), 'junction');
+  // learn R189: an own Prisma client is a real server/node_modules (marker file) with junctions into the shared install,
+  // at the top level and inside @prisma, and a copied @prisma/client: the links are unlinked, the shared files survive.
+  const own = path.join(wt('wownclient'), 'server', 'node_modules');
+  fs.mkdirSync(path.join(own, '@prisma', 'client'), { recursive: true });
+  fs.writeFileSync(path.join(own, '.own-prisma-client'), 'shared=x\n');
+  fs.writeFileSync(path.join(own, '@prisma', 'client', 'index.js'), 'x');
+  const sharedEngines = path.join(root, 'shared-engines');
+  fs.mkdirSync(sharedEngines);
+  fs.writeFileSync(path.join(sharedEngines, 'engine.txt'), 'x');
+  fs.symlinkSync(shared, path.join(own, 'pkg'), 'junction');
+  fs.symlinkSync(sharedEngines, path.join(own, '@prisma', 'engines'), 'junction');
   // learn R188: a branch whose only own commit is a clean merge of commits already in origin/staging counts as merged;
   // the same merge with a hand edit in it does not.
   for (const n of ['wmergeonly', 'wresolved']) { fs.writeFileSync(path.join(wt(n), `${n}.txt`), 'y\n'); git(wt(n), 'add', '.'); git(wt(n), 'commit', '-m', n); }
@@ -78,6 +89,7 @@ try {
   assert.match(out, /wcode tracked-changes/);
   assert.match(out, /WOULD REMOVE wmergeonly /, 'a merge-only branch whose merge is git\'s own counts as merged');
   assert.match(out, /wresolved unmerged/, 'a merge with a hand edit is unique work');
+  assert.match(out, /WOULD REMOVE wownclient /);
   assert.ok(!/wshared/.test(out.replace(/shared install[^\n]*/g, '')), 'the shared-install worktree is never a candidate');
   assert.ok(fs.existsSync(wt('wfree')), 'a dry run leaves every folder (the probe renames back)');
   assert.ok(!fs.existsSync(`${wt('wfree')}.probe`));
@@ -95,6 +107,8 @@ try {
   assert.ok(!fs.existsSync(`${wt('wfree')}.deleting`));
   assert.ok(!fs.existsSync(wt('wclaude')));
   assert.ok(!fs.existsSync(wt('wmergeonly')), 'the merge-only worktree is removed');
+  assert.ok(!fs.existsSync(wt('wownclient')), 'a worktree with an own Prisma client is removed (learn R189)');
+  assert.ok(fs.existsSync(path.join(root, 'shared-nm', 'pkg.txt')) && fs.existsSync(path.join(root, 'shared-engines', 'engine.txt')), 'the shared folders its junctions pointed at are intact');
   for (const kept of ['wlocked', 'wheld', 'wcode', 'wshared', 'wresolved']) assert.ok(fs.existsSync(path.join(wt(kept), 'code.txt')), `${kept} is left whole`);
   assert.ok(fs.existsSync(path.join(wt('wheld'), 'node_modules', 'pkg.txt')), 'the junction of the held worktree is still linked');
   assert.ok(fs.existsSync(path.join(sharedInstall, 'keep.txt')), 'the shared install is intact');

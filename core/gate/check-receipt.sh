@@ -16,6 +16,11 @@
 # printed as one block when the command ends (a start line first), so two commands never interleave line by line.
 # --serial runs the commands one after the other in the given order, as before (for commands that write the same
 # files in the worktree, such as two tools sharing one cache).
+# Fail fast (owner 2026-11-27): the call runs in two phases. Phase 1 holds every command that is not a `jt.sh --rdb`
+# run: type checks, lint, meta guards and the ratchet lane (jt.sh without --rdb). Phase 2, the real-DB set (every
+# `jt.sh --rdb` command), starts only when all of phase 1 passed. Once any command has failed, no further command
+# starts (receipt line "NOT RUN (fail fast ...)"); commands already running end on their own. --serial keeps the
+# given order inside each phase. So name the cheap checks and the real-DB set as separate commands.
 # The script does not pick the commands: the caller names the proof suites and type checks (orchestrate.md, step 4).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
@@ -61,25 +66,43 @@ fi
 
 run="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
+# no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
+no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
 # run_one <index> <command>: runs one command, keeps its output and exit code, prints it as one block when it ends.
+# Fail fast (owner 2026-11-27): once a command of the call has failed, a command that has not started yet does not
+# start (its exit code is "skip"); a command already running ends on its own.
 run_one() {
   local s=$SECONDS rc
+  if [ -e "$run/failed" ]; then
+    echo skip > "$run/$1.rc"; echo "check-receipt: [$1] not started (an earlier command failed): $2" >&2; return
+  fi
   echo "check-receipt: [$1] started: $2" >&2
   bash -c "$2" > "$run/$1.out" 2>&1; rc=$?
   echo "$rc" > "$run/$1.rc"
+  case "$rc:$2" in 0:*jt.sh*) no_totals "$run/$1.out" && : > "$run/failed" ;; 0:*) ;; *) : > "$run/failed" ;; esac
   until mkdir "$run/print.lock" 2>/dev/null; do sleep 0.2; done
   { echo "check-receipt: [$1] ended, exit $rc, $((SECONDS-s)) s: $2"; cat "$run/$1.out"; } >&2
   rmdir "$run/print.lock"
 }
-cmds=("$@")
-if [ -n "$serial" ]; then
-  for i in "${!cmds[@]}"; do run_one "$i" "${cmds[$i]}"; done
-else
-  ( for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
-  for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*) run_one "$i" "${cmds[$i]}" & ;; esac; done
-  ( for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
+# lanes <index>...: runs the given commands, in the three parallel lanes or (--serial) one after the other.
+lanes() {
+  local i
+  if [ -n "$serial" ]; then
+    for i in "$@"; do run_one "$i" "${cmds[$i]}"; done
+    return
+  fi
+  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
+  for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*) run_one "$i" "${cmds[$i]}" & ;; esac; done
+  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
   wait
-fi
+}
+cmds=("$@")
+# Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
+# --rdb), then the real-DB set (every jt.sh --rdb command), which starts only when the whole first phase passed.
+cheap=(); rdb=()
+for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i") ;; *) cheap+=("$i") ;; esac; done
+lanes "${cheap[@]}"
+lanes "${rdb[@]}"
 
 # The receipt keeps the order the caller gave.
 lines=""; failed=""; allout=""
@@ -92,9 +115,9 @@ for i in "${!cmds[@]}"; do
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -v '^[[:space:]]*$' | tail -1)"
   allout="$allout$clean"$'\n'
-  if [ "$rc" = 0 ]; then res="PASS"; else res="FAIL (exit $rc)"; failed=1; fi
+  if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   case "$c" in *jt.sh*)
-    if [ "$rc" = 0 ] && ! printf '%s\n' "$clean" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
+    if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then
       res="FAIL (no jest totals, learn R169)"; failed=1
     fi ;;
   esac

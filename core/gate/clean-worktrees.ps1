@@ -124,6 +124,14 @@ foreach ($e in $entries) {
     if (Test-Path -LiteralPath $p) {
       $it = Get-Item -LiteralPath $p -Force
       if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($p, $false) }
+      elseif (Test-Path -LiteralPath (Join-Path $p '.own-prisma-client')) {
+        # An own Prisma client (own-prisma-client.sh, learn R189): a real node_modules whose entries, and the entries of
+        # its real scope folders, are junctions into the shared install. Unlink those links only (non-recursive).
+        $levels = @($p) + @(Get-ChildItem -LiteralPath $p -Directory -Force -Filter '@*' | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $_.FullName })
+        foreach ($lv in $levels) {
+          Get-ChildItem -LiteralPath $lv -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { [IO.Directory]::Delete($_.FullName, $false) }
+        }
+      }
     }
   }
   # self-links (a symlink inside this worktree pointing at a folder inside the same worktree) are safe to unlink
