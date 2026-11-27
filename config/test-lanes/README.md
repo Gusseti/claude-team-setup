@@ -42,7 +42,7 @@ Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ Comma
 
 or with `start-lanes-detached.ps1` here (all four lanes; `-Scripts` names other start scripts), or from a start-up task of the machine. On Linux and macOS use `setsid` or a service manager. `rdb-lock` names a lane that does not answer, and says so when no lane answers at all.
 
-Prove each lane after a start or a version change with one small real-database suite per lane (`RDB_FORCE_LANE=<X> bash ~/.claude/gate/jt.sh --rdb <file>`), run from a worktree on the shared install that is current with the integration branch, never from the main checkout: it can be far behind, and old test files there gave false findings (learn R184; `jt.sh` warns when it runs in the main checkout).
+A version change (a new MySQL release on the lanes) is done only after the full real-database folder set, or a gate run, passes on the new version; until then the old version stays the fallback (learn R185: the move to 9.7.4 was proven with two suites, and the next release gate found 9 reds from it, because 9.7.4 defaults `explain_format` to TREE and has no built-in `MD5()`). Prove each lane after a plain start with one small real-database suite per lane (`RDB_FORCE_LANE=<X> bash ~/.claude/gate/jt.sh --rdb <file>`), run from a worktree on the shared install that is current with the integration branch, never from the main checkout: it can be far behind, and old test files there gave false findings (learn R184; `jt.sh` warns when it runs in the main checkout).
 
 ## Settings that matter
 

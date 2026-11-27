@@ -363,6 +363,7 @@ Open for the weekly review from the same steps: R172, R174, R176 (`proposals-ope
 |---|---|---|---|---|
 | R183 | Master 2026-11-27 (client regenerate at about 07:24Z) | `regen-prisma-clients.sh --check` compared the schema copy byte for byte; prisma generate reformats that copy and the integration schema is not formatted, so both clients read STALE right after a good regenerate (equal under `diff -w`). The compare now ignores spaces and tabs on both sides. | `core/gate/regen-prisma-clients.sh` | `(learn R183)` |
 | R184 | Master 2026-11-27 (lanes 9.7.4 step 3) | Two false findings (a stale client, a performance_schema need) came from proof runs in the main checkout, 606 commits behind the integration branch. `jt.sh` now warns when it runs in the main checkout (`TEAM_REPO`), and the lane README says to prove lanes from a worktree on the shared install. | `core/gate/jt.sh`, `config/test-lanes/README.md` | `(learn R184)` |
+| R185 | Master 2026-11-27 (v1.15.0 gate on 50ac76457, 9 of 14 reds) | The lane move to 9.7.4 was proven with two stock-events suites; the release gate then found reds from the move: 9.7.4 defaults `@@explain_format` to TREE (plain EXPLAIN returns one text column) and has no built-in `MD5()` (error 1305). A lane version change now counts as done only after the full real-database folder set or a gate run passes on the new version; the lanes keep the server default `explain_format` (production parity). | `config/test-lanes/README.md` | `(learn R185)` |
 
 ## Applied before this repository tracked proposals (2026-11-24)
 
