@@ -392,6 +392,7 @@ for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; d
 [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 printf "%s" "$FAKE_JSON" > "$f"
 if [ -n "${FAKE_HANG:-}" ]; then sleep "$FAKE_HANG"; fi
+exit "${FAKE_RC:-0}"
 EOF
 chmod +x "$T/jtbin/npx"
 jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
@@ -473,6 +474,11 @@ out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; rc=$?; wait "$jpid"
 [ "$rc" = 0 ] && echo "$out" | grep -q '^jt: (joined an identical run)$' && echo "$out" | grep -q '^Tests:' && grep -q '^Tests:' "$T/jt.first" && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 1 ]; ok "jt.sh: a second identical no-cache run joins the first, and the runner starts once" $?
 out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; n2="$(wc -l < "$T/jt.count" | tr -d ' ')"; out2="$(jtd a.test.js)"
 ! echo "$out" | grep -q 'cached\|joined' && [ "$n2" = 2 ] && echo "$out2" | grep -q '^jt: (cached ' && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 2 ]; ok "jt.sh: a no-cache run does not read the stored result, and stores its own for later cached runs" $?
+# A failing run is never stored (learn R187): the identical rerun of a flaky suite runs again instead of getting the FAIL back.
+jfail='{"numTotalTestSuites":1,"numPassedTestSuites":0,"numFailedTestSuites":1,"numPendingTestSuites":0,"numTotalTests":1,"numPassedTests":0,"numFailedTests":1,"numPendingTests":0,"numTodoTests":0,"testResults":[]}'
+jtf() { ( cd "$T/cr" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$bport" TESTDECK_REQUESTER=selftest TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jfail" FAKE_RC=1 FAKE_COUNT="$T/jt.count" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
+c0="$(wc -l < "$T/jt.count" | tr -d ' ')"; jtf b.test.js >/dev/null; out="$(jtf b.test.js)"; rc=$?
+[ "$rc" != 0 ] && ! echo "$out" | grep -qE 'cached|joined' && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = $((c0 + 2)) ]; ok "jt.sh: a failing run is not stored, so its identical rerun runs again" $?
 kill "$bpid" 2>/dev/null
 
 # 8l jt.sh (learn G47): a runner that stays alive after it wrote its result is stopped, and the run keeps its own result

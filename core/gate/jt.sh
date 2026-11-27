@@ -87,9 +87,11 @@ fi
 JT_NESTED="${GATE_EXCL_HELD:-}${JT_SLOT_HELD:-}"
 [ -z "$JT_NESTED" ] && { JT_CACHE_KEY=""; JT_CACHE_MARK=""; }
 # _jt_store [exit code] [summary file]: stores the result under the cache key (without arguments it only gives up the
-# claim), then gives up the claim of a no-cache run. A no-op without a key.
+# claim), then gives up the claim of a no-cache run. A no-op without a key. Only a passing run is stored (learn R187:
+# a flaky suite's rerun got the stored FAIL back in 3 s, so a rerun only worked with TESTDECK_NO_CACHE=1).
 _jt_store() {
-  [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY" "$@"
+  if [ "${1:-}" = 0 ]; then [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY" "$@"
+  else [ -n "${JT_CACHE_KEY:-}" ] && td_cache_store "$JT_CACHE_KEY"; fi
   [ -n "${JT_CACHE_MARK:-}" ] && td_cache_store "$JT_CACHE_MARK"
   return 0
 }

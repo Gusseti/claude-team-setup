@@ -41,7 +41,7 @@ try {
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(path.join(root, 'bin', 'gh.cmd'), '@exit /b 1\r\n');
   git(repo, 'push', '-u', 'origin', 'staging');
-  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
+  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode', 'wmergeonly', 'wresolved']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
   const sharedInstall = path.join(wt('wshared'), 'tests', 'node_modules', 'typescript'); // the shared install the script checks
   fs.mkdirSync(sharedInstall, { recursive: true });
   fs.writeFileSync(path.join(sharedInstall, 'keep.txt'), 'x');
@@ -54,6 +54,18 @@ try {
   fs.mkdirSync(shared);
   fs.writeFileSync(path.join(shared, 'pkg.txt'), 'x');
   fs.symlinkSync(shared, path.join(wt('wheld'), 'node_modules'), 'junction');
+  // learn R188: a branch whose only own commit is a clean merge of commits already in origin/staging counts as merged;
+  // the same merge with a hand edit in it does not.
+  for (const n of ['wmergeonly', 'wresolved']) { fs.writeFileSync(path.join(wt(n), `${n}.txt`), 'y\n'); git(wt(n), 'add', '.'); git(wt(n), 'commit', '-m', n); }
+  git(wt('wmergeonly'), 'push', 'origin', 'b-wmergeonly'); // origin/b-wmergeonly then lags the local sync merge (local-ahead path)
+  git(repo, 'merge', '--no-ff', '-m', 'm1', 'b-wmergeonly');
+  git(repo, 'merge', '--no-ff', '-m', 'm2', 'b-wresolved');
+  fs.writeFileSync(path.join(repo, 'later.txt'), 'z\n'); git(repo, 'add', 'later.txt'); git(repo, 'commit', '-m', 'later');
+  git(repo, 'push', 'origin', 'staging');
+  git(repo, 'fetch', 'origin');
+  git(wt('wmergeonly'), 'merge', '--no-ff', '-m', 'sync', 'origin/staging');
+  git(wt('wresolved'), 'merge', '--no-ff', '--no-commit', 'origin/staging');
+  fs.writeFileSync(path.join(wt('wresolved'), 'later.txt'), 'hand\n'); git(wt('wresolved'), 'add', 'later.txt'); git(wt('wresolved'), 'commit', '-m', 'sync with a hand edit');
   held = spawn('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 300'], { cwd: wt('wheld'), stdio: 'ignore' });
 
   // Dry run: free and CLAUDE.md-only worktrees would go; locked, held and code-dirty ones are skipped.
@@ -62,8 +74,10 @@ try {
   assert.match(out, /WOULD REMOVE wclaude .*ignoring tracked edits: .*CLAUDE\.md/);
   assert.match(out, /WOULD REMOVE wclaude .*ignoring tracked edits: .*\.claude\/settings\.json/);
   assert.match(out, /wlocked SKIPPED \(locked\)/);
-  assert.match(out, /wheld SKIPPED \(live session cwd\)/);
+  assert.match(out, /wheld SKIPPED \(held: a live session cwd or an open handle/);
   assert.match(out, /wcode tracked-changes/);
+  assert.match(out, /WOULD REMOVE wmergeonly /, 'a merge-only branch whose merge is git\'s own counts as merged');
+  assert.match(out, /wresolved unmerged/, 'a merge with a hand edit is unique work');
   assert.ok(!/wshared/.test(out.replace(/shared install[^\n]*/g, '')), 'the shared-install worktree is never a candidate');
   assert.ok(fs.existsSync(wt('wfree')), 'a dry run leaves every folder (the probe renames back)');
   assert.ok(!fs.existsSync(`${wt('wfree')}.probe`));
@@ -80,11 +94,12 @@ try {
   assert.ok(!fs.existsSync(wt('wfree')));
   assert.ok(!fs.existsSync(`${wt('wfree')}.deleting`));
   assert.ok(!fs.existsSync(wt('wclaude')));
-  for (const kept of ['wlocked', 'wheld', 'wcode', 'wshared']) assert.ok(fs.existsSync(path.join(wt(kept), 'code.txt')), `${kept} is left whole`);
+  assert.ok(!fs.existsSync(wt('wmergeonly')), 'the merge-only worktree is removed');
+  for (const kept of ['wlocked', 'wheld', 'wcode', 'wshared', 'wresolved']) assert.ok(fs.existsSync(path.join(wt(kept), 'code.txt')), `${kept} is left whole`);
   assert.ok(fs.existsSync(path.join(wt('wheld'), 'node_modules', 'pkg.txt')), 'the junction of the held worktree is still linked');
   assert.ok(fs.existsSync(path.join(sharedInstall, 'keep.txt')), 'the shared install is intact');
   assert.match(out, /wlocked SKIPPED \(locked\)/);
-  assert.match(out, /wheld SKIPPED \(live session cwd\)/);
+  assert.match(out, /wheld SKIPPED \(held: a live session cwd or an open handle/);
   console.log('clean-worktrees selftest: ok');
 } finally {
   if (held) held.kill();

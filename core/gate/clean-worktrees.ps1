@@ -6,7 +6,7 @@
 # (non-recursive), refuse if any reparse point is left, check the shared install, delete folder, prune, delete local branch.
 # NEVER use `git worktree remove`: it follows the junctions and wipes the shared install.
 # Skipped, never half-removed (#2914): a worktree git reports as locked ("SKIPPED (locked)") and one whose folder a live
-# process holds, e.g. a session with its cwd there ("SKIPPED (live session cwd)"). The held check is a rename probe done
+# process holds, e.g. a session with its cwd there ("SKIPPED (held: a live session cwd or an open handle; for a finished thread, archive it in the app and retry)"). The held check is a rename probe done
 # BEFORE anything is changed (dry run included); with -Apply the folder is first renamed to <name>.deleting, which is the
 # all-or-nothing step: no junction is unlinked and no file deleted unless that rename worked.
 # Tracked edits to CLAUDE.md and .claude/settings.json (the owner keeps local edits there) do not count as dirty; they
@@ -45,6 +45,22 @@ if ($cur.path) { $entries += [pscustomobject]$cur }
 
 # Move a folder; $false when something holds it (a process cwd, an open handle without delete sharing).
 function Move-Folder([string]$From, [string]$To) { try { [IO.Directory]::Move($From, $To); return $true } catch { return $false } }
+# learn R188: $true when every commit of <commit> that origin/<ib> lacks is a two-parent merge whose parents are both in
+# origin/<ib> and whose tree is git's own automatic merge (no hand resolution): such a branch holds nothing unique
+# (B409: a "sync with staging" merge read as unmerged, then as local-ahead-of-remote).
+function Test-OnlyCleanMerges([string]$Commit) {
+  if (@(git rev-list --no-merges "origin/$ib..$Commit" 2>$null).Count -ne 0) { return $false }
+  $mrg = @(git rev-list --merges "origin/$ib..$Commit" 2>$null)
+  if ($mrg.Count -eq 0) { return $false }
+  foreach ($m in $mrg) {
+    $par = @(((git rev-list --parents -n 1 $m) -split ' ') | Select-Object -Skip 1)
+    if ($par.Count -ne 2) { return $false }
+    foreach ($p in $par) { git merge-base --is-ancestor $p origin/$ib 2>$null; if ($LASTEXITCODE -ne 0) { return $false } }
+    $auto = @(git merge-tree --write-tree @par 2>$null)[0]
+    if ($LASTEXITCODE -ne 0 -or $auto -ne (git rev-parse "$m^{tree}")) { return $false }
+  }
+  return $true
+}
 $ignoredTracked = @('CLAUDE.md', '.claude/settings.json')
 $removed = 0; $skipped = @()
 foreach ($e in $entries) {
@@ -65,6 +81,7 @@ foreach ($e in $entries) {
     if ($cnt -and [int]$cnt -ge 1) { $merged = $true }
   }
   if (-not $merged) { git merge-base --is-ancestor $e.head origin/$ib 2>$null; if ($LASTEXITCODE -eq 0) { $merged = $true } }
+  if (-not $merged -and $e.head -and (Test-OnlyCleanMerges $e.head)) { $merged = $true }
   if (-not $merged -and $IncludePushed -and $branch) {
     # no PR needed: the work is safe on origin when the local branch equals origin/<branch>
     $r = & cmd /c "git rev-parse --verify -q origin/$branch 2>nul"
@@ -76,7 +93,7 @@ foreach ($e in $entries) {
     $local = git rev-parse $branch
     if ($remote -and $remote -ne $local) {
       git merge-base --is-ancestor $local origin/$ib 2>$null
-      if ($LASTEXITCODE -ne 0) { $skipped += "$name local-ahead-of-remote ($branch)"; continue }
+      if ($LASTEXITCODE -ne 0 -and -not (Test-OnlyCleanMerges $local)) { $skipped += "$name local-ahead-of-remote ($branch)"; continue }
     }
   }
   # shortcut: a rename probe sees what makes Windows refuse to delete the folder (a process cwd, a handle without delete
@@ -84,14 +101,14 @@ foreach ($e in $entries) {
   # needed, upgrade to a handle scan only if a false "free" is ever seen.
   $probe = "$($e.path).probe"
   if (-not $Apply) {
-    if (-not (Move-Folder $e.path $probe)) { $skipped += "$name SKIPPED (live session cwd)"; continue }
+    if (-not (Move-Folder $e.path $probe)) { $skipped += "$name SKIPPED (held: a live session cwd or an open handle; for a finished thread, archive it in the app and retry)"; continue }
     if (-not (Move-Folder $probe $e.path)) { throw "PROBE RENAME-BACK FAILED: $probe must be renamed to $($e.path) by hand. STOP" }
     "WOULD REMOVE $name ($branch)$ign"; $removed++; continue
   }
   # All-or-nothing: move the whole folder aside first. When that fails nothing was touched; afterwards no process holds it.
   $work = "$($e.path).deleting"
   if (Test-Path -LiteralPath $work) { $skipped += "$name still-exists ($work)"; continue }
-  if (-not (Move-Folder $e.path $work)) { $skipped += "$name SKIPPED (live session cwd)"; continue }
+  if (-not (Move-Folder $e.path $work)) { $skipped += "$name SKIPPED (held: a live session cwd or an open handle; for a finished thread, archive it in the app and retry)"; continue }
   foreach ($sub in @('.claude\agent-memory', '.claude\reports')) {
     $src = Join-Path $work $sub
     if (Test-Path $src) {
