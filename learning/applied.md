@@ -345,6 +345,18 @@ Open for the weekly review from the same steps: R172, R174, R176 (`proposals-ope
 | R178 | Master, 2026-11-26 (B403 blocked about 10 min) | The four test MySQL lanes died at about 22:40Z with a Master session restart: they had been started with nohup from its shell tool. rdb-lock now says in one line when a run falls back to a lane A that is down too (no lane answers), and the lanes README says to start the servers outside every agent session (PowerShell Win32_Process Create, a start-up task, setsid). The line for a waiting run that names down lanes was there already (G48). | `rdb-lock-lanes4.sh`, `config/test-lanes/README.md`, selftest | `learn(r178)` |
 | G64 | B405 (parked list, low, reproduced) | check-receipt.sh copied the related-tests output with tee /dev/stderr, which reopens stderr and emptied a log file the caller appended stderr to. The output is now captured and then printed to stderr. Red on the old script: the earlier line of the log was gone. | `check-receipt.sh`, selftest | `fix(g64)` |
 
+## Applied on 2026-11-27, twenty-ninth round (owner answers in the setup thread, question dialogs)
+
+| # | From | What | Where | Commit |
+|---|---|---|---|---|
+| R172 | B373 | A broad `ps` and kill at about 12:40Z may have ended jest runs of other threads (1 batch, dispatch ledger 13:51Z). Add: "End only a process your own command started, by its process id; never by name or by a process-list filter. Another thread's run is not yours to stop." | `core/rules/CLAUDE.md` (Worktree) | `owner(2026-11-27)` |
+| R174 | B375 | B375 changed the jest transformer; its check ran the related files only (239 test files of about 3,100), one suite no longer loaded, the full gate went red and a second PR followed (#3268). A PR that changes the test transformer, the test runner config or a global setup file runs every test file once (full suite, or a load-only pass) before the merge, outside the related-files cap. | `orchestrate.md` step 4 | `owner(2026-11-27)` |
+| R176 | B380 | The Master sat in one owner dialog from 07:38Z to 12:05Z: the B380 report of 07:56Z was read at 12:11Z, the shared install refresh waited and no batch was launched. While a batch runs, a question that blocks no running batch is written as the end of the turn (or sent after the open reports are handled) instead of a dialog that holds the Master. | `SKILL.md` (report `owner`) | `owner(2026-11-27)` |
+| R179 | owner 2026-11-27 (speed: batches spend 140 to 420 agent turns per issue) | Up to 3 small issues share one batch and PR (each about 50 changed lines or fewer, none risk: critical, risk: migration or type: security); a feature issue stays alone. | `briefs.md` | `owner(2026-11-27)` |
+| R180 | owner 2026-11-27 (speed) | A commit after the last verdict that changes only comments, docs, release notes or test files and passes its check gets a No-review text-only or test-only comment instead of a delta review. Terra is not started any more (machine file terra-status.txt; the project overlay line is the Master's PR). | `orchestrate.md` (Reviews) | `owner(2026-11-27)` |
+| R181 | owner 2026-11-27 (speed: 12 to 55 jest runs per batch, B375 142) | The ratchet lane runs once per PR in the full check, in a delta check only when a ratchet, golden or meta file changed; an unchanged command is not rerun; TESTDECK_NO_CACHE=1 needs a reason in the PR body. | `orchestrate.md` step 4 | `owner(2026-11-27)` |
+| Sweep score | weekly review 2026-11-26 (owner 2026-11-27) | A sweep row scores k tokens per item fixed, not per closed issue. | `learn.md` step 5 | `owner(2026-11-27)` |
+
 ## Applied before this repository tracked proposals (2026-11-24)
 
 Tools built on 2026-11-24 (owner: "build the tools"); details in `core/gate/README.md`, "Master tools":

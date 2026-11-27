@@ -15,6 +15,7 @@ You score batch `<id>` for the learning ledger and propose at most 3 rule change
 5. Append ONE line to `.claude/reports/learning-ledger.md` in the project checkout (`TEAM_REPO` in `~/.claude/gate/team-setup.env`):
    `| <UTC date> | <id> | <model> | <issues closed>/<issues> | <PRs> | <minutes> | <test+queue min> | <owner wait min> | <tokens k> | <tokens k per closed issue> | <test runs> | <escapes> | <mistakes, short> |`
    Count the cells before you append: 13, no more, no fewer (a `|` inside a cell splits it; write it as `/`) (learn R165).
+   For a sweep (`S<n>`) the tokens cell is k per item fixed, because its rolling nits issue never closes (weekly review 2026-11-26).
 6. **Process patterns (the main job).** Look past the numbers for work that took an expensive path when a cheaper one existed. Check at least:
    - Handoff waste: items the batch had loaded context for (nits, follow-ups, review points) but sent to an issue or a later thread instead of fixing. A sweep closing under half its issues is a signal.
    - Churn: an item moved between issues more than once, or an issue sent to 3 or more batches (`grep -c "#<n>" dispatch-ledger.md`).
