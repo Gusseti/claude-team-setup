@@ -116,7 +116,9 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
   echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD --ran-list <$nran files>" >&2
   rcap="${TEAM_RELATED_TESTS_CAP:-300}"
-  rout="$(set -o pipefail; TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1 | tee /dev/stderr)"; rrc=$?
+  # Captured first, then copied to stderr: tee /dev/stderr reopens stderr and empties a log file it is redirected to.
+  rout="$(TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1)"; rrc=$?
+  printf '%s\n' "$rout" >&2
   rm -f "$ranf"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
