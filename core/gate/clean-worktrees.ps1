@@ -11,7 +11,10 @@
 # all-or-nothing step: no junction is unlinked and no file deleted unless that rename worked.
 # Tracked edits to CLAUDE.md and .claude/settings.json (the owner keeps local edits there) do not count as dirty; they
 # are listed as "ignoring tracked edits" so nothing is hidden.
-param([switch]$Apply, [switch]$IncludePushed, [string[]]$Names = @(), [string[]]$Keep = @())
+# -Unmerged (owner decision 223) removes the NAMED worktrees whether or not they are merged or clean: it needs -Names,
+# refuses the shared-install and gate worktrees, and keeps the locked, held, rename-first and junction-unlink steps.
+# Save what matters first. Every removal also deletes the worktree's local branch and prints its last commit.
+param([switch]$Apply, [switch]$IncludePushed, [switch]$Unmerged, [string[]]$Names = @(), [string[]]$Keep = @())
 $ErrorActionPreference = 'Stop'
 # Config: the TEAM_* keys come from the environment (clean-worktrees.sh exports them) or, when run directly, from team-setup.env (plain values only).
 $envFile = if ($env:TEAM_SETUP_ENV) { $env:TEAM_SETUP_ENV } else { Join-Path $PSScriptRoot 'team-setup.env' }
@@ -28,6 +31,11 @@ Set-Location $repo
 $ghRepo = (git remote get-url origin) -replace '.*github.com[:/]', '' -replace '\.git$', ''
 $wtRoot = if ($env:TEAM_WORKTREES_DIR) { $env:TEAM_WORKTREES_DIR.Replace('/', '\') } else { Join-Path $repo '.claude\worktrees' }
 $protected = @($sharedWt, $env:TEAM_GATE_WORKTREE | Where-Object { $_ }) + $Keep
+if ($Unmerged) {
+  if ($Names.Count -eq 0) { throw 'refused: -Unmerged removes only named worktrees; pass -Names' }
+  $bad = @($Names | Where-Object { $protected -contains $_ })
+  if ($bad.Count -gt 0) { throw "refused: -Unmerged never removes the shared-install or gate worktree: $($bad -join ', ')" }
+}
 $shared = Join-Path $wtRoot "$sharedWt\tests\node_modules\typescript"
 if (-not (Test-Path $shared)) { throw "shared install check failed before start: $shared" }
 git fetch -q origin
@@ -70,11 +78,16 @@ foreach ($e in $entries) {
   if ($Names.Count -gt 0 -and $Names -notcontains $name) { continue }
   if (-not (Test-Path $e.path)) { git worktree prune; continue }
   if ($e.locked) { $skipped += "$name SKIPPED (locked)"; continue }
+  $branch = if ($e.branch) { $e.branch -replace '^refs/heads/', '' } else { '' }
+  if ($Unmerged) {
+    # Named on purpose (owner decision 223): no merged or clean check; what is thrown away is printed.
+    $nt = @(git -C $e.path status --porcelain 2>$null | Where-Object { $_ -notmatch '^\?\?' }).Count
+    $ign = " [unmerged mode: $nt tracked change(s) discarded, head $(git rev-parse --short $e.head)]"
+  } else {
   $tracked = @(git -C $e.path status --porcelain 2>$null | Where-Object { $_ -notmatch '^\?\?' })
   $real = @($tracked | Where-Object { $ignoredTracked -notcontains $_.Substring(3).Trim().Trim('"') })
   if ($real.Count -gt 0) { $skipped += "$name tracked-changes"; continue }
   $ign = if ($tracked.Count -gt 0) { ' [ignoring tracked edits: ' + (($tracked | ForEach-Object { $_.Substring(3).Trim().Trim('"') }) -join ', ') + ']' } else { '' }
-  $branch = if ($e.branch) { $e.branch -replace '^refs/heads/', '' } else { '' }
   $merged = $false
   if ($branch) {
     $cnt = gh pr list --repo $ghRepo --head $branch --state merged --json number --jq 'length' 2>$null
@@ -95,6 +108,7 @@ foreach ($e in $entries) {
       git merge-base --is-ancestor $local origin/$ib 2>$null
       if ($LASTEXITCODE -ne 0 -and -not (Test-OnlyCleanMerges $local)) { $skipped += "$name local-ahead-of-remote ($branch)"; continue }
     }
+  }
   }
   # shortcut: a rename probe sees what makes Windows refuse to delete the folder (a process cwd, a handle without delete
   # sharing) but not a handle opened with FILE_SHARE_DELETE, which does not block a delete either; no process listing is
@@ -145,9 +159,15 @@ foreach ($e in $entries) {
   try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop } catch { $skipped += "$name PARTLY DELETED, finish by hand: $work"; continue }
   if (Test-Path -LiteralPath $work) { $skipped += "$name still-exists ($work)"; continue }
   git worktree prune
-  if ($branch) { git branch -D $branch 2>$null | Out-Null }
+  # The local branch goes too (owner decision 223: 168 local branches had piled up); its last commit stays in the line.
+  $bnote = ''
+  if ($branch) {
+    $bsha = git rev-parse --short $branch 2>$null
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; git branch -D $branch 2>$null | Out-Null; $brc = $LASTEXITCODE; $ErrorActionPreference = $eap
+    $bnote = if ($brc -eq 0) { " (local branch $branch deleted, was $bsha)" } else { " (local branch $branch NOT deleted)" }
+  }
   if (-not (Test-Path $shared)) { throw "SHARED INSTALL MISSING after deleting ${name}: STOP" }
-  "REMOVED $name$ign"
+  "REMOVED $name$bnote$ign"
   $removed++
 }
 "removed/would-remove: $removed"; "skipped: $($skipped.Count)"; $skipped | ForEach-Object { "  $_" }

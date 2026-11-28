@@ -16,7 +16,7 @@ const origin = path.join(root, 'origin.git');
 const repo = path.join(root, 'repo');
 const wt = (name) => path.join(repo, '.claude', 'worktrees', name);
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', ...args], { cwd, stdio: 'pipe' }).toString();
-const run = (apply, from) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...(apply ? ['-Apply'] : [])], {
+const run = (apply, from, extra = []) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...(apply ? ['-Apply'] : []), ...extra], {
   cwd: from || repo,
   stdio: 'pipe',
   // No machine file: the keys come from the environment. A stand-in gh keeps the run offline.
@@ -41,7 +41,7 @@ try {
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(path.join(root, 'bin', 'gh.cmd'), '@exit /b 1\r\n');
   git(repo, 'push', '-u', 'origin', 'staging');
-  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode', 'wmergeonly', 'wresolved', 'wownclient']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
+  for (const n of ['wshared', 'wfree', 'wlocked', 'wheld', 'wclaude', 'wcode', 'wmergeonly', 'wresolved', 'wownclient', 'wunm']) git(repo, 'worktree', 'add', '-b', `b-${n}`, wt(n));
   const sharedInstall = path.join(wt('wshared'), 'tests', 'node_modules', 'typescript'); // the shared install the script checks
   fs.mkdirSync(sharedInstall, { recursive: true });
   fs.writeFileSync(path.join(sharedInstall, 'keep.txt'), 'x');
@@ -77,6 +77,13 @@ try {
   git(wt('wmergeonly'), 'merge', '--no-ff', '-m', 'sync', 'origin/staging');
   git(wt('wresolved'), 'merge', '--no-ff', '--no-commit', 'origin/staging');
   fs.writeFileSync(path.join(wt('wresolved'), 'later.txt'), 'hand\n'); git(wt('wresolved'), 'add', 'later.txt'); git(wt('wresolved'), 'commit', '-m', 'sync with a hand edit');
+  // Owner decision 223: an unmerged worktree with a tracked change and a node_modules junction, for -Unmerged.
+  fs.writeFileSync(path.join(wt('wunm'), 'unm.txt'), 'u\n'); git(wt('wunm'), 'add', '.'); git(wt('wunm'), 'commit', '-m', 'unmerged work');
+  fs.writeFileSync(path.join(wt('wunm'), 'code.txt'), 'dirty\n');
+  const sharedUnm = path.join(root, 'shared-unm');
+  fs.mkdirSync(sharedUnm);
+  fs.writeFileSync(path.join(sharedUnm, 'pkg.txt'), 'x');
+  fs.symlinkSync(sharedUnm, path.join(wt('wunm'), 'node_modules'), 'junction');
   held = spawn('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 300'], { cwd: wt('wheld'), stdio: 'ignore' });
 
   // Dry run: free and CLAUDE.md-only worktrees would go; locked, held and code-dirty ones are skipped.
@@ -101,7 +108,9 @@ try {
 
   // Apply: removed ones are gone whole; skipped ones keep every file and the junction.
   out = run(true);
-  assert.match(out, /^REMOVED wfree\s*$/m);
+  assert.match(out, /^REMOVED wfree \(local branch b-wfree deleted, was [0-9a-f]+\)\s*$/m, 'a removal deletes the local branch and says so');
+  assert.strictEqual(git(repo, 'branch', '--list', 'b-wfree').trim(), '');
+  assert.match(out, /wunm tracked-changes/, 'without -Unmerged a dirty unmerged worktree stays');
   assert.match(out, /^REMOVED wclaude /m);
   assert.ok(!fs.existsSync(wt('wfree')));
   assert.ok(!fs.existsSync(`${wt('wfree')}.deleting`));
@@ -114,11 +123,26 @@ try {
   assert.ok(fs.existsSync(path.join(sharedInstall, 'keep.txt')), 'the shared install is intact');
   assert.match(out, /wlocked SKIPPED \(locked\)/);
   assert.match(out, /wheld SKIPPED \(held: a live session cwd or an open handle/);
+  // Owner decision 223: -Unmerged needs names, never takes the shared-install worktree, removes a named unmerged and dirty
+  // worktree junction-safe (the junction target survives) with its local branch, and still skips a held one.
+  assert.throws(() => run(true, null, ['-Unmerged']), /refused: -Unmerged removes only named worktrees/);
+  assert.throws(() => run(true, null, ['-Unmerged', '-Names', 'wshared']), /refused: -Unmerged never removes the shared-install or gate worktree: wshared/);
+  out = run(false, null, ['-Unmerged', '-Names', 'wunm']);
+  assert.match(out, /WOULD REMOVE wunm \(b-wunm\) \[unmerged mode: 1 tracked change\(s\) discarded, head [0-9a-f]+\]/);
+  assert.ok(fs.existsSync(path.join(wt('wunm'), 'code.txt')), 'the dry run leaves it');
+  out = run(true, null, ['-Unmerged', '-Names', 'wunm,wheld']);
+  assert.match(out, /^REMOVED wunm \(local branch b-wunm deleted, was [0-9a-f]+\) \[unmerged mode/m);
+  assert.ok(!fs.existsSync(wt('wunm')), 'the unmerged worktree is gone');
+  assert.ok(fs.existsSync(path.join(sharedUnm, 'pkg.txt')), 'the folder its node_modules junction pointed at is intact');
+  assert.strictEqual(git(repo, 'branch', '--list', 'b-wunm').trim(), '', 'its local branch is deleted');
+  assert.match(out, /wheld SKIPPED \(held: a live session cwd or an open handle/);
+  assert.ok(fs.existsSync(path.join(wt('wheld'), 'node_modules', 'pkg.txt')), 'the held worktree keeps its junction');
   console.log('clean-worktrees selftest: ok');
 } finally {
   if (held) held.kill();
   // Unlink the junction before the recursive delete: never let a recursive delete walk into a linked folder.
   try { fs.unlinkSync(path.join(wt('wheld'), 'node_modules')); } catch { /* already gone */ }
+  try { fs.unlinkSync(path.join(wt('wunm'), 'node_modules')); } catch { /* already gone */ }
   try { git(repo, 'worktree', 'unlock', wt('wlocked')); } catch { /* not created */ }
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
