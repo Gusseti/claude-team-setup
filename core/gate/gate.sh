@@ -128,6 +128,9 @@ case "${1:-}" in
     # the lane A ports with builder runs and hung). RDB_FORCE_LANE=A waits until lane A is free.
     if [ -z "${GATE_LANE_HELD:-}" ]; then GATE_LANE_HELD=1 RDB_FORCE_LANE=A exec bash "$(dirname "${BASH_SOURCE[0]}")/rdb-lock.sh" bash "${BASH_SOURCE[0]}" "$@"; fi
     need_wt; cd "$WT/tests" || exit 2
+    # learn R194: an older run's log must never be read as this run's ("failing tests" printed a stale failure when the
+    # database check failed and jest never ran).
+    rm -f "$OUT/full-${2////of}.log"
     # Full suite shard (same split as CI). Use for big diffs: --changedSince misses tests that read source files as text.
     # Real-database tests (tests/support/real-db) need the local throwaway MySQL (lane A of TEAM_RDB_LANES) and Redis; start them with
     # TEAM_RDB_START_DB and TEAM_RDB_START_REDIS. REAL_DB_REQUIRED=1 makes a closed
@@ -283,6 +286,7 @@ tests/x
     ( bash "$0" build >"$OUT/lane-build.txt" 2>&1; echo $? >"$OUT/lane-build.rc" ) &
     bpid=$!
     j1=0; j2=0
+    rm -f "$OUT/full-1of1.log"   # learn R194: also when the lane lock fails before full-jest runs
     # One jest process over the whole suite on (almost) all cores: two sequential shards of 4 workers left half the
     # PC idle (measured 2026-11-02: 7 workers, one process = 11 min vs ~17 min for the two shards). With Testdeck the
     # gate gets the whole worker budget (TD_WORKERS); two of them are left to the build lane running beside it.
@@ -295,7 +299,8 @@ tests/x
     echo "== jest 2/2"; grep -a -E "^(PASS|FAIL)|^(Tests|Test Suites):|^FAIL " "$OUT/lane-jest2.txt" | sort -u | head -20
     if [ $j1 -ne 0 ] || [ $j2 -ne 0 ]; then
       echo "== failing tests (first 30)"
-      cat "$OUT/full-1of1.log" 2>/dev/null | grep -a -E "●.*›" | sort -u | head -30
+      if [ -s "$OUT/full-1of1.log" ]; then grep -a -E "●.*›" "$OUT/full-1of1.log" | sort -u | head -30
+      else echo "(jest did not run: see == jest (full) above)"; fi
       echo "Known flake: rate-limit/api-v1-edge-and-parser-select under load: rerun it alone before blaming a branch."
     fi
     secs=$(( $(date +%s) - start ))

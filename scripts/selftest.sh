@@ -555,6 +555,11 @@ rmdir "$T/locks4/.rdb-lock"
 idle 30; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane used within the idle time is not stopped" $?
 idle 15; grep -q -- '-P59641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :59641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
 kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
+# learn R194: a forced lane (the gate pins lane A) that is stopped is started on demand under its lock.
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59651,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-f-start.sh"
+mkdir -p "$T/locks5"
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59651:59652 59653:59654 59655:59656 59657:59658" TEAM_RDB_LANE_SCRIPTS="$T/lane-f-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_FORCE_LANE=A RDB_LOCK_ROOT="$T/locks5" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: forced lane A (MySQL :59651) is stopped; starting it for this run$' && grep -q 'started lane A on demand' "$T/locks5/.rdb-lanes.log" && [ ! -d "$T/locks5/.rdb-lock" ]; ok "rdb-lock on demand: a forced lane A that is stopped is started for the run (the gate pins lane A, learn R194)" $?
 # 8o own-prisma-client.sh (learn R189): refuses the main checkout, the shared-install worktree and a server/node_modules
 # that is a real folder without its marker; --check names a worktree that still reads the shared client
 if command -v cygpath >/dev/null 2>&1; then
@@ -568,6 +573,9 @@ if command -v cygpath >/dev/null 2>&1; then
   out="$(opc "$op/.claude/worktrees/wq" wshared --check)"; rc=$?; [ "$rc" = 1 ] && echo "$out" | grep -q '^SHARED:'; ok "own-prisma-client --check names a worktree without an own client" $?
 fi
 
+# 8k2 gate.sh (learn R194): `all` drops the old full-jest log before the run, and the failing-tests block reads only a log
+# this run wrote (text check, the lane itself needs the test database)
+g="$CLAUDE_HOME/gate/gate.sh"; grep -q 'rm -f "$OUT/full-1of1.log"' "$g" && grep -q 'rm -f "$OUT/full-${2////of}.log"' "$g" && grep -q '(jest did not run: see == jest (full) above)' "$g"; ok "gate.sh never prints failing tests from an older run's log (learn R194)" $?
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
 

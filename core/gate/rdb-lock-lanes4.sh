@@ -207,6 +207,13 @@ while :; do
   sleep 5
 done
 
+# learn R194: a forced lane (the gate pins lane A) that the idle stop shut down is started on demand, under its lock;
+# the gate failed with "local test MySQL is not running" instead.
+if [ -n "$ONDEMAND" ] && [ -n "$FORCE" ] && ! mysql_port_open "${MPORTS[$LANE_I]}"; then
+  echo "$$" > "$LOCK/pid"; pid_id "$$" > "$LOCK/pidid"
+  echo "rdb-lock: forced lane $LANE (MySQL :${MPORTS[$LANE_I]}) is stopped; starting it for this run" >&2
+  bash "$LANES_IDLE" start "$LANE_I" || { echo "rdb-lock: could not start forced lane $LANE" >&2; rm -rf "$LOCK"; exit 2; }
+fi
 # learn R178: lane A is the fallback when no lane answers; say so in one line instead of a run of connection errors.
 if [ "${LANE_I:-}" = 0 ] && [ -z "${FORCE:-}" ] && ! (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null; then
   echo "rdb-lock: no test lane answers (lane A MySQL :${MPORTS[0]} is down too); the run goes on, its database tests will fail to connect. Start the lanes outside the agent session (config/test-lanes/README.md of the setup repository, Start the lanes)." >&2

@@ -49,6 +49,7 @@ A version change (a new MySQL release on the lanes) is done only after the full 
 The lane servers hold memory while nobody runs tests, so with the machine key `TEAM_RDB_LANE_SCRIPTS` (four start scripts, lanes A to D) they run on demand (`core/gate/lanes-idle.sh`):
 
 - a run that finds no free lane that answers starts the first free lane that is down, detached, and waits until it answers (a cold start takes a few seconds);
+- a run that pins a lane (`RDB_FORCE_LANE`; the gate pins lane A) starts that lane the same way when it is down, under its lock (learn R194);
 - every run records its use, and one detached watcher checks every minute: a lane that nobody locked or used for `TEAM_RDB_IDLE_MIN` minutes (default 15) is shut down cleanly with `TEAM_RDB_MYSQLADMIN ... shutdown`, under its lane lock; the watcher ends when no lane answers;
 - each start and stop is a line in `~/.claude/gate/.rdb-lanes.log`.
 
