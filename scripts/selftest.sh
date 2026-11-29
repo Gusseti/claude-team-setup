@@ -389,6 +389,10 @@ rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 "echo jt.s
 mkdir -p "$T/cr/hd"; rm -f "$T/hd.log"
 FAKE_PR_HEAD="$crh" cr --dry-run 7 "cd hd && echo heavy.sh; echo s1 >> $T/hd.log; sleep 2; echo e1 >> $T/hd.log" "cd hd && echo heavy.sh; echo s2 >> $T/hd.log; sleep 2; echo e2 >> $T/hd.log" >/dev/null; rc=$?
 [ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$T/hd.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs heavy.sh commands of the same cd folder one after the other (learn R196)" $?
+# learn B482: the folder also counts inside `heavy.sh sh -c "cd <dir> && ..."`, with or without a trailing slash
+rm -f "$T/hd.log"
+FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo heavy.sh; sh -c \"cd hd/ && echo s1 >> $T/hd.log; sleep 2; echo e1 >> $T/hd.log\"" "echo heavy.sh; sh -c \"cd hd && echo s2 >> $T/hd.log; sleep 2; echo e2 >> $T/hd.log\"" >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$T/hd.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs heavy.sh sh -c \"cd <dir> && ...\" commands of one folder one after the other (learn B482)" $?
 # learn R196: a stopped call ends the process trees of its commands, after a TERM (traps) and after a hard kill (watchdog).
 crk() {  # crk <kill mode>: 0 when the command's process is gone within 20 s after the call's shell is stopped
   rm -f "$T/crk.pid"

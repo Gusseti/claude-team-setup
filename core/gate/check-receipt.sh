@@ -119,11 +119,13 @@ lanes() {
     return
   fi
   ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
-  # heavy.sh commands start at once, except that those starting with the same `cd <dir>` run one after the other in the
-  # given order (learn R196: a type check and `next build` of one package raced on its generated .next/types).
-  local -A hl=(); local k
+  # heavy.sh commands start at once, except that those of the same folder (their first `cd <dir>`, also inside
+  # `heavy.sh sh -c "cd <dir> && ..."`; a trailing slash or ./ counts the same) run one after the other in the given
+  # order (learn R196: a type check and `next build` of one package raced on its generated .next/types; learn B482: the
+  # sh -c form escaped that and raced again in admin/).
+  local -A hl=(); local k cdre=$'(^|[\x22\x27 (])cd[[:space:]]+([^\x22\x27[:space:]&;|)]+)'
   for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*)
-    k="#$i"; case "${cmds[$i]}" in "cd "*) k="${cmds[$i]#cd }"; k="${k%%[ &;|]*}" ;; esac
+    k="#$i"; if [[ ${cmds[$i]} =~ $cdre ]]; then k="${BASH_REMATCH[2]%/}"; k="${k#./}"; fi
     hl[$k]="${hl[$k]:-} $i" ;; esac; done
   for k in "${!hl[@]}"; do ( for i in ${hl[$k]}; do run_one "$i" "${cmds[$i]}"; done ) & lp+=($!); done
   ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
