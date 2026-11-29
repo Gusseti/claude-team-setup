@@ -633,6 +633,13 @@ rmdir "$T/locks4/.rdb-lock"
 idle 30; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane used within the idle time is not stopped" $?
 idle 15; grep -q -- '-P59641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :59641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
 kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
+# owner bug 2026-11-29: every Win32_Process Create passes a hidden startup object; without it each detached bash got a
+# new visible console that took the focus. No CreateFlags (CREATE_NO_WINDOW makes WMI answer 21).
+( for f in "$CLAUDE_HOME/gate/lanes-idle.sh" "$R/config/test-lanes/start-lanes-detached.ps1"; do
+    grep -q 'Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = \[uint16\]0 }' "$f" || exit 1
+    [ "$(grep -c 'MethodName Create' "$f")" -ge 1 ] && [ "$(grep -c 'MethodName Create' "$f")" = "$(grep -c 'MethodName Create .*ProcessStartupInformation = \\\{0,1\}\$si' "$f")" ] || exit 1
+    ! grep -q 'CreateFlags' "$f" || exit 1
+  done ); ok "lanes-idle.sh and start-lanes-detached.ps1 start detached processes hidden (ShowWindow 0, owner bug 2026-11-29)" $?
 # learn R194: a forced lane (the gate pins lane A) that is stopped is started on demand under its lock.
 printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59651,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-f-start.sh"
 mkdir -p "$T/locks5"

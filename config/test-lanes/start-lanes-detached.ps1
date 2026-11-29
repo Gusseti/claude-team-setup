@@ -11,9 +11,12 @@ param(
     "D:/Workspace/mysql-test-d/start-testdb-d.sh"),
   [string]$Bash = "C:/Program Files/Git/bin/bash.exe"
 )
+# Hidden startup object (ShowWindow 0): without it each server's bash got a new visible console that took the focus
+# (owner bug 2026-11-29). Not CREATE_NO_WINDOW (WMI answers ReturnValue 21), not DETACHED_PROCESS (mysqld opens its own).
+$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
 foreach ($s in $Scripts) {
   $log = Join-Path (Split-Path $s) "mysqld-97.log"
   $cmd = "`"$Bash`" -c `"sh '$s' > '$log' 2>&1`""
-  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; ProcessStartupInformation = $si }
   "{0}: return {1}, pid {2}" -f $s, $r.ReturnValue, $r.ProcessId
 }

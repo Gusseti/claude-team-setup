@@ -49,10 +49,13 @@ detach() {
     else nohup bash "$1" >/dev/null 2>&1 & fi
     return 0
   fi
+  # A hidden startup object (ShowWindow 0): without it every detached bash got a new visible console that Windows
+  # Terminal opened and focused (owner bug 2026-11-29). Its console children (sh, mysqld) run inside that hidden console.
+  # Not CREATE_NO_WINDOW (WMI answers ReturnValue 21) and not DETACHED_PROCESS (each console child opens its own window).
   local b f
   b="$(cygpath -w "$(command -v bash)")"; f="$(cygpath -w "$1")"
   powershell.exe -NoProfile -NonInteractive -Command \
-    "\$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '\"$b\" \"$f\"' }; exit [int](\$r.ReturnValue -ne 0)" >/dev/null
+    "\$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; \$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '\"$b\" \"$f\"'; ProcessStartupInformation = \$si }; exit [int](\$r.ReturnValue -ne 0)" >/dev/null
 }
 
 lane_ok() { case "${1:-}" in 0|1|2|3) [ -n "${MPORTS[$1]:-}" ] ;; *) return 1 ;; esac; }
