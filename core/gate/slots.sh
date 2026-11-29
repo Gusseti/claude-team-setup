@@ -10,6 +10,49 @@ SLOTS="${JT_SLOTS:-2}"; SLOTDIR="${TMPDIR:-/tmp}/jt-slots"; mkdir -p "$SLOTDIR"
 TESTDECK_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
 [ -r "$TESTDECK_CLIENT" ] && . "$TESTDECK_CLIENT"
 
+[ -n "${TEAM_REPO:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh" 2>/dev/null   # the RAM keys below
+
+# Free physical RAM in MB: MemFree of Git Bash's /proc/meminfo, which follows Windows' free physical memory. Empty when
+# unknown. TEAM_FAKE_FREE_MB stands in for it (selftest only).
+slot_free_mb() {
+  [ -n "${TEAM_FAKE_FREE_MB:-}" ] && { echo "$TEAM_FAKE_FREE_MB"; return; }
+  awk '/^MemFree:/{print int($2/1024)}' /proc/meminfo 2>/dev/null
+}
+
+# The most jest workers the free RAM carries (#3462 E2): (free MB - TEAM_JT_RAM_RESERVE_MB) / TEAM_JT_WORKER_MB, at
+# least 1. Defaults 2048 and 700 come from the 2026-11-29 gate measurement (about 270 MB mean and up to 670 MB peak per
+# worker). Prints nothing when free RAM is unknown or TEAM_JT_WORKER_MB is 0 (no cap).
+slot_ram_workers() {
+  local free res="${TEAM_JT_RAM_RESERVE_MB:-2048}" per="${TEAM_JT_WORKER_MB:-700}"
+  free="$(slot_free_mb)"
+  case "$free$res$per" in ""|*[!0-9]*) return ;; esac
+  [ "$per" -gt 0 ] || return
+  local n=$(( (free - res) / per )); [ "$n" -lt 1 ] && n=1
+  echo "$n"
+}
+
+# #3462 E3: while another heavy job holds a slot (a file-queue slot or a Testdeck grant, which the broker mirrors into
+# $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
+# waits: a worker cap cannot shrink a 4 GB type check or build, so the second job is what has to wait.
+# shortcut: two jobs that start in the same second both see no other slot; ask the broker for its job count instead
+# once Testdeck stops the mirrors (T7 in learning/proposals-open.md).
+_slot_others_busy() {
+  local d
+  for d in "$SLOTDIR"/[0-9]*; do [ -d "$d" ] || continue; _slot_reap "$d"; [ -d "$d" ] && return 0; done
+  return 1
+}
+_slot_ram_wait() {
+  local min="${TEAM_HEAVY_MIN_FREE_GB:-4}" free said=""
+  case "$min" in ""|*[!0-9]*|0) return 0 ;; esac
+  while _slot_others_busy; do
+    free="$(slot_free_mb)"
+    case "$free" in ""|*[!0-9]*) return 0 ;; esac
+    [ "$free" -ge $(( min * 1024 )) ] && return 0
+    [ -z "$said" ] && { echo "queue: waiting for RAM ($free MB free; a second heavy job starts at $min GB free, TEAM_HEAVY_MIN_FREE_GB)" >&2; said=1; }
+    sleep 5
+  done
+}
+
 _slot_live() { local p; p="$(cat "$1/pid" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 _slot_reap() { [ -d "$1" ] && ! _slot_live "$1" && [ -n "$(find "$1" -maxdepth 0 -mmin +0.1 2>/dev/null)" ] && rm -rf "$1"; }
 
@@ -48,6 +91,7 @@ slot_take() {
     echo "freeze: test and build runs are paused until $(date -u -d "@$FREEZE_UNTIL" +%H:%M) UTC (${FREEZE_WHY:-no reason given}). Do not retry or bypass it: keep coding, push, and mark the PR as tests not run yet." >&2
     exit 4
   fi
+  _slot_ram_wait
   if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
   local said="" i d
   MYSLOT=""

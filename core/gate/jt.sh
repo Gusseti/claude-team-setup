@@ -228,6 +228,13 @@ case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcalle
     _jt_cap="${TEAM_JT_MAX_WORKERS:-8}"
     case "$JT_WORKERS$_jt_cap" in *[!0-9]*) ;; *) [ "$JT_WORKERS" -gt "$_jt_cap" ] && JT_WORKERS=$_jt_cap ;; esac
   fi
+  # #3462 E2: never more workers than the free RAM carries (slots.sh slot_ram_workers), inside a gate too. A quiet PC
+  # keeps its grant: 8.7 GB free carries 9.
+  _jt_ram="$(slot_ram_workers)"
+  if [ -n "$_jt_ram" ] && [ "$JT_WORKERS" -gt "$_jt_ram" ] 2>/dev/null; then
+    echo "jt: $(slot_free_mb) MB free RAM carries $_jt_ram worker(s), not $JT_WORKERS (TEAM_JT_WORKER_MB ${TEAM_JT_WORKER_MB:-700}, reserve ${TEAM_JT_RAM_RESERVE_MB:-2048} MB)" >&2
+    JT_WORKERS=$_jt_ram
+  fi
   set -- --maxWorkers="$JT_WORKERS" "$@";; esac
 # learn R196: with the caller's own flag the line named the broker's JT_WORKERS from the environment (B466 saw 10 while
 # --maxWorkers=2 ran); it now says what jest gets.

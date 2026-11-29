@@ -50,6 +50,7 @@ A run takes lane A if free, else lane B if both of its servers answer, else wait
 `slots.sh` holds one queue for all heavy work on this PC, in `$TMPDIR/jt-slots`:
 - 2 slots. `jt.sh` and `heavy.sh <command>` (next build, full tsc, whole-package lint) each take one.
 - Jest gets 2 workers, or 4 when no other slot is busy, CPU is under 40 % and at least 8 GB RAM is free. A caller-set `--maxWorkers`/`-w`/`--runInBand` wins.
+- Free RAM (#3462, measured 2026-11-29: about 23 GB of 32 GB in use before any test, lowest free 2.1 GB during a gate): `jt.sh` and the gate never start more jest workers than `(free MB - TEAM_JT_RAM_RESERVE_MB) / TEAM_JT_WORKER_MB` (2048 and 700, at least 1) and print the reduced count; a second heavy job waits while less than `TEAM_HEAVY_MIN_FREE_GB` (4) GB are free ("queue: waiting for RAM"). The gate leaves 2 workers to the build lane only when that lane builds a package.
 - `gate.sh` (jest, full-jest, build, scoped-jest, auto, all) creates `excl`: new takers wait, the gate waits until both slots drain, then runs alone. Its own lanes inherit `GATE_EXCL_HELD=1` and take nothing.
 - Lock order is always slot first, `rdb-lock.sh` second, so a queued run cannot deadlock with the gate.
 - A dead holder's slot is reaped after its pid is gone (6 s grace). Clear a stuck queue with `rm -rf "$TMPDIR/jt-slots"` only when no test runs.

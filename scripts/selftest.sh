@@ -7,6 +7,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export CLAUDE_HOME="$T/home" TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
 for v in $(compgen -v TEAM_); do unset "$v"; done
 unset FREEZE_FILE
+export TEAM_FAKE_FREE_MB=999999   # #3462: worker counts and queue waits must not follow this PC's free RAM
 : > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1   # no user git config, hooks or autocrlf in the temp repositories
 total=0; failed=0
 ok() { total=$((total+1)); if [ "$2" = 0 ]; then :; else failed=$((failed+1)); echo "FAIL: $1"; fi; }
@@ -521,6 +522,28 @@ FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 jt a.test.js 
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 TEAM_JT_MAX_WORKERS=5 jt a.test.js >/dev/null; w2="$(grep '^--maxWorkers=' "$T/jt.args")"
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=3 jt a.test.js >/dev/null; w3="$(grep '^--maxWorkers=' "$T/jt.args")"
 [ "$rc1" = 0 ] && [ "$w1" = --maxWorkers=8 ] && [ "$w2" = --maxWorkers=5 ] && [ "$w3" = --maxWorkers=3 ]; ok "jt.sh caps a broker grant of 21 workers at 8 (TEAM_JT_MAX_WORKERS), and keeps a smaller grant" $?
+# #3462 E2: never more workers than the free RAM carries: (free MB - 2048) / 700, at least 1; 0 MB per worker = off
+jtram() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TD_WORKERS=8 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jtr.args" "$@" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js 2>&1 >/dev/null; grep '^--maxWorkers=' "$T/jtr.args" ); }
+r1="$(jtram env TEAM_FAKE_FREE_MB=3448)"; r2="$(jtram env TEAM_FAKE_FREE_MB=500)"; r3="$(jtram env TEAM_FAKE_FREE_MB=8765)"; r4="$(jtram env TEAM_FAKE_FREE_MB=500 TEAM_JT_WORKER_MB=0)"
+echo "$r1" | grep -q '^jt: 3448 MB free RAM carries 2 worker(s), not 8 ' && echo "$r1" | grep -qx -- '--maxWorkers=2' && echo "$r2" | grep -qx -- '--maxWorkers=1' \
+  && echo "$r3" | grep -qx -- '--maxWorkers=8' && ! echo "$r3" | grep -q 'free RAM carries' && echo "$r4" | grep -qx -- '--maxWorkers=8'
+ok "jt.sh cuts the workers to what the free RAM carries, never below 1, keeps a quiet PC's grant, and TEAM_JT_WORKER_MB=0 turns it off (#3462)" $?
+# #3462 E3: a second heavy job waits for RAM while another holds a slot; the first job never waits
+# sltake VAR=value...: one slot_take in a fresh shell on the temp queue $T/slram, then "took"
+sltake() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/slram" "$@" timeout 30 bash -c '. "$CLAUDE_HOME/gate/slots.sh"; slot_take; echo took' 2>&1 ); }
+rm -rf "$T/slram"; mkdir -p "$T/slram"
+s1="$(sltake TEAM_FAKE_FREE_MB=1000)"; rc1=$?
+mkdir -p "$T/slram/jt-slots/1"; sleep 30 & bp=$!; echo "$bp" > "$T/slram/jt-slots/1/pid"
+( sleep 3; kill "$bp" 2>/dev/null ) & SECONDS=0
+s2="$(sltake TEAM_FAKE_FREE_MB=1000)"; rc2=$?; t2=$SECONDS
+mkdir -p "$T/slram/jt-slots/1"; sleep 30 & bp=$!; echo "$bp" > "$T/slram/jt-slots/1/pid"
+s3="$(sltake TEAM_FAKE_FREE_MB=8000)"; rc3=$?
+s4="$(sltake TEAM_FAKE_FREE_MB=1000 TEAM_HEAVY_MIN_FREE_GB=0)"; rc4=$?
+kill "$bp" 2>/dev/null; rm -rf "$T/slram"
+[ "$rc1" = 0 ] && echo "$s1" | grep -qx took && ! echo "$s1" | grep -q 'waiting for RAM' \
+  && [ "$rc2" = 0 ] && echo "$s2" | grep -q '^queue: waiting for RAM (1000 MB free; a second heavy job starts at 4 GB free' && echo "$s2" | grep -qx took && [ "$t2" -ge 3 ] \
+  && [ "$rc3" = 0 ] && ! echo "$s3" | grep -q 'waiting for RAM' && [ "$rc4" = 0 ] && ! echo "$s4" | grep -q 'waiting for RAM'
+ok "slots.sh holds a second heavy job while under TEAM_HEAVY_MIN_FREE_GB is free, never the first, and 0 turns it off (#3462)" $?
 # jt.sh selects the jest projects that own the test files (a stand-in picomatch: "**/<dir>/**" matches /<dir>/)
 mkdir -p "$T/jtrun/alpha" "$T/jtrun/node_modules/picomatch"; : > "$T/jtrun/alpha/a.test.js"
 printf '%s\n' 'module.exports = (g) => (f) => f.includes("/" + g.split("/")[1] + "/");' > "$T/jtrun/node_modules/picomatch/index.js"
@@ -599,39 +622,41 @@ echo "$out" | grep -q '^jt: jest did not exit after the run .* Full log .*jest\.
 
 # 8m rdb-lock (learn G48): a run that waits names the configured lanes whose servers do not answer (the lane script
 # is called directly, so no queue slot is taken; lane A is held by this shell, the other ports are closed)
+# The fake lane ports are 386xx, below Windows' dynamic range (49152-65535): after a restart Windows reserved
+# 59549-59648 there, and the fake servers on 596xx failed with "listen EACCES".
 mkdir -p "$T/locks/.rdb-lock"; echo $$ > "$T/locks/.rdb-lock/pid"
-out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
-[ "$rc" = 75 ] && echo "$out" | grep -q '^rdb-lock: not in use, .*: lane B (MySQL :59613, Redis :59614), lane C (MySQL :59615, Redis :59616), lane D (MySQL :59617, Redis :59618)\. '; ok "rdb-lock names the lanes that do not answer when a run has to wait" $?
-out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LANES=1 RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"
+out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38611:38612 38613:38614 38615:38616 38617:38618" RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 75 ] && echo "$out" | grep -q '^rdb-lock: not in use, .*: lane B (MySQL :38613, Redis :38614), lane C (MySQL :38615, Redis :38616), lane D (MySQL :38617, Redis :38618)\. '; ok "rdb-lock names the lanes that do not answer when a run has to wait" $?
+out="$(TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38611:38612 38613:38614 38615:38616 38617:38618" RDB_LANES=1 RDB_LOCK_ROOT="$T/locks" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"
 echo "$out" | grep -q 'waiting for a free lane' && ! echo "$out" | grep -q 'not in use'; ok "rdb-lock: lanes switched off with RDB_LANES are not reported" $?
 rm -rf "$T/locks"
 # A free lane A whose MySQL port is closed is not taken while lane B answers (a fake MySQL 9.7 greeting and an open
 # Redis port); with no other lane up, lane A stays the fallback.
-node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59613,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.end()}).listen(59614,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakelane=$!
+node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38613,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.end()}).listen(38614,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakelane=$!
 mkdir -p "$T/locks2"
-for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/59614) 2>/dev/null && break; sleep 0.3; done
-out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59613/t$'; ok "rdb-lock: a lane A that is down is skipped while lane B answers" $?
+for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38614) 2>/dev/null && break; sleep 0.3; done
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38611:38612 38613:38614 38615:38616 38617:38618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:38613/t$'; ok "rdb-lock: a lane A that is down is skipped while lane B answers" $?
 kill "$fakelane" 2>/dev/null; wait "$fakelane" 2>/dev/null
-out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59611:59612 59613:59614 59615:59616 59617:59618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:59611/t$' && echo "$out" | grep -q '^rdb-lock: no test lane answers (lane A MySQL :59611 is down too)'; ok "rdb-lock: lane A stays the fallback when no other lane answers, and says no lane is up (learn R178)" $?
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38611:38612 38613:38614 38615:38616 38617:38618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:38611/t$' && echo "$out" | grep -q '^rdb-lock: no test lane answers (lane A MySQL :38611 is down too)'; ok "rdb-lock: lane A stays the fallback when no other lane answers, and says no lane is up (learn R178)" $?
 rm -rf "$T/locks2"
 
 # 8n lanes on demand (owner 2026-11-27, lanes-idle.sh): a run that finds every lane down starts the first free lane and
 # records its use; the idle stop leaves a locked or recently used lane alone and stops an idle one under its lock.
-printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59631,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-a-start.sh"
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38631,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-a-start.sh"
 mkdir -p "$T/locks3"
-out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59631:59632 59633:59634 59635:59636 59637:59638" TEAM_RDB_LANE_SCRIPTS="$T/lane-a-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LANES=1 RDB_LOCK_ROOT="$T/locks3" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: lane A (MySQL :59631) is stopped; starting it for this run$' && [ -s "$T/locks3/.rdb-used-A" ] && grep -q 'started lane A on demand' "$T/locks3/.rdb-lanes.log"; ok "rdb-lock on demand: a run with every lane down starts lane A and records its use" $?
-node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59641,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakeidle=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/59641) 2>/dev/null && break; sleep 0.3; done
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38631:38632 38633:38634 38635:38636 38637:38638" TEAM_RDB_LANE_SCRIPTS="$T/lane-a-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LANES=1 RDB_LOCK_ROOT="$T/locks3" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: lane A (MySQL :38631) is stopped; starting it for this run$' && [ -s "$T/locks3/.rdb-used-A" ] && grep -q 'started lane A on demand' "$T/locks3/.rdb-lanes.log"; ok "rdb-lock on demand: a run with every lane down starts lane A and records its use" $?
+node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38641,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakeidle=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38641) 2>/dev/null && break; sleep 0.3; done
 printf '#!/bin/sh\necho "$*" > "%s/madm.args"\nkill %s\n' "$T" "$fakeidle" > "$T/madm.sh"; chmod +x "$T/madm.sh"
 mkdir -p "$T/locks4"; echo $(( $(date +%s) - 1200 )) > "$T/locks4/.rdb-used-A"; mkdir "$T/locks4/.rdb-lock"
-idle() { TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="59641:59642 59643:59644 59645:59646 59647:59648" TEAM_RDB_MYSQLADMIN="$T/madm.sh" RDB_LOCK_ROOT="$T/locks4" TEAM_RDB_IDLE_MIN="$1" bash "$CLAUDE_HOME/gate/lanes-idle.sh" stop-idle; }
+idle() { TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38641:38642 38643:38644 38645:38646 38647:38648" TEAM_RDB_MYSQLADMIN="$T/madm.sh" RDB_LOCK_ROOT="$T/locks4" TEAM_RDB_IDLE_MIN="$1" bash "$CLAUDE_HOME/gate/lanes-idle.sh" stop-idle; }
 idle 15; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane that a run holds is not stopped" $?
 rmdir "$T/locks4/.rdb-lock"
 idle 30; [ ! -e "$T/madm.args" ]; ok "lanes-idle: a lane used within the idle time is not stopped" $?
-idle 15; grep -q -- '-P59641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :59641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
+idle 15; grep -q -- '-P38641 -uroot shutdown' "$T/madm.args" && grep -q 'stopped lane A (MySQL :38641) after 20 min without a run' "$T/locks4/.rdb-lanes.log" && [ ! -d "$T/locks4/.rdb-lock" ]; ok "lanes-idle stops a lane idle past TEAM_RDB_IDLE_MIN under its lock and logs it" $?
 kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
 # owner bug 2026-11-29: every Win32_Process Create passes a hidden startup object; without it each detached bash got a
 # new visible console that took the focus. No CreateFlags (CREATE_NO_WINDOW makes WMI answer 21).
@@ -641,10 +666,10 @@ kill "$fakeidle" 2>/dev/null; wait "$fakeidle" 2>/dev/null
     ! grep -q 'CreateFlags' "$f" || exit 1
   done ); ok "lanes-idle.sh and start-lanes-detached.ps1 start detached processes hidden (ShowWindow 0, owner bug 2026-11-29)" $?
 # learn R194: a forced lane (the gate pins lane A) that is stopped is started on demand under its lock.
-printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(59651,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-f-start.sh"
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38651,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-f-start.sh"
 mkdir -p "$T/locks5"
-out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="59651:59652 59653:59654 59655:59656 59657:59658" TEAM_RDB_LANE_SCRIPTS="$T/lane-f-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_FORCE_LANE=A RDB_LOCK_ROOT="$T/locks5" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: forced lane A (MySQL :59651) is stopped; starting it for this run$' && grep -q 'started lane A on demand' "$T/locks5/.rdb-lanes.log" && [ ! -d "$T/locks5/.rdb-lock" ]; ok "rdb-lock on demand: a forced lane A that is stopped is started for the run (the gate pins lane A, learn R194)" $?
+out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38651:38652 38653:38654 38655:38656 38657:38658" TEAM_RDB_LANE_SCRIPTS="$T/lane-f-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_FORCE_LANE=A RDB_LOCK_ROOT="$T/locks5" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: forced lane A (MySQL :38651) is stopped; starting it for this run$' && grep -q 'started lane A on demand' "$T/locks5/.rdb-lanes.log" && [ ! -d "$T/locks5/.rdb-lock" ]; ok "rdb-lock on demand: a forced lane A that is stopped is started for the run (the gate pins lane A, learn R194)" $?
 # 8o own-prisma-client.sh (learn R189): refuses the main checkout, the shared-install worktree and a server/node_modules
 # that is a real folder without its marker; --check names a worktree that still reads the shared client
 if command -v cygpath >/dev/null 2>&1; then
@@ -663,6 +688,14 @@ fi
 g="$CLAUDE_HOME/gate/gate.sh"; grep -q 'rm -f "$OUT/full-1of1.log"' "$g" && grep -q 'rm -f "$OUT/full-${2////of}.log"' "$g" && grep -q '(jest did not run: see == jest (full) above)' "$g"; ok "gate.sh never prints failing tests from an older run's log (learn R194)" $?
 # 8k gate.sh (learn G38): the harness step of the full-run lane no longer waits for a green main run (text check, the lane itself needs the test database)
 ! grep -q '"\$rc" -eq 0 \] && \[ -f jest.harness.config.js' "$CLAUDE_HOME/gate/gate.sh" && grep -q 'echo "PASS: real-db harness tests"' "$CLAUDE_HOME/gate/gate.sh"; ok "gate.sh runs the harness step after a red main run too and prints both results" $?
+# #3462: the build lane's 2 workers go to jest when that lane builds nothing; gate jest runs follow free RAM
+g="$CLAUDE_HOME/gate/gate.sh"
+bp="$(changed_files() { printf 'docs/a.md\nchanges/x.md\n'; }; eval "$(sed -n '/^build_pkgs() {/,/^}/p' "$g")"; echo "[$(build_pkgs | tr '\n' ' ')]"
+  changed_files() { printf 'server/src/a.ts\n'; }; echo "[$(build_pkgs | tr '\n' ' ')]"; changed_files() { :; }; echo "[$(build_pkgs | tr '\n' ' ')]")"
+gw="$(TEAM_FAKE_FREE_MB=3448 bash -c '. "$CLAUDE_HOME/gate/slots.sh" 2>/dev/null; eval "$(sed -n "/^gate_workers() {/,/^}/p" "$1")"; gate_workers 9' _ "$g" 2>/dev/null)"
+[ "$bp" = "$(printf '[]\n[server tests ]\n[server client admin landing tests ]')" ] && [ "$gw" = 2 ] && grep -q '\[ -n "$(build_pkgs)" \] && gw=$(( gw - 2 ))' "$g" \
+  && [ "$(grep -c 'maxWorkers=$(gate_workers ' "$g")" = 3 ]
+ok "gate.sh leaves the build lane its 2 workers only when it builds a package, and caps every jest lane by free RAM (#3462)" $?
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"

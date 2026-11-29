@@ -48,6 +48,16 @@ warm_template() {
 
 changed_files() { git -C "$WT" diff --name-only origin/$TEAM_INTEGRATION_BRANCH...HEAD; }
 
+# The packages the build lane builds for these changed files: every package in release mode (no changed file); tests/
+# also when server/ changed, since server type changes can break the tests types (B186, #2801).
+build_pkgs() {
+  local files pkg; files="$(changed_files)"
+  [ -z "$files" ] && { echo server client admin landing tests; return; }
+  for pkg in server client admin landing tests; do
+    { echo "$files" | grep -q "^$pkg/" || { [ "$pkg" = tests ] && echo "$files" | grep -q "^server/"; }; } && echo "$pkg"
+  done
+}
+
 # classify: decide how much to run from the files the merged branches changed.
 #   docs    only docs/, changes/, *.md, tools/ notes (no code, no tests)
 #   landing only landing/ (+ docs/changes/tests/leads)
@@ -90,6 +100,12 @@ classify() {
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): every running mode takes the whole PC. It waits until the
 # jt.sh/heavy.sh slots drain, blocks new ones until it exits, and does so before the rdb lane lock (same lock order).
 case "${1:-}" in jest|full-jest|build|scoped-jest|auto|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
+# Jest workers of a gate run: its budget, but never more than the free RAM carries when jest starts (#3462 E2).
+gate_workers() {
+  local w="$1" r; r="$(slot_ram_workers)"
+  if [ -n "$r" ] && [ "$w" -gt "$r" ] 2>/dev/null; then echo "gate: $(slot_free_mb) MB free RAM carries $r jest worker(s), not $w" >&2; w=$r; fi
+  echo "$w"
+}
 case "${1:-}" in
   prepare)
     shift; need_wt
@@ -112,7 +128,7 @@ case "${1:-}" in
     cd "$WT/tests" || exit 2
     # --changedSince follows the module graph into server/src and client/src, so a change in a shared
     # file (e.g. auth.middleware.js) correctly selects most projects; a UI-only change selects few.
-    npx jest --ci --no-coverage --maxWorkers=${GATE_WORKERS:-${TD_WORKERS:-4}} --changedSince=origin/$TEAM_INTEGRATION_BRANCH \
+    npx jest --ci --no-coverage --maxWorkers=$(gate_workers "${GATE_WORKERS:-${TD_WORKERS:-4}}") --changedSince=origin/$TEAM_INTEGRATION_BRANCH \
       --cacheDirectory="$CACHE" --json --outputFile="$OUT/jest.json" >"$OUT/jest.log" 2>&1
     node -e '
       const r=require(process.argv[1]);
@@ -142,7 +158,7 @@ case "${1:-}" in
     # Owner fix 2026-11-13: jest-worker 30.5.2 loses a test file when a worker runs out of memory and then waits forever.
     # Bigger heap plus a lower idle limit keep workers alive; the timeout turns any leftover hang into a red gate.
     NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${GATE_HEAP_MB:-6144}" timeout --kill-after=60 "${GATE_JEST_TIMEOUT:-2700}" \
-      npx jest --ci --no-coverage --maxWorkers=${GATE_WORKERS:-${TD_WORKERS:-4}} --workerIdleMemoryLimit=512MB --shard="${2:-1/1}" --cacheDirectory="$CACHE" >"$OUT/full-${2////of}.log" 2>&1; rc=$?
+      npx jest --ci --no-coverage --maxWorkers=$(gate_workers "${GATE_WORKERS:-${TD_WORKERS:-4}}") --workerIdleMemoryLimit=512MB --shard="${2:-1/1}" --cacheDirectory="$CACHE" >"$OUT/full-${2////of}.log" 2>&1; rc=$?
     [ "$rc" -eq 124 ] && echo "FAIL: jest timed out after ${GATE_JEST_TIMEOUT:-2700}s (hang)"
     if grep -a -q "ran out of memory" "$OUT/full-${2////of}.log"; then rc=1; echo "FAIL: a jest worker ran out of memory:"; grep -a "ran out of memory" "$OUT/full-${2////of}.log" | head -5; fi
     late_log "$OUT/full-${2////of}.log" || rc=1
@@ -167,9 +183,9 @@ admin/x
 landing/x
 tests/x
 ')" && echo "no changed files: release mode, building every package"
+    need=" $(build_pkgs | tr '\n' ' ') "
     for pkg in server client admin landing tests; do
-      # tests/ also runs when server/ changed: server type changes can break tests types (B186, #2801).
-      echo "$files" | grep -q "^$pkg/" || { [ "$pkg" = "tests" ] && echo "$files" | grep -q "^server/"; } || { echo "skip $pkg (no changes)"; continue; }
+      case "$need" in *" $pkg "*) ;; *) echo "skip $pkg (no changes)"; continue ;; esac
       cd "$WT/$pkg" || exit 2
       if [ "$pkg" = "tests" ]; then
         # tests/: type-error ratchet (tsconfig.tests.json, baseline tests/ts-error-baseline.json) and eslint with 0 warnings.
@@ -216,7 +232,7 @@ tests/x
     export TEST_DATABASE_URL="mysql://root@127.0.0.1:$TEAM_RDB_A_MYSQL/rdbtest_main?allowPublicKeyRetrieval=true" TEST_REDIS_URL="redis://127.0.0.1:$TEAM_RDB_A_REDIS" REAL_DB_REQUIRED=1
     warm_template || exit 1
     shift; extra=("$@")
-    npx jest --ci --no-coverage --maxWorkers=${GATE_WORKERS:-${TD_WORKERS:-4}} --changedSince=origin/$TEAM_INTEGRATION_BRANCH --passWithNoTests "${extra[@]}" --cacheDirectory="$CACHE" >"$OUT/scoped.log" 2>&1; rc=$?
+    npx jest --ci --no-coverage --maxWorkers=$(gate_workers "${GATE_WORKERS:-${TD_WORKERS:-4}}") --changedSince=origin/$TEAM_INTEGRATION_BRANCH --passWithNoTests "${extra[@]}" --cacheDirectory="$CACHE" >"$OUT/scoped.log" 2>&1; rc=$?
     if [ $rc -ne 0 ]; then
       failed=$(grep -a -E "^FAIL " "$OUT/scoped.log" | sed -E "s/^FAIL +([^ ]+ +)?//" | sort -u | tr "
 " " ")
@@ -289,8 +305,11 @@ tests/x
     rm -f "$OUT/full-1of1.log"   # learn R194: also when the lane lock fails before full-jest runs
     # One jest process over the whole suite on (almost) all cores: two sequential shards of 4 workers left half the
     # PC idle (measured 2026-11-02: 7 workers, one process = 11 min vs ~17 min for the two shards). With Testdeck the
-    # gate gets the whole worker budget (TD_WORKERS); two of them are left to the build lane running beside it.
-    GATE_WORKERS="${GATE_WORKERS:-$(( w=${TD_WORKERS:-9}-2, w<1 ? 1 : w ))}" bash "$0" full-jest 1/1 >"$OUT/lane-jest1.txt" 2>&1 || j1=1
+    # gate gets the whole worker budget (TD_WORKERS); two of them are left to the build lane running beside it, but only
+    # when that lane builds a package (#3462: a lane that skips every package left 2 workers idle). full-jest caps the
+    # count by free RAM when jest starts (gate_workers).
+    gw=${TD_WORKERS:-9}; [ -n "$(build_pkgs)" ] && gw=$(( gw - 2 )); [ "$gw" -lt 1 ] && gw=1
+    GATE_WORKERS="${GATE_WORKERS:-$gw}" bash "$0" full-jest 1/1 >"$OUT/lane-jest1.txt" 2>&1 || j1=1
     : >"$OUT/lane-jest2.txt"
     wait "$bpid"
     brc=$(cat "$OUT/lane-build.rc" 2>/dev/null || echo 1)
