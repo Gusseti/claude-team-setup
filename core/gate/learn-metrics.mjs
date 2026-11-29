@@ -15,7 +15,9 @@ const repo = team('TEAM_REPO');
 if (!repo) { console.error('TEAM_REPO is not set in team-setup.env'); process.exit(2); }
 // Claude Code names a project's session folder after its path: every character that is not a letter or digit becomes '-'.
 const dir = path.join(os.homedir(), '.claude/projects', repo.replace(/[^A-Za-z0-9]/g, '-'));
-const needle = id[0] === 'B' ? `Master batch ${id} ` : `Master sweep ${id} `;
+// The id ends at any character that cannot continue it: "Master batch B480. The" matched no session with a trailing
+// space (learn B480-1), and B48 must not match B480.
+const needle = new RegExp(`Master ${id[0] === 'B' ? 'batch' : 'sweep'} ${id}(?![0-9A-Za-z])`);
 
 function lines(f) {
   return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -28,7 +30,7 @@ function firstUserText(f) {
   return '';
 }
 
-const main = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)).find(f => firstUserText(f).includes(needle));
+const main = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)).find(f => needle.test(firstUserText(f)));
 if (!main) { console.log(JSON.stringify({ id, error: 'session not found' })); process.exit(0); }
 const subDir = path.join(main.replace(/\.jsonl$/, ''), 'subagents');
 const files = [main, ...(fs.existsSync(subDir) ? fs.readdirSync(subDir).filter(f => f.endsWith('.jsonl')).map(f => path.join(subDir, f)) : [])];
