@@ -329,9 +329,13 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 # Parallel lanes (owner 2026-11-26): a jt.sh, a heavy.sh and a plain command overlap; the receipt keeps the given order.
-SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh-a; echo "Tests:       1 passed, 1 total"; sleep 3' 'echo heavy.sh-b; sleep 3' 'sleep 3; echo plain-c')"; rc=$?; took=$SECONDS
-[ "$rc" = 0 ] && [ "$took" -lt 8 ] && [ "$(echo "$out" | grep '^- PASS' | grep -o 'jt.sh-a\|heavy.sh-b\|plain-c' | uniq | tr "
-" " ")" = "jt.sh-a heavy.sh-b plain-c " ]; ok "check-receipt runs jt.sh, heavy.sh and other commands at the same time, receipt lines in the given order (${took}s for three 3 s commands)" $?
+# Overlap is read from the start times (spread at most 2 s; serial would be 6 s or more), not the wall clock, which a
+# loaded machine stretched past a fixed limit for the old and the new script alike (learn R196).
+rm -f "$T/crpar.log"
+out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "date +%s >> $T/crpar.log; echo jt.sh-a; echo 'Tests:       1 passed, 1 total'; sleep 3" "date +%s >> $T/crpar.log; echo heavy.sh-b; sleep 3" "date +%s >> $T/crpar.log; sleep 3; echo plain-c")"; rc=$?
+took="$(sort -n "$T/crpar.log" | awk 'NR == 1 { a = $1 } { b = $1 } END { print (NR == 3 ? b - a : 99) }')"
+[ "$rc" = 0 ] && [ "$took" -le 2 ] && [ "$(echo "$out" | grep '^- PASS' | grep -o 'jt.sh-a\|heavy.sh-b\|plain-c' | uniq | tr "
+" " ")" = "jt.sh-a heavy.sh-b plain-c " ]; ok "check-receipt runs jt.sh, heavy.sh and other commands at the same time, receipt lines in the given order (starts ${took}s apart)" $?
 SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 'echo jt.sh-a; echo "Tests:       1 passed, 1 total"; sleep 3' 'echo heavy.sh-b; sleep 3')"; rc=$?; took=$SECONDS
 [ "$rc" = 0 ] && [ "$took" -ge 6 ]; ok "check-receipt --serial runs the commands one after the other" $?
 rm -f "$T/jtlane.log"; FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s1 >> $T/jtlane.log; sleep 2; echo e1 >> $T/jtlane.log" "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s2 >> $T/jtlane.log; sleep 2; echo e2 >> $T/jtlane.log" >/dev/null; rc=$?
@@ -357,6 +361,60 @@ rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh --rdb; 
 [ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (exit 4): `exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast: an earlier command failed): `echo jt.sh --rdb' && echo "$out" | grep -q '^- NOT RUN (fail fast.*`sleep 1; echo later'; ok "check-receipt stops at the first red: no later cheap command and no real-DB set starts" $?
 rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 "echo jt.sh --rdb; echo rdb >> $T/ff.log" 'echo jt.sh; echo "jt: --maxWorkers=1"')"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (no jest totals'; ok "check-receipt --serial: a jt.sh run with no totals also stops the real-DB set" $?
+# learn R196: heavy.sh commands of the same `cd <dir>` run one after the other (a type check and next build raced).
+mkdir -p "$T/cr/hd"; rm -f "$T/hd.log"
+FAKE_PR_HEAD="$crh" cr --dry-run 7 "cd hd && echo heavy.sh; echo s1 >> $T/hd.log; sleep 2; echo e1 >> $T/hd.log" "cd hd && echo heavy.sh; echo s2 >> $T/hd.log; sleep 2; echo e2 >> $T/hd.log" >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$T/hd.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs heavy.sh commands of the same cd folder one after the other (learn R196)" $?
+# learn R196: a stopped call ends the process trees of its commands, after a TERM (traps) and after a hard kill (watchdog).
+crk() {  # crk <kill mode>: 0 when the command's process is gone within 20 s after the call's shell is stopped
+  rm -f "$T/crk.pid"
+  ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 FAKE_PR_HEAD="$crh" exec bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 "echo \$\$ > $T/crk.pid; sleep 45; true" ) >/dev/null 2>&1 &
+  local crp=$! w="" c _
+  for _ in $(seq 1 50); do [ -s "$T/crk.pid" ] && break; sleep 0.2; done
+  c="$(cat "$T/crk.pid" 2>/dev/null)"; [ -n "$c" ] || return 1
+  if [ "$1" = term ]; then kill -TERM "$crp"
+  else { read -r w < "/proc/$crp/winpid"; } 2>/dev/null; MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /F >/dev/null 2>&1; fi
+  for _ in $(seq 1 40); do kill -0 "$c" 2>/dev/null || { wait "$crp" 2>/dev/null; return 0; }; sleep 0.5; done
+  kill "$c" 2>/dev/null; return 1
+}
+if command -v taskkill >/dev/null 2>&1; then
+  crk term; ok "check-receipt ends its commands' process trees when it is stopped with a signal (learn R196)" $?
+  crk hard; ok "check-receipt's watchdog ends its commands' process trees when its shell is killed without traps (learn R196)" $?
+fi
+# owner decision 234: on a quiet machine the largest --files-from real-DB list runs as 2 shards of 4 workers at once,
+# with the other real-DB commands in a third lane beside them; a busy machine or a silent broker keeps the serial order.
+mkdir -p "$T/cr/hd" "$T/tdbin" "$T/fjt"
+printf 'a1.test.ts\na2.test.ts\n# a note\n\na3.test.ts\na4.test.ts\na5.test.ts\na6.test.ts\n' > "$T/cr/hd/big.txt"; printf 's1.test.ts\n' > "$T/cr/hd/small.txt"
+cat > "$T/fakejt.sh" <<'EOF'
+l=""; w=""; while [ "$#" -gt 0 ]; do case "$1" in --files-from) l="$2"; shift ;; --maxWorkers=*) w="${1#*=}" ;; esac; shift; done
+d="$(mktemp -d "$FAKEJT_DIR/r.XXXX")"; n="$(grep -cvE '^[[:space:]]*(#|$)' "$l")"
+echo "start $(date +%s) w=${w:-none} n=$n" >> "$FAKEJT_DIR/log"
+grep -vE '^[[:space:]]*(#|$)' "$l" | awk 'BEGIN { printf "{\"testResults\":[" } { printf "%s{\"name\":\"/w/%s\"}", (NR > 1 ? "," : ""), $0 } END { print "]}" }' > "$d/result.json"
+sleep 2; echo "jt: pass, full log $d/jest.log"; echo "Tests:       $n passed, $n total"
+EOF
+printf '#!/usr/bin/env bash\nprintf "%%s" "$FAKE_TD_STATUS"; [ -n "$FAKE_TD_STATUS" ]\n' > "$T/tdbin/curl"; chmod +x "$T/tdbin/curl"
+printf 'while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done\necho "ran $(grep -c . "$list")"\n' > "$T/relall.sh"
+tdq='{"running":[],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
+tdb='{"running":[{"kind":"jest"}],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
+bigc="cd hd && bash $T/fakejt.sh --rdb --files-from big.txt"; smallc="cd hd && bash $T/fakejt.sh --rdb --files-from small.txt"
+crs() {  # crs <broker status>: one call with the big and the small real-DB list
+  rm -f "$T/fjt/log"
+  FAKE_TD_STATUS="$1" PATH="$T/tdbin:$PATH" TESTDECK_DISABLE= FAKEJT_DIR="$T/fjt" TEAM_RDB_SPLIT_MIN=6 FAKE_PR_HEAD="$crh" \
+    TEAM_RELATED_TESTS_CMD="bash $T/relall.sh" cr --dry-run 7 "$bigc" "$smallc"
+}
+spread() { awk '{ print $2 }' "$T/fjt/log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }'; }
+out="$(crs "$tdq")"; rc=$?
+[ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^- PASS: ')" = 4 ] \
+  && [ "$(echo "$out" | sed -n 3p)" = "- PASS: \`$bigc\` (shard 1/2: 3 of 6 files, 4 workers): Tests:       3 passed, 3 total" ] \
+  && [ "$(echo "$out" | sed -n 4p)" = "- PASS: \`$bigc\` (shard 2/2: 3 of 6 files, 4 workers): Tests:       3 passed, 3 total" ] \
+  && [ "$(echo "$out" | sed -n 5p)" = "- PASS: \`$smallc\`: Tests:       1 passed, 1 total" ] \
+  && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 7 test files ran)' \
+  && [ "$(grep -c 'w=4 n=3' "$T/fjt/log")" = 2 ] && grep -q 'w=none n=1' "$T/fjt/log" && [ "$(spread)" -le 1 ]
+ok "check-receipt splits a large real-DB list into 2 shards of 4 workers on a quiet machine, one receipt line each, the related guard reads both (owner decision 234)" $?
+out="$(crs "$tdb")"; rc1=$?; s1="$(spread)"; l1="$(grep -c 'w=none n=6' "$T/fjt/log")"
+out2="$(crs "")"; rc2=$?; s2="$(spread)"; l2="$(grep -c 'w=none n=6' "$T/fjt/log")"
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$s1" -ge 2 ] && [ "$s2" -ge 2 ] && [ "$l1" = 1 ] && [ "$l2" = 1 ] && ! echo "$out$out2" | grep -q shard
+ok "check-receipt keeps the serial real-DB order on a busy machine and when the broker does not answer (owner decision 234)" $?
 
 # 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
 mkdir -p "$T/bl/bin" "$T/bl/tmp"
@@ -428,6 +486,9 @@ out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.te
 [ "$rc1" = 0 ] && ! echo "$out" | grep -q 'name filter' && [ "$rc2" = 0 ]; ok "jt.sh keeps a matching -t run, and an all-skipped run without -t, green" $?
 out="$(FAKE_JSON="$jone" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "^jt: pass, full log .*jest.log "; ok "jt.sh names the log of a green run too" $?
+# learn R196: with the caller's own --maxWorkers the line names it, not a JT_WORKERS value from the environment
+err="$( ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" JT_WORKERS=10 FAKE_JSON="$jone" FAKE_ARGS="$T/jtw.args" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js --maxWorkers=2 2>&1 >/dev/null ) )"
+echo "$err" | grep -q '^jt: workers from the caller (--maxWorkers=2)$' && ! echo "$err" | grep -q 'maxWorkers=10' && [ "$(grep -c '^--maxWorkers' "$T/jtw.args")" = 1 ] && grep -q '^--maxWorkers=2$' "$T/jtw.args"; ok "jt.sh names the caller's worker count, not JT_WORKERS from the environment (learn R196)" $?
 out="$(FAKE_JSON="" jt a.test.js)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "^jt: jest wrote no JSON result (exit 0), so the run counts as failed"; ok "jt.sh fails a run in which jest exits 0 without a JSON result (learn B381)" $?
 jzero='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":0,"numPassedTests":0,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"testResults":[]}'

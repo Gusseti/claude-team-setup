@@ -21,6 +21,15 @@
 # `jt.sh --rdb` command), starts only when all of phase 1 passed. Once any command has failed, no further command
 # starts (receipt line "NOT RUN (fail fast ...)"); commands already running end on their own. --serial keeps the
 # given order inside each phase. So name the cheap checks and the real-DB set as separate commands.
+# Split when quiet (owner decision 234, 2026-11-29, amends the 2026-11-26 rule above): when phase 2 starts and the
+# Testdeck broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
+# TEAM_RDB_SPLIT_RAM_GB (default 8) GB free RAM, the largest `jt.sh --rdb --files-from <file>` command whose file
+# names at least TEAM_RDB_SPLIT_MIN (default 60; 0 turns the split off) test files runs as 2 shards at the same time,
+# each with half of the files (every second line) and --maxWorkers=4 (one 8-worker run of RAM in all); rdb-lock gives
+# each shard its own lane. The other --rdb commands of the call run one after the other in a third lane beside them.
+# Not split: --serial, a command that names its own workers, --shard or RDB_FORCE_LANE, or a busy machine or a
+# broker that does not answer (then today's serial order). Each shard is its own receipt line with its own Tests line,
+# and the related-tests guard reads the result.json of both.
 # The script does not pick the commands: the caller names the proof suites and type checks (orchestrate.md, step 4).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
@@ -65,7 +74,24 @@ if [ "$prhead" != "$head" ]; then
 fi
 
 run="$(mktemp -d)"
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
+# kill_tree <pid>: the process and its descendants (jest runs under npx and bash -c, so the top process is not enough).
+kill_tree() {
+  local w="" c
+  { read -r w < "/proc/$1/winpid"; } 2>/dev/null
+  if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /T /F >/dev/null 2>&1
+  else
+    for c in $(ps -o pid= --ppid "$1" 2>/dev/null); do kill_tree "$c"; done
+  fi
+  kill "$1" 2>/dev/null
+}
+# learn R196: a stopped call (TaskStop, Ctrl+C, a killed shell) left its jest, real-DB lane and queue slot running
+# (B466). Every command's process is recorded; the exit trap ends their trees, and a watchdog does the same when
+# this shell is killed without running its traps.
+kill_trees() { local p; for p in $(cat "$run/pids" 2>/dev/null); do [ -e "/proc/$p" ] && kill_tree "$p"; done; }
+trap 'kill_trees; kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
+trap 'exit 130' INT TERM HUP
+( while kill -0 $$ 2>/dev/null; do sleep 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
 no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
 # run_one <index> <command>: runs one command, keeps its output and exit code, prints it as one block when it ends.
@@ -77,7 +103,8 @@ run_one() {
     echo skip > "$run/$1.rc"; echo "check-receipt: [$1] not started (an earlier command failed): $2" >&2; return
   fi
   echo "check-receipt: [$1] started: $2" >&2
-  bash -c "$2" > "$run/$1.out" 2>&1; rc=$?
+  bash -c "$2" > "$run/$1.out" 2>&1 &
+  local cp=$!; echo "$cp" >> "$run/pids"; wait "$cp"; rc=$?
   echo "$rc" > "$run/$1.rc"
   case "$rc:$2" in 0:*jt.sh*) no_totals "$run/$1.out" && : > "$run/failed" ;; 0:*) ;; *) : > "$run/failed" ;; esac
   until mkdir "$run/print.lock" 2>/dev/null; do sleep 0.2; done
@@ -86,15 +113,39 @@ run_one() {
 }
 # lanes <index>...: runs the given commands, in the three parallel lanes or (--serial) one after the other.
 lanes() {
-  local i
+  local i lp=()
   if [ -n "$serial" ]; then
     for i in "$@"; do run_one "$i" "${cmds[$i]}"; done
     return
   fi
-  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
-  for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*) run_one "$i" "${cmds[$i]}" & ;; esac; done
-  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) &
-  wait
+  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
+  # heavy.sh commands start at once, except that those starting with the same `cd <dir>` run one after the other in the
+  # given order (learn R196: a type check and `next build` of one package raced on its generated .next/types).
+  local -A hl=(); local k
+  for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*)
+    k="#$i"; case "${cmds[$i]}" in "cd "*) k="${cmds[$i]#cd }"; k="${k%%[ &;|]*}" ;; esac
+    hl[$k]="${hl[$k]:-} $i" ;; esac; done
+  for k in "${!hl[@]}"; do ( for i in ${hl[$k]}; do run_one "$i" "${cmds[$i]}"; done ) & lp+=($!); done
+  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
+  wait "${lp[@]}"   # not a bare wait: the watchdog is a job too
+}
+# rdb_list <index>: the file of a `--files-from` real-DB command that may be split, as a path from here; fails if none.
+rdb_list() {
+  local c="${cmds[$1]}" f d=""
+  case "$c" in *--maxWorkers*|*" -w "*|*--runInBand*|*--shard*|*RDB_FORCE_LANE*) return 1 ;; esac
+  case "$c" in *"--files-from "*) f="${c#*--files-from }" ;; *"--files-from="*) f="${c#*--files-from=}" ;; *) return 1 ;; esac
+  f="${f%%[ ;&|]*}"; f="${f//[\"\']/}"
+  case "$f" in /*|[A-Za-z]:*) ;; *) case "$c" in "cd "*) d="${c#cd }"; d="${d%%[ &;|]*}/" ;; esac; f="$top/$d$f" ;; esac
+  [ -r "$f" ] && printf '%s\n' "$f"
+}
+# rdb_quiet: 0 when the broker answers and reports a quiet machine (see "Split when quiet" above).
+rdb_quiet() {
+  [ -z "${TESTDECK_DISABLE:-}" ] || return 1
+  curl -s --connect-timeout 1 --max-time 3 "http://127.0.0.1:${TESTDECK_PORT:-47123}/status" 2>/dev/null | node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => { try { const j = JSON.parse(s);
+      const q = !(j.running || []).length && !(j.queue || []).length && !j.gates_held && !j.paused && !j.user_mode &&
+        !j.foreign_busy && ((j.load || {}).ram_free_gb || 0) >= Number(process.argv[1]);
+      process.exit(q ? 0 : 1) } catch (e) { process.exit(1) } })' "${TEAM_RDB_SPLIT_RAM_GB:-8}"
 }
 cmds=("$@")
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
@@ -102,11 +153,40 @@ cmds=("$@")
 cheap=(); rdb=()
 for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i") ;; *) cheap+=("$i") ;; esac; done
 lanes "${cheap[@]}"
-lanes "${rdb[@]}"
+order=("${!cmds[@]}"); declare -A label=() note=(); split=""; smin="${TEAM_RDB_SPLIT_MIN:-60}"
+if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$smin" != 0 ] && [ -z "${RDB_FORCE_LANE:-}" ]; then
+  best=""; bn=0; bf=""
+  for i in "${rdb[@]}"; do
+    lf="$(rdb_list "$i")" || continue
+    n="$(grep -cvE '^[[:space:]]*(#|$)' "$lf")"; [ "$n" -gt "$bn" ] && { best=$i; bn=$n; bf=$lf; }
+  done
+  if [ -n "$best" ] && [ "$bn" -ge "$smin" ]; then
+    if rdb_quiet; then
+      grep -vE '^[[:space:]]*(#|$)' "$bf" | awk -v a="$run/shard1.txt" -v b="$run/shard2.txt" 'NR % 2 { print > a; next } { print > b }'
+      c="${cmds[$best]}"; n2=${#cmds[@]}; lf="${c#*--files-from}"; lf="${lf#[ =]}"; lf="${lf%%[ ;&|]*}"
+      cmds[$n2]="${c/"$lf"/"$run/shard2.txt --maxWorkers=4"}"; cmds[$best]="${c/"$lf"/"$run/shard1.txt --maxWorkers=4"}"
+      label[$best]="$c"; note[$best]=" (shard 1/2: $(grep -c . "$run/shard1.txt") of $bn files, 4 workers)"
+      label[$n2]="$c"; note[$n2]=" (shard 2/2: $(grep -c . "$run/shard2.txt") of $bn files, 4 workers)"
+      order=(); for i in "${!cmds[@]}"; do [ "$i" = "$n2" ] && continue; order+=("$i"); [ "$i" = "$best" ] && order+=("$n2"); done
+      split=1; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards of 4 workers on 2 lanes (owner decision 234)" >&2
+    else
+      echo "check-receipt: machine busy or test broker silent: the real-DB set runs one after the other" >&2
+    fi
+  fi
+fi
+if [ -n "$split" ]; then
+  rest=(); for i in "${rdb[@]}"; do [ "$i" = "$best" ] || rest+=("$i"); done
+  ( run_one "$best" "${cmds[$best]}" ) & sp=($!)
+  ( run_one "$n2" "${cmds[$n2]}" ) & sp+=($!)
+  ( for i in "${rest[@]}"; do run_one "$i" "${cmds[$i]}"; done ) & sp+=($!)
+  wait "${sp[@]}"
+else
+  lanes "${rdb[@]}"
+fi
 
 # The receipt keeps the order the caller gave.
 lines=""; failed=""; allout=""
-for i in "${!cmds[@]}"; do
+for i in "${order[@]}"; do
   c="${cmds[$i]}"
   rc="$(cat "$run/$i.rc" 2>/dev/null)"; [ -n "$rc" ] || rc=1
   out="$(cat "$run/$i.out" 2>/dev/null)"
@@ -121,7 +201,7 @@ for i in "${!cmds[@]}"; do
       res="FAIL (no jest totals, learn R169)"; failed=1
     fi ;;
   esac
-  lines="$lines- $res: \`$c\`: ${sum:0:160}"$'\n'
+  lines="$lines- $res: \`${label[$i]:-$c}\`${note[$i]:-}: ${sum:0:160}"$'\n'
 done
 
 if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then

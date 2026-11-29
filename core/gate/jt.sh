@@ -218,7 +218,8 @@ case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
     fi
   fi ;;
 esac
-case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *)
+_jt_wcaller=""
+case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *)
   : "${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
   # One test run of a batch gets at most TEAM_JT_MAX_WORKERS (default 8), whatever the broker grants (owner 2026-11-25,
   # learn R163: a grant of 21 took about 10 GB). Inside a gate the gate's own count stays.
@@ -228,7 +229,11 @@ case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) ;; *)
     case "$JT_WORKERS$_jt_cap" in *[!0-9]*) ;; *) [ "$JT_WORKERS" -gt "$_jt_cap" ] && JT_WORKERS=$_jt_cap ;; esac
   fi
   set -- --maxWorkers="$JT_WORKERS" "$@";; esac
-echo "jt: --maxWorkers=${JT_WORKERS:-caller}" >&2
+# learn R196: with the caller's own flag the line named the broker's JT_WORKERS from the environment (B466 saw 10 while
+# --maxWorkers=2 ran); it now says what jest gets.
+if [ -n "$_jt_wcaller" ]; then
+  echo "jt: workers from the caller ($(printf '%s\n' "$@" | grep -m1 -E '^(--maxWorkers|-w$|--runInBand$|-i$)'))" >&2
+else echo "jt: --maxWorkers=$JT_WORKERS" >&2; fi
 
 DIR="${TMPDIR:-/tmp}/jt-$$-$(date +%s)"
 mkdir -p "$DIR"
