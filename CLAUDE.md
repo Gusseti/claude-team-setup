@@ -38,7 +38,7 @@ When `--check` reports drift, read the diff. A live edit that is right goes into
 | PROJECT learn proposals | the project's tracker (guards) or its local `learn-proposals-open.md` | no (local file) | the Master files guards; a rule change waits for the owner |
 | Vendored third-party plugins and skills (`plugins/`, `vendor/skills/`) | this repository, in their own folder with their licence file; one row each in `THIRD-PARTY-NOTICES.md` | yes, here | never edit a vendored copy by hand; replace it from upstream as a whole in one commit `vendor(<name>): <old> to <new>`, with its licence file (`README.md`) |
 | Backups `backup-team-setup-<time>/` | `~/.claude`, made by the installer | never | machine only; delete by hand when no longer needed |
-| Personal files: `settings.json`, the user's own `CLAUDE.md`, memory, credentials, session logs | the user's `~/.claude` | never | this repository neither contains nor touches them (the installer never overwrites them) |
+| Personal files: the user's own `CLAUDE.md`, memory, credentials, session logs, and the personal and machine keys of `settings.json` (theme, notifications, update channel, `autoMode`, a local marketplace) | the user's `~/.claude` | never | this repository neither contains nor touches them. The team part of `settings.json` (hooks, plugins, `env`, `permissions`, workflow and compaction keys) comes from `settings/hooks.template.json` and is merged in by `install.sh --apply` (owner 2026-11-29); `settings.json` is never copied whole |
 
 ## Third-party copies
 

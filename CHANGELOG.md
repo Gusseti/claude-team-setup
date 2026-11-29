@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **settings.json from the team repo** (owner 2026-11-29): every `install.sh --apply` merges the team part of `~/.claude/settings.json` (hooks, plugins, `env`, `permissions`, workflow and compaction keys) from `settings/hooks.template.json`; personal and machine keys stay; `--check` lists drift.
 - **Split when quiet** (owner decision 234): `check-receipt.sh` runs a large real-DB `--files-from` list as 2 shards of 4 workers on 2 lanes at once when the test broker reports a quiet machine, with the other real-DB commands on a third lane; a busy machine keeps the serial order. Keys `TEAM_RDB_SPLIT_MIN` (60) and `TEAM_RDB_SPLIT_RAM_GB` (8). Also (learn R196): a stopped check ends its commands' process trees, `heavy.sh` commands of one folder run one after the other, and `jt.sh` names the caller's worker flag.
 - **No receipt without jest totals** (learn R169): `check-receipt.sh` fails a `jt.sh` command that exits 0 but prints no `Tests:` line with at least one test. A PR got `Check: PASS` while its test line read only `jt: --maxWorkers=1`. `jt.sh` itself now exits 1 for such a run (seen a second time after a Testdeck low-RAM stop).
 - **The merge guard blocks a merge without a check receipt** (owner 2026-11-26): `TEAM_MERGE_GUARD_CHECK` defaults to `block` (was `warn`). A PR that needs no check, a docs PR included, needs the comment `No-check (head <sha>): <reason>`. The reviewer question stays `warn`.

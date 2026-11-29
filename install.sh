@@ -10,10 +10,10 @@
 #                with the same relative path. It never deletes a file. Each file is written to a temp name and renamed,
 #                so a script that is running right now is never overwritten in place.
 # --force        --apply is refused (exit 4) while a test-queue slot is held or a gate freeze file is active; --force overrides.
-# --merge-hooks  merge the hook entries of settings/hooks.template.json into <CLAUDE_HOME>/settings.json (with --apply;
-#                without it only shows what would be added). Entries already present (same command, or same script name
-#                under .../hooks/) are skipped, every other key stays, a backup is saved first. Without this flag the hook
-#                block is only printed: settings.json is never overwritten.
+# settings.json (owner 2026-11-29): settings/hooks.template.json is its team source. --apply merges it in (the dry run shows
+#                what would change, --check lists each difference): missing hook entries are added, the plugins and the
+#                keys of its "settings" block are set to the template's values, every other key and entry stays, and a
+#                backup is saved first (settings/merge-settings.js). --merge-hooks is still accepted and does nothing more.
 # --only SCOPE   limit the run to one scope.
 # --check        drift check, for a loop: print one line per file that is new or differs from this repo, then a count, and
 #                exit 1 when there is any (0 when the install matches). Writes nothing, needs no queue slot.
@@ -180,6 +180,10 @@ while IFS='|' read -r scope rel dest st res; do
 done < <(cd "$SRC" && items | selected | statuses "$APPLY")
 
 if [ "$CHECK" -eq 1 ]; then
+  if want hooks; then
+    sd="$(node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" check)" || sd="settings settings.json: not valid JSON"
+    [ -n "$sd" ] && { printf '%s\n' "$sd"; nchg=$((nchg + $(printf '%s\n' "$sd" | grep -c .))); }
+  fi
   echo "$((nnew+nchg)) file(s) differ"
   [ $((nnew+nchg)) -eq 0 ]; exit
 fi
@@ -194,46 +198,9 @@ if want gate; then
   fi
 fi
 
-# settings: hooks
+# settings: settings.json from the team template (owner 2026-11-29): hooks, plugins and the team values, see settings/merge-settings.js
 if want hooks; then
-  tpl="$SRC/settings/hooks.template.json"; sj="$CLAUDE_HOME/settings.json"
-  if [ "$MERGE" -eq 1 ]; then
-    node -e '
-const fs = require("fs");
-const [tpl, target, apply, bk] = process.argv.slice(1);
-const t = JSON.parse(fs.readFileSync(tpl, "utf8"));
-let cur = {};
-if (fs.existsSync(target)) { try { cur = JSON.parse(fs.readFileSync(target, "utf8")); } catch (e) { console.error("install: settings.json is not valid JSON; not touching it"); process.exit(3); } }
-const bs = String.fromCharCode(92);
-const key = c => { const x = String(c).split(bs).join("/"); const i = x.indexOf("/hooks/"); return i < 0 ? x : "hooks:" + x.slice(i + 7).replace(/["\x27]/g, "").trim(); };
-cur.hooks = cur.hooks || {};
-const have = new Set();
-for (const [ev, groups] of Object.entries(cur.hooks)) for (const g of groups) for (const h of (g.hooks || [])) have.add(ev + "|" + (g.matcher || "") + "|" + key(h.command));
-const added = [];
-for (const [ev, groups] of Object.entries(t.hooks)) {
-  for (const g of groups) {
-    const fresh = (g.hooks || []).filter(h => !have.has(ev + "|" + (g.matcher || "") + "|" + key(h.command)));
-    if (!fresh.length) continue;
-    cur.hooks[ev] = cur.hooks[ev] || [];
-    let dst = cur.hooks[ev].find(x => x.matcher === g.matcher);
-    if (!dst) { dst = Object.assign({}, g, { hooks: [] }); cur.hooks[ev].push(dst); }
-    for (const h of fresh) { dst.hooks.push(h); have.add(ev + "|" + (g.matcher || "") + "|" + key(h.command)); added.push(ev + " [" + (g.matcher || "") + "] " + h.command); }
-  }
-}
-if (!added.length) { console.log("hooks:    nothing to add, settings.json already wires every hook"); process.exit(0); }
-console.log((apply === "1" ? "hooks:    merged " : "hooks:    would add ") + added.length + " entr" + (added.length === 1 ? "y" : "ies") + " to settings.json");
-for (const a of added) console.log("          + " + a);
-if (apply !== "1") process.exit(0);
-if (fs.existsSync(target)) { fs.mkdirSync(require("path").dirname(bk + "/settings.json"), { recursive: true }); fs.copyFileSync(target, bk + "/settings.json"); }
-const tmp = target + ".new." + process.pid;
-fs.writeFileSync(tmp, JSON.stringify(cur, null, 2) + "\n");
-fs.renameSync(tmp, target);
-' "$tpl" "$sj" "$APPLY" "$BK" || nfail=$((nfail+1))
-  else
-    echo "hooks:    settings.json is never overwritten. Add this block to $sj (or rerun with --apply --merge-hooks):"
-    node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(JSON.stringify({hooks:t.hooks},null,2))' "$tpl" | sed 's/^/          /'
-    echo "          Plugins (enabledPlugins, extraKnownMarketplaces) are listed in settings/hooks.template.json; add the ones you want yourself."
-  fi
+  node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" "$([ "$APPLY" -eq 1 ] && echo apply || echo dry)" "$BK" || nfail=$((nfail+1))
 fi
 if want claude; then
   echo "claude:   CLAUDE.md is installed as CLAUDE.team.md. Add this one line to your own $CLAUDE_HOME/CLAUDE.md:   @CLAUDE.team.md"

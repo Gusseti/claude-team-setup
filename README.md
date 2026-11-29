@@ -16,14 +16,14 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `core/rules/` | `~/.claude/CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
 | `learning/` | not installed | the setup's own improvement list: open and applied proposals (see "Learning" below) |
-| `settings/` | printed, or merged with `--merge-hooks` | hook wiring and the plugin list |
+| `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
 | `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`. Installed like the core skills; a target that is a link is skipped |
 | `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
 
-**Never included:** credentials, `.env` files, `settings.json` itself, memory, session logs, plugin caches, state files (queue, freeze, Terra status), `*.bak` files. `scripts/check-no-secrets.sh` enforces this on every commit.
+**Never included:** credentials, `.env` files, `settings.json` itself (only its team keys, in `settings/hooks.template.json`), memory, session logs, plugin caches, state files (queue, freeze, Terra status), `*.bak` files. `scripts/check-no-secrets.sh` enforces this on every commit.
 
 ## Prerequisites
 
@@ -38,8 +38,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 ```bash
 git clone <this repo> && cd claude-team-setup
 bash install.sh                 # dry run: one line per file, new / changed / same
-bash install.sh --apply         # copy; replaced files are saved under ~/.claude/backup-team-setup-<UTC time>/
-bash install.sh --apply --merge-hooks   # also merge the hook entries into ~/.claude/settings.json
+bash install.sh --apply         # copy, and merge the team part of ~/.claude/settings.json; replaced files are saved under ~/.claude/backup-team-setup-<UTC time>/
 ```
 
 On Windows PowerShell: `./install.ps1 --apply` (it calls Git Bash and runs the same `install.sh`).
@@ -49,9 +48,8 @@ Then, once:
 1. Edit the machine file `~/.claude/gate/team-setup.env` (paths and start commands of this computer; table below).
 2. In each project: `bash install.sh --apply --init-project /path/to/project`, fill in `<project>/.claude/team-setup.env` and the overlay files `<project>/.claude/team/*.md` (delete the sections you do not need) and commit them.
 3. Add `@CLAUDE.team.md` to your `~/.claude/CLAUDE.md`.
-4. Without `--merge-hooks`, paste the printed hook block into `settings.json`.
 
-The installer never deletes a file, never overwrites `settings.json` or `CLAUDE.md`, and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
+The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `settings.json` only the hooks and values of `settings/hooks.template.json` (every other key and entry stays, a backup first; `--check` lists what differs), and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
 
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
 

@@ -24,7 +24,9 @@ missing=0
 for f in core/agents/*.md core/commands/*.md core/skills/master-dispatch/* core/gate/* core/hooks/*; do g="${f#core/}"; [ -f "$CLAUDE_HOME/$g" ] || { echo "missing: $g"; missing=1; }; done
 for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
 ok "every expected file installed" $missing
-[ ! -e "$CLAUDE_HOME/CLAUDE.md" ] && [ ! -e "$CLAUDE_HOME/settings.json" ]; ok "CLAUDE.md and settings.json never created" $?
+[ ! -e "$CLAUDE_HOME/CLAUDE.md" ]; ok "CLAUDE.md never created" $?
+# a fresh settings.json holds only the team part of the template (hooks, plugins, marketplaces, the settings block)
+node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const t=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));const allowed=new Set(["hooks","enabledPlugins","extraKnownMarketplaces",...Object.keys(t.settings||{})]);process.exit(Object.keys(s).every(k=>allowed.has(k))&&s.hooks?0:1)' "$CLAUDE_HOME/settings.json" "$R/settings/hooks.template.json"; ok "a fresh settings.json holds only the team part" $?
 # the repo's own rule files for agents are never installed; --apply writes the generated TEAM-SETUP.md
 [ ! -e "$CLAUDE_HOME/AGENTS.md" ] && ! I | grep -qE '(^| )(CLAUDE|AGENTS).md$' && [ -f "$R/CLAUDE.md" ] && [ -f "$R/AGENTS.md" ]; ok "the root CLAUDE.md and AGENTS.md are not installed" $?
 head -1 "$R/CLAUDE.md" | grep -q 'never installs this file'; ok "the root CLAUDE.md says in its first line that it is not installed" $?
@@ -150,6 +152,21 @@ I --apply --merge-hooks --only hooks | grep -q 'nothing to add'; ok "second merg
 node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));s.hooks.PreToolUse=s.hooks.PreToolUse.filter(g=>g.matcher!=="PowerShell");require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
 I --apply --merge-hooks --only hooks >/dev/null
 node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ps=s.hooks.PreToolUse.filter(g=>g.matcher==="PowerShell");const bash=s.hooks.PreToolUse.filter(g=>g.matcher==="Bash");process.exit(ps.length===1&&JSON.stringify(ps).includes("secret-print-guard.js")&&JSON.stringify(bash).split("secret-print-guard.js").length===2?0:1)' "$CLAUDE_HOME/settings.json"; ok "hook merge adds a matcher block that is missing, although its hook already sits under another matcher" $?
+# settings.json from the team template (owner 2026-11-29): --apply sets the team values and keeps the machine's own keys and entries
+node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));Object.assign(s,{autoMode:{environment:["own"]},enabledPlugins:{"mine@local":true},extraKnownMarketplaces:{local:{source:{source:"directory",path:"x"}}},env:{OWN:"1",CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH:"9"},autoCompactWindow:1});require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
+out="$(I --apply --only hooks)"; rc=$?
+node -e '
+const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const ok = s.theme === "dark" && s.autoMode.environment[0] === "own" && s.enabledPlugins["mine@local"] === true && s.enabledPlugins["caveman@caveman"] === true
+  && s.extraKnownMarketplaces.local && s.extraKnownMarketplaces.ponytail && s.env.OWN === "1" && s.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH === "2"
+  && s.permissions.defaultMode === "auto" && s.autoCompactWindow === 400000 && s.enableWorkflows === true;
+process.exit(ok ? 0 : 1);' "$CLAUDE_HOME/settings.json" && [ "$rc" = 0 ] && echo "$out" | grep -q '^settings: merged '
+ok "--apply sets the team values of settings.json and keeps the machine's own keys and entries (owner 2026-11-29)" $?
+node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));s.autoCompactWindow=5;require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
+out="$(I --check --only hooks)"; rc=$?
+I --apply --only hooks >/dev/null; out2="$(I --check --only hooks)"; rc2=$?
+[ "$rc" = 1 ] && echo "$out" | grep -qx 'settings settings.json: set autoCompactWindow = 400000' && [ "$(echo "$out" | tail -1)" = "1 file(s) differ" ] && [ "$rc2" = 0 ] && [ "$out2" = "0 file(s) differ" ]
+ok "--check lists a team value that drifted in settings.json, and --apply clears it (owner 2026-11-29)" $?
 
 # 8b --init-project: the project config from the example, only when missing
 mkdir -p "$T/newproj"

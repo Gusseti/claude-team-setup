@@ -1,5 +1,5 @@
 {
-  "_readme": "Template, not a settings file. install.sh --merge-hooks merges ONLY the 'hooks' block into ~/.claude/settings.json (skips entries that are already wired). Commands use $HOME, which expands in bash, zsh and PowerShell (not in cmd.exe). 'enabledPlugins' and 'extraKnownMarketplaces' are the plugins the setup was built with; they are never merged: add the ones you want yourself (Claude Code: /plugin). Hook scripts that are installed but not wired here: graphify-nav.js (opt-in, needs the graphify skill), precommit.js (called by a git-hooks wrapper that is not part of this repo), caveman-statusline.ps1 (status line of the caveman plugin), railway-watch-bg.ps1 (started by railway-watch.js).",
+  "_readme": "Template, not a settings file. The team source of ~/.claude/settings.json (owner 2026-11-29): every install.sh --apply merges it in with settings/merge-settings.js, and --check lists what differs. 'hooks': entries that are missing are added (same command, or same script name under .../hooks/, counts as present). 'enabledPlugins', 'extraKnownMarketplaces' and each key of 'settings': the values named here are set; any other entry of the machine (a local marketplace, a plugin of its own) stays. Keys this file does not name stay as the machine has them: personal ones (theme, notifications, update channel, the dangerous-mode prompt) and machine ones (autoMode, whose environment lines describe the machine). A backup is saved before each write. Commands use $HOME, which expands in bash, zsh and PowerShell (not in cmd.exe). Hook scripts that are installed but not wired here: graphify-nav.js (opt-in, needs the graphify skill), precommit.js (called by a git-hooks wrapper that is not part of this repo), caveman-statusline.ps1 (status line of the caveman plugin), railway-watch-bg.ps1 (started by railway-watch.js).",
   "hooks": {
     "PreToolUse": [
       {
@@ -52,6 +52,13 @@
         ]
       }
     ]
+  },
+  "settings": {
+    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1" },
+    "permissions": { "defaultMode": "auto" },
+    "enableWorkflows": true,
+    "autoCompactWindow": 400000,
+    "skipWorkflowUsageWarning": true
   },
   "enabledPlugins": {
     "caveman@caveman": true,
