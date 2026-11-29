@@ -39,6 +39,15 @@ FORCE="${RDB_FORCE_LANE:-}"
 # starts the first free lane that is down, and every run records its use so idle lanes are shut down after a while.
 ONDEMAND="${TEAM_RDB_LANE_SCRIPTS:+1}"
 LANES_IDLE="$(dirname "${BASH_SOURCE[0]}")/lanes-idle.sh"
+# Testdeck 1.0 (T6): a run under a Testdeck ticket (TD_TICKET from the caller's slot_take) tells the broker its phase
+# ("lane-wait" while it waits for or starts a lane, so the stall guard leaves it alone; "run" once it holds one) and its
+# lane, and writes the ticket into the lane lock, so the DB lanes page can name the job. 0.1.x ignores both.
+TD_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
+td_phase() {
+  [ -n "${TD_TICKET:-}" ] && [ -z "${TESTDECK_DISABLE:-}" ] && [ -r "$TD_CLIENT" ] || return 0
+  declare -F td_started >/dev/null || . "$TD_CLIENT"
+  td_started "" "" "$1" "${2:-}"
+}
 
 NAMES=(A B C D)
 LOCKS=("${RDB_LOCK_DIR:-$ROOT/.rdb-lock}" "$ROOT/.rdb-lock-b" "$ROOT/.rdb-lock-c" "$ROOT/.rdb-lock-d")
@@ -182,11 +191,13 @@ while :; do
       try_lock "${LOCKS[$i]}" || continue
       echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"   # owned while the server starts (no 30 s stale rule)
       echo "rdb-lock: lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) is stopped; starting it for this run" >&2
-      if bash "$LANES_IDLE" start "$i"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
+      td_phase lane-wait "${NAMES[$i]}"
+      if LANES_LOCK_HELD=1 bash "$LANES_IDLE" start "$i"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
       rm -rf "${LOCKS[$i]}"
     done
   fi
   if [ "$announced" -eq 0 ]; then
+    td_phase lane-wait
     echo "rdb-lock: waiting for a free lane (A pid $(cat "${LOCKS[0]}/pid" 2>/dev/null): $(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
     # learn G48: a configured lane whose servers do not answer is skipped without a word otherwise (after a reboot only
     # lane A ran for 34 hours and every run shared it). One line per waiting run names those lanes.
@@ -212,7 +223,8 @@ done
 if [ -n "$ONDEMAND" ] && [ -n "$FORCE" ] && ! mysql_port_open "${MPORTS[$LANE_I]}"; then
   echo "$$" > "$LOCK/pid"; pid_id "$$" > "$LOCK/pidid"
   echo "rdb-lock: forced lane $LANE (MySQL :${MPORTS[$LANE_I]}) is stopped; starting it for this run" >&2
-  bash "$LANES_IDLE" start "$LANE_I" || { echo "rdb-lock: could not start forced lane $LANE" >&2; rm -rf "$LOCK"; exit 2; }
+  td_phase lane-wait "$LANE"
+  LANES_LOCK_HELD=1 bash "$LANES_IDLE" start "$LANE_I" || { echo "rdb-lock: could not start forced lane $LANE" >&2; rm -rf "$LOCK"; exit 2; }
 fi
 # learn R178: lane A is the fallback when no lane answers; say so in one line instead of a run of connection errors.
 if [ "${LANE_I:-}" = 0 ] && [ -z "${FORCE:-}" ] && ! (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null; then
@@ -222,6 +234,8 @@ echo "$$" > "$LOCK/pid"
 pid_id "$$" > "$LOCK/pidid"
 date +%s > "$LOCK/since"
 printf '%s ' "$PWD:" "$@" > "$LOCK/cmd"
+case "${TD_TICKET:-}" in ''|*[!0-9]*) ;; *) echo "$TD_TICKET" > "$LOCK/ticket" ;; esac
+td_phase run "$LANE"
 
 child=""
 

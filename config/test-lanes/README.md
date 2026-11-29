@@ -51,6 +51,8 @@ The lane servers hold memory while nobody runs tests, so with the machine key `T
 - a run that finds no free lane that answers starts the first free lane that is down, detached, and waits until it answers (a cold start takes a few seconds);
 - a run that pins a lane (`RDB_FORCE_LANE`; the gate pins lane A) starts that lane the same way when it is down, under its lock (learn R194);
 - every run records its use, and one detached watcher checks every minute: a lane that nobody locked or used for `TEAM_RDB_IDLE_MIN` minutes (default 15) is shut down cleanly with `TEAM_RDB_MYSQLADMIN ... shutdown`, under its lane lock; the watcher ends when no lane answers;
+- `lanes-idle.sh start <lane 0-3>` and `lanes-idle.sh stop <lane 0-3>` start or stop one lane by hand (the test broker's Start and Stop buttons call them); both hold the lane lock, so a start never runs a second server on a lane that is starting or in use, and a stop refuses a lane a run holds;
+- under a Testdeck ticket, `rdb-lock-lanes4.sh` writes the ticket into the lane lock (`ticket`) and tells the broker the run's phase (`lane-wait`, `run`) and lane;
 - each start and stop is a line in `~/.claude/gate/.rdb-lanes.log`.
 
 Redis is not started or stopped this way: start it once (it is small). A lane started by hand is stopped after the idle time too.

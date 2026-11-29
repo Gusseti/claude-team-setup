@@ -8,7 +8,12 @@
 #   TEAM_RDB_IDLE_MIN      minutes without a run before a lane is stopped (default 15)
 # usage:
 #   lanes-idle.sh start <lane 0-3>   start the lane's MySQL detached from this session; exit 0 once it answers as
-#                                    RDB_LANE_VERSION (default 9.7), exit 1 after LANES_START_WAIT seconds (default 90)
+#                                    RDB_LANE_VERSION (default 9.7), exit 1 after LANES_START_WAIT seconds (default 90).
+#                                    A lane that already answers is left as it is (exit 0). It holds the lane lock while
+#                                    the server starts (LANES_LOCK_HELD=1: the caller holds it, as rdb-lock-lanes4.sh
+#                                    does), so two starters never start two servers on one data folder; a lane locked by
+#                                    someone else is waited for until it answers
+#   lanes-idle.sh stop <lane 0-3>    stop that lane now under its lock (Testdeck's Stop); exit 1 while a run holds it
 #   lanes-idle.sh used <lane 0-3>    record a use of the lane now
 #   lanes-idle.sh watch              start the watcher unless one runs: every 60 s a stop-idle pass, until no lane answers
 #   lanes-idle.sh stop-idle          one pass: stop each lane that answers, is not locked and is idle; it holds the lane
@@ -60,11 +65,35 @@ detach() {
 
 lane_ok() { case "${1:-}" in 0|1|2|3) [ -n "${MPORTS[$1]:-}" ] ;; *) return 1 ;; esac; }
 
+# stop_lane <lane> <why>: shuts the lane's MySQL down while holding its lock (the caller took it with mkdir), logs the
+# result and frees the lock. Exit 1 when the server still answers after 30 s.
+stop_lane() {
+  local i="$1" rc=0
+  echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"; echo "lanes-idle stop" > "${LOCKS[$i]}/cmd"
+  "$TEAM_RDB_MYSQLADMIN" -h127.0.0.1 -P"${MPORTS[$i]}" -uroot shutdown >/dev/null 2>&1
+  for _ in $(seq 1 30); do port_open "${MPORTS[$i]}" || break; sleep 1; done
+  if port_open "${MPORTS[$i]}"; then log "lane ${NAMES[$i]}: shutdown asked, MySQL :${MPORTS[$i]} still answers"; rc=1
+  else log "stopped lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) $2"; fi
+  rm -rf "${LOCKS[$i]}"
+  return $rc
+}
+
 case "${1:-}" in
   start)
     i="${2:-}"; lane_ok "$i" || { echo "lanes-idle: usage: start <lane 0-3>" >&2; exit 2; }
     s="${SCRIPTS[$i]:-}"
     [ -n "$s" ] && [ -f "$s" ] || { echo "lanes-idle: no start script for lane ${NAMES[$i]} (TEAM_RDB_LANE_SCRIPTS)" >&2; exit 1; }
+    greeting_ok "${MPORTS[$i]}" && { bash "$SELF" used "$i"; exit 0; }
+    if [ -z "${LANES_LOCK_HELD:-}" ]; then
+      if ! mkdir "${LOCKS[$i]}" 2>/dev/null; then
+        # A run holds the lane, or another start or stop does: wait for the lane to answer instead of starting a second server.
+        for _ in $(seq 1 "${LANES_START_WAIT:-90}"); do greeting_ok "${MPORTS[$i]}" && exit 0; sleep 1; done
+        echo "lanes-idle: lane ${NAMES[$i]} is locked by pid $(cat "${LOCKS[$i]}/pid" 2>/dev/null) ($(cat "${LOCKS[$i]}/cmd" 2>/dev/null)) and did not answer within ${LANES_START_WAIT:-90} s" >&2
+        exit 1
+      fi
+      echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"; echo "lanes-idle start" > "${LOCKS[$i]}/cmd"
+      trap 'rm -rf "${LOCKS[$i]}"' EXIT
+    fi
     f="$ROOT/.rdb-start-${NAMES[$i]}.sh"
     printf '#!/bin/sh\nexport PATH=%q\nexec sh %q > %q 2>&1\n' "$PATH" "$s" "$(dirname "$s")/mysqld-lane.log" > "$f"
     detach "$f" clean || { echo "lanes-idle: could not start lane ${NAMES[$i]} detached" >&2; exit 1; }
@@ -88,13 +117,17 @@ case "${1:-}" in
       last=$(cat "$u" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=$now ;; esac
       [ $(( now - last )) -ge $(( IDLE_MIN * 60 )) ] || continue
       mkdir "${LOCKS[$i]}" 2>/dev/null || continue   # a run holds the lane (or another stop does)
-      echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"; echo "lanes-idle stop" > "${LOCKS[$i]}/cmd"
-      "$TEAM_RDB_MYSQLADMIN" -h127.0.0.1 -P"${MPORTS[$i]}" -uroot shutdown >/dev/null 2>&1
-      for _ in $(seq 1 30); do port_open "${MPORTS[$i]}" || break; sleep 1; done
-      if port_open "${MPORTS[$i]}"; then log "lane ${NAMES[$i]}: shutdown asked, MySQL :${MPORTS[$i]} still answers"
-      else log "stopped lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) after $(( (now - last) / 60 )) min without a run"; fi
-      rm -rf "${LOCKS[$i]}"
+      stop_lane "$i" "after $(( (now - last) / 60 )) min without a run"
     done ;;
+  stop)
+    i="${2:-}"; lane_ok "$i" || { echo "lanes-idle: usage: stop <lane 0-3>" >&2; exit 2; }
+    [ -n "${TEAM_RDB_MYSQLADMIN:-}" ] || { echo "lanes-idle: set TEAM_RDB_MYSQLADMIN in the machine file" >&2; exit 2; }
+    port_open "${MPORTS[$i]}" || { echo "lanes-idle: lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) is not running"; exit 0; }
+    if ! mkdir "${LOCKS[$i]}" 2>/dev/null; then
+      echo "lanes-idle: lane ${NAMES[$i]} is in use by pid $(cat "${LOCKS[$i]}/pid" 2>/dev/null) ($(cat "${LOCKS[$i]}/cmd" 2>/dev/null)); not stopped" >&2
+      exit 1
+    fi
+    stop_lane "$i" "on request" ;;
   watch)
     p="$ROOT/.rdb-idle-watch"
     w=$(sed -n 1p "$p" 2>/dev/null); wid=$(sed -n 2p "$p" 2>/dev/null)
@@ -112,5 +145,5 @@ case "${1:-}" in
       [ -n "$up" ] || break
     done
     [ "$(sed -n 1p "$p" 2>/dev/null)" = "$$" ] && rm -f "$p" ;;
-  *) echo "usage: lanes-idle.sh start <lane> | used <lane> | watch | stop-idle" >&2; exit 2 ;;
+  *) echo "usage: lanes-idle.sh start <lane> | stop <lane> | used <lane> | watch | stop-idle" >&2; exit 2 ;;
 esac

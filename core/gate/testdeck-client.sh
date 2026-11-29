@@ -7,11 +7,14 @@
 #   td_up                    0 when the broker answers on 127.0.0.1:${TESTDECK_PORT:-47123}
 #   td_acquire [kind]        0 granted (exports TD_TICKET, TD_WORKERS, JT_WORKERS; starts heartbeats),
 #                            1 broker unreachable or lost, 3 cancelled in the Testdeck queue
-#   td_started [glob] [pid]  updates the jest log glob and/or the Windows pid of the running ticket
+#   td_started [log] [pid] [phase] [lane]
+#                            updates the running ticket: the jest log (a glob, or this run's exact path), the Windows
+#                            pid, and (Testdeck 1.0) the phase ("lane-wait", "run") and the DB lane; "" keeps a value
 #   td_release [exit code]   releases the ticket and stops the heartbeats
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
-# TD_PRIORITY (integer).
+# TD_PRIORITY (integer). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
+# window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses).
 
 _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
 
@@ -89,7 +92,7 @@ td_up() {
 }
 
 td_acquire() {
-  local kind="${1:-}" body resp st pos="" p eta w="" lg=null pr cmd req paths
+  local kind="${1:-}" body resp st seen="" said=0 p eta why w="" lg=null lb pr cmd req paths
   local cwd=$PWD tmp="${TMPDIR:-/tmp}" sep=/
   [ -n "${TESTDECK_DISABLE:-}" ] && return 1
   command -v curl >/dev/null 2>&1 || return 1
@@ -118,6 +121,12 @@ td_acquire() {
   # this request replaces (it goes to the queue head).
   [ -n "${TD_REQUEUE_OK:-}" ] && body+=",\"requeue_ok\":true"
   case "${TD_REQUEUE_OF:-}" in ''|*[!0-9]*) ;; *) body+=",\"requeue_of\":$TD_REQUEUE_OF";; esac
+  # Testdeck 1.0 job facts (T5): the window shows the label, a DB-lane job gets its lane warmed while it queues, and
+  # the admission reserves cores for no more workers than the job will use.
+  if [ -n "${TD_LABEL:-}" ]; then _td_esc lb "$TD_LABEL"; body+=",\"label\":\"$lb\""; fi
+  [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
+  case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac
+  case "${TD_MAX_WORKERS:-}" in ''|*[!0-9]*|0) ;; *) body+=",\"max_workers\":$TD_MAX_WORKERS";; esac
   body+="}"
   TD_TICKET=""
   while :; do
@@ -137,9 +146,13 @@ td_acquire() {
         _td_get TD_TICKET "$resp" ticket
         _td_get p "$resp" position
         _td_get eta "$resp" eta_secs
-        if [ "$p" != "$pos" ]; then
-          echo "queue: waiting in Testdeck, position $p, about ${eta:-?} s" >&2
-          pos=$p
+        _td_get why "$resp" why
+        # Testdeck 1.0 says why the job waits; 0.1.x sends an estimate instead. A new position always prints, a new
+        # reason at the same position at most every 2 minutes, so a long wait stays a few lines.
+        if [ "$p" != "${seen%%|*}" ] || { [ "$why" != "${seen#*|}" ] && [ $((SECONDS - said)) -ge 120 ]; }; then
+          if [ -n "$why" ]; then echo "queue: waiting in Testdeck, position $p: $why" >&2
+          else echo "queue: waiting in Testdeck, position $p${eta:+, about $eta s}" >&2; fi
+          seen="$p|$why"; said=$SECONDS
         fi
         body="{\"ticket\":${TD_TICKET:-0}}";;
       cancelled)
@@ -173,10 +186,17 @@ _td_hb_start() {
 
 td_started() {
   [ -n "${TD_TICKET:-}" ] || return 1
-  local lg=null pid=null
-  if [ -n "${1:-}" ]; then _td_esc lg "$1"; lg="\"$lg\""; fi
+  local lg=null lp=null pid=null ph=null ln=null
+  if [ -n "${1:-}" ]; then
+    _td_esc lg "$1"; lg="\"$lg\""
+    # A path without a wildcard is this run's exact log: Testdeck 1.0 reads log_path, 0.1.x the glob (it matches itself).
+    case "$1" in *[*?]*) ;; *) lp=$lg;; esac
+  fi
   case "${2:-}" in ''|*[!0-9]*) ;; *) pid=$2;; esac
-  _td_post /started "{\"ticket\":$TD_TICKET,\"pid\":$pid,\"log_glob\":$lg}" 3 >/dev/null
+  # The broker takes a short plain word (letters, digits, dashes) for the phase and the lane.
+  [ -n "${3:-}" ] && ph="\"${3//[!A-Za-z0-9-]/}\""
+  [ -n "${4:-}" ] && ln="\"${4//[!A-Za-z0-9-]/}\""
+  _td_post /started "{\"ticket\":$TD_TICKET,\"pid\":$pid,\"log_glob\":$lg,\"log_path\":$lp,\"phase\":$ph,\"lane\":$ln}" 3 >/dev/null
 }
 
 td_release() {

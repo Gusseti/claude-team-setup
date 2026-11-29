@@ -58,6 +58,13 @@ guard() {
     p="$(cat "$d/pid" 2>/dev/null)"
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && held="$held ${d%/}"
   done
+  # T7: the slot folders above are Testdeck's mirrors of its grants (1.0: up to 12), which it may stop writing; its own
+  # list of running jobs is what counts, so a broker that answers is asked as well.
+  local st=""
+  if [ -z "${TESTDECK_DISABLE:-}" ] && command -v curl >/dev/null 2>&1; then
+    st="$(curl -s --connect-timeout 1 --max-time 3 "http://127.0.0.1:${TESTDECK_PORT:-47123}/status" 2>/dev/null)"
+  fi
+  case "$st" in *'"running":[]'*) ;; *'"running":['*) held="$held testdeck(running jobs)" ;; esac
   ff="${FREEZE_FILE:-$CLAUDE_HOME/gate/freeze.txt}"
   until="$(head -1 "$ff" 2>/dev/null)"
   case "$until" in ""|*[!0-9]*) until="" ;; esac

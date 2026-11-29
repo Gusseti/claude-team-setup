@@ -3,7 +3,8 @@
 # every slot is free, then holds them all until it exits. Lock order is always slot first, rdb-lock second.
 # Nested calls inside a holder (GATE_EXCL_HELD=1 or JT_SLOT_HELD=1) take nothing.
 # Testdeck: when the Testdeck broker answers on 127.0.0.1, slot_take and slot_excl ask it first; it mirrors its
-# grants into $SLOTDIR. When it is down or dies mid-wait, the file queue below runs as before.
+# grants into $SLOTDIR (1.0: up to $SLOTDIR/12). When it is down or dies mid-wait, the file queue below runs as before,
+# and it counts every live numbered dir, not only 1..SLOTS, so the jobs of a broker that died still count (T7).
 # TESTDECK_DISABLE=1 skips Testdeck. A request cancelled in the Testdeck window exits the caller with 3.
 SLOTS="${JT_SLOTS:-2}"; SLOTDIR="${TMPDIR:-/tmp}/jt-slots"; mkdir -p "$SLOTDIR"
 # The installed copy next to this file, never the Testdeck dev checkout. Missing: Testdeck is skipped.
@@ -40,6 +41,14 @@ _slot_others_busy() {
   local d
   for d in "$SLOTDIR"/[0-9]*; do [ -d "$d" ] || continue; _slot_reap "$d"; [ -d "$d" ] && return 0; done
   return 1
+}
+# The live numbered slot dirs, other than this shell's own (dead ones are reaped first).
+_slot_busy_count() {
+  local d n=0
+  for d in "$SLOTDIR"/[0-9]*; do
+    [ -d "$d" ] && [ "$d" != "${MYSLOT:-}" ] || continue; _slot_reap "$d"; [ -d "$d" ] && n=$((n + 1))
+  done
+  echo "$n"
 }
 _slot_ram_wait() {
   local min="${TEAM_HEAVY_MIN_FREE_GB:-4}" free said=""
@@ -97,7 +106,7 @@ slot_take() {
   MYSLOT=""
   while :; do
     _slot_reap "$SLOTDIR/excl"
-    if [ ! -d "$SLOTDIR/excl" ]; then
+    if [ ! -d "$SLOTDIR/excl" ] && [ "$(_slot_busy_count)" -lt "$SLOTS" ]; then
       for i in $(seq 1 "$SLOTS"); do
         d="$SLOTDIR/$i"
         if mkdir "$d" 2>/dev/null; then echo $$ > "$d/pid"; MYSLOT="$d"; break 2; fi
@@ -119,9 +128,8 @@ slot_excl() {
   echo $$ > "$SLOTDIR/excl/pid"
   trap 'rm -rf "$SLOTDIR/excl"' EXIT
   while :; do
-    busy=0
-    for i in $(seq 1 "$SLOTS"); do _slot_reap "$SLOTDIR/$i"; [ -d "$SLOTDIR/$i" ] && busy=1; done
-    [ $busy -eq 0 ] && break
+    busy="$(_slot_busy_count)"
+    [ "$busy" -eq 0 ] && break
     [ -z "$said" ] && { echo "queue: gate waits for running test slots to finish" >&2; said=1; }
     sleep 5
   done
@@ -132,8 +140,8 @@ slot_excl() {
 # CPU under 40 %, at least 8 GB free RAM.
 slot_workers() {
   [ -n "${TD_WORKERS:-}" ] && { echo "$TD_WORKERS"; return; }
-  local i cpu free
-  for i in $(seq 1 "$SLOTS"); do [ "$SLOTDIR/$i" != "${MYSLOT:-}" ] && [ -d "$SLOTDIR/$i" ] && { echo 2; return; }; done
+  local cpu free
+  [ "$(_slot_busy_count)" -gt 0 ] && { echo 2; return; }
   free=$(awk '/^MemFree:/{print int($2/1048576)}' /proc/meminfo 2>/dev/null); [ "${free:-0}" -ge 8 ] || { echo 2; return; }
   cpu=$(timeout 8 powershell.exe -NoProfile -Command "[int](Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average" 2>/dev/null | tr -dc 0-9)
   [ -n "$cpu" ] && [ "$cpu" -lt 40 ] && echo 4 || echo 2

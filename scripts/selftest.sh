@@ -8,6 +8,7 @@ export CLAUDE_HOME="$T/home" TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
 for v in $(compgen -v TEAM_); do unset "$v"; done
 unset FREEZE_FILE
 export TEAM_FAKE_FREE_MB=999999   # #3462: worker counts and queue waits must not follow this PC's free RAM
+export TESTDECK_PORT=9   # never the Testdeck broker of this PC: the install guard and the clients ask it
 : > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1   # no user git config, hooks or autocrlf in the temp repositories
 total=0; failed=0
 ok() { total=$((total+1)); if [ "$2" = 0 ]; then :; else failed=$((failed+1)); echo "FAIL: $1"; fi; }
@@ -670,6 +671,88 @@ printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()
 mkdir -p "$T/locks5"
 out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38651:38652 38653:38654 38655:38656 38657:38658" TEAM_RDB_LANE_SCRIPTS="$T/lane-f-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_FORCE_LANE=A RDB_LOCK_ROOT="$T/locks5" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: forced lane A (MySQL :38651) is stopped; starting it for this run$' && grep -q 'started lane A on demand' "$T/locks5/.rdb-lanes.log" && [ ! -d "$T/locks5/.rdb-lock" ]; ok "rdb-lock on demand: a forced lane A that is stopped is started for the run (the gate pins lane A, learn R194)" $?
+# 8t Testdeck 1.0 protocol (toolboks-addons PR 298; rows T2, T3, T5, T6 and T7 of learning/proposals-open.md): a
+# stand-in broker records every request; the first /acquire waits with a reason, the re-poll is granted. /status answers
+# the content of td10.status. Testdeck 0.1.x ignores the new fields; a requester named "old" gets a 0.1.x wait reply.
+cat > "$T/td10.js" <<'EOF'
+const http = require('http'), fs = require('fs');
+const [rec, stat] = process.argv.slice(2);
+http.createServer((q, s) => {
+  let b = '';
+  q.on('data', (d) => { b += d; });
+  q.on('end', () => {
+    fs.appendFileSync(rec, `${q.url} ${b.replace(/\s+/g, ' ')}\n`);
+    let j = {};
+    try { j = JSON.parse(b || '{}'); } catch { s.statusCode = 400; return s.end(); }
+    if (q.url === '/acquire') {
+      if (j.ticket) return s.end('{"status":"granted","ticket":7,"workers":3}');
+      if (j.requester === 'old') return s.end('{"status":"waiting","ticket":7,"position":1,"eta_secs":9}');
+      return s.end('{"status":"waiting","ticket":7,"position":1,"why":"needs 4 cores, 2 free"}');
+    }
+    if (q.url === '/status') { try { return s.end(fs.readFileSync(stat, 'utf8')); } catch { return s.end('{"running":[],"queue":[]}'); } }
+    if (['/heartbeat', '/started', '/release'].includes(q.url)) return s.end('{}');
+    s.statusCode = 404; s.end();
+  });
+}).listen(0, '127.0.0.1', function () { console.log(this.address().port); });
+EOF
+node "$T/td10.js" "$T/td10.rec" "$T/td10.status" > "$T/td10.port" 2>/dev/null & tdpid=$!
+for n in $(seq 1 50); do [ -s "$T/td10.port" ] && break; sleep 0.2; done
+tport="$(tr -d '\r\n' < "$T/td10.port")"
+jtt() { : > "$T/td10.rec"; ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$tport" TESTDECK_REQUESTER="${TDREQ:-selftest}" TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jone" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>&1 >/dev/null ); }
+acq() { grep '^/acquire ' "$T/td10.rec" | head -1; }
+err="$(jtt a.test.js sub/b.test.js)"; a="$(acq)"
+echo "$a" | grep -q '"label":"a.test.js sub/b.test.js"' && echo "$a" | grep -q '"suites":2' && echo "$a" | grep -q '"max_workers":8' && ! echo "$a" | grep -q '"rdb"' \
+  && echo "$err" | grep -q '^queue: waiting in Testdeck, position 1: needs 4 cores, 2 free$'; ok "testdeck-client sends the label, suite count and worker cap of a jt.sh run and prints the broker's wait reason (T5)" $?
+grep '^/started ' "$T/td10.rec" | grep -qE '"log_path":"[^"*]*jt-[0-9]+-[0-9]+[^"*]*jest\.log"'; ok "jt.sh sends the exact path of its jest log (T3)" $?
+jtt --runInBand a.test.js >/dev/null; a1="$(acq)"; jtt --files-from list.txt >/dev/null; a2="$(acq)"; jtt --rdb a.test.js >/dev/null; a3="$(acq)"
+jtt a.test.js --maxWorkers=3 >/dev/null; a4="$(acq)"
+echo "$a1" | grep -q '"max_workers":1' && echo "$a4" | grep -q '"max_workers":3' && echo "$a2" | grep -q '"label":"files from list.txt"' && echo "$a2" | grep -q '"suites":2' && echo "$a3" | grep -q '"rdb":true'; ok "jt.sh: --runInBand caps the workers at 1, --maxWorkers=3 at 3, a --files-from list is named and counted, --rdb asks for a DB lane (T5)" $?
+err="$(TDREQ=old jtt a.test.js)"; echo "$err" | grep -q '^queue: waiting in Testdeck, position 1, about 9 s$'; ok "testdeck-client still prints the estimate of a Testdeck 0.1.x wait reply" $?
+grep -v '^[[:space:]]*#' "$CLAUDE_HOME/gate/testdeck-client.sh" | grep -qF '\"label\":' && grep -q 'free_cores' "$CLAUDE_HOME/hooks/test-queue-wrap.js" \
+  && node "$CLAUDE_HOME/hooks/test-queue-wrap.js" --self-test >/dev/null 2>&1; ok "client and hook carry what Testdeck 1.0's script check looks for (no \"Older\"), and the hook self-test passes (T2)" $?
+# T6: the lane lock names the ticket and the broker hears the phase and the lane (lane B forced, no server needed)
+mkdir -p "$T/locks6"; : > "$T/td10.rec"
+l6() { env -u TEST_DATABASE_URL -u TEST_REDIS_URL TD_TICKET=7 TESTDECK_PORT="$tport" TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38661:38662 38663:38664 38665:38666 38667:38668" RDB_FORCE_LANE=B RDB_LOCK_ROOT="$T/locks6" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" "$@" 2>/dev/null; }
+out="$(l6 bash -c 'cat "$1/.rdb-lock-b/ticket"' _ "$T/locks6")"; rc=$?
+[ "$rc" = 0 ] && [ "$out" = 7 ] && grep '^/started ' "$T/td10.rec" | grep -q '"ticket":7,.*"phase":"run","lane":"B"'; ok "rdb-lock writes the Testdeck ticket into the lane lock and reports phase run with its lane (T6)" $?
+: > "$T/td10.rec"; mkdir "$T/locks6/.rdb-lock-b"; echo $$ > "$T/locks6/.rdb-lock-b/pid"
+l6 true; rc=$?
+[ "$rc" = 75 ] && grep '^/started ' "$T/td10.rec" | grep -q '"phase":"lane-wait"'; ok "rdb-lock reports phase lane-wait while it waits for a lane (T6)" $?
+rm -rf "$T/locks6"
+# T6: lanes-idle.sh stop <lane>, and start under the lane lock
+node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38671,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakestop=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38671) 2>/dev/null && break; sleep 0.3; done
+printf '#!/bin/sh\necho "$*" > "%s/madm7.args"\nkill %s\n' "$T" "$fakestop" > "$T/madm7.sh"; chmod +x "$T/madm7.sh"
+mkdir -p "$T/locks7/.rdb-lock"; echo $$ > "$T/locks7/.rdb-lock/pid"
+lst() { TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38671:38672 38673:38674 38675:38676 38677:38678" TEAM_RDB_MYSQLADMIN="$T/madm7.sh" RDB_LOCK_ROOT="$T/locks7" bash "$CLAUDE_HOME/gate/lanes-idle.sh" "$@" 2>&1; }
+out="$(lst stop 0)"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/madm7.args" ] && echo "$out" | grep -q 'lane A is in use by pid'; ok "lanes-idle stop refuses a lane that a run holds (T6)" $?
+rm -rf "$T/locks7/.rdb-lock"
+out="$(lst stop 0)"; rc=$?
+[ "$rc" = 0 ] && grep -q -- '-P38671 -uroot shutdown' "$T/madm7.args" && grep -q 'stopped lane A (MySQL :38671) on request' "$T/locks7/.rdb-lanes.log" && [ ! -d "$T/locks7/.rdb-lock" ]; ok "lanes-idle stop <lane> stops that lane at once under its lock and logs it (T6)" $?
+out="$(lst stop 0)"; rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q 'is not running'; ok "lanes-idle stop leaves a lane that is down as it is" $?
+kill "$fakestop" 2>/dev/null; wait "$fakestop" 2>/dev/null
+printf '%s\n' "echo started >> \"$T/start8.marks\"" 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38681,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-s-start.sh"
+mkdir -p "$T/locks8/.rdb-lock"; echo $$ > "$T/locks8/.rdb-lock/pid"
+lss() { env TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38681:38682 38683:38684 38685:38686 38687:38688" TEAM_RDB_LANE_SCRIPTS="$T/lane-s-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_WATCH_SEC=1 RDB_LOCK_ROOT="$T/locks8" "$@" bash "$CLAUDE_HOME/gate/lanes-idle.sh" start 0 2>&1; }
+out="$(lss LANES_START_WAIT=2)"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/start8.marks" ] && echo "$out" | grep -q 'lane A is locked by pid'; ok "lanes-idle start does not start a second server on a lane someone else holds (T6)" $?
+rm -rf "$T/locks8/.rdb-lock"
+out="$(lss LANES_START_WAIT=15)"; rc=$?; out2="$(lss LANES_START_WAIT=15)"; rc2=$?
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(grep -c started "$T/start8.marks" 2>/dev/null)" = 1 ] && [ ! -d "$T/locks8/.rdb-lock" ]; ok "lanes-idle start starts a free lane under its lock, frees the lock, and leaves a lane that answers as it is (T6)" $?
+# T7: the file queue counts Testdeck 1.0's mirror folders above 2 (a broker that died leaves its jobs running)
+mkdir -p "$T/sl7/jt-slots/5" "$T/sl7/jt-slots/6"; echo $$ > "$T/sl7/jt-slots/5/pid"; echo $$ > "$T/sl7/jt-slots/6/pid"
+s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }
+o1="$(s7 slot_take)"; o2="$(s7 slot_excl)"; rm -rf "$T/sl7/jt-slots/6" "$T/sl7/jt-slots/excl"; o3="$(s7 slot_take)"   # timeout leaves the gate's excl
+! echo "$o1" | grep -q took && echo "$o1" | grep -q 'waiting for a free test slot' && ! echo "$o2" | grep -q took && echo "$o3" | grep -q took; ok "the file queue counts slot folders above 2: with 5 and 6 held no slot and no gate, with one held a slot (T7)" $?
+rm -rf "$T/sl7"
+# T7: install.sh --apply asks a broker that answers for running jobs
+echo '{"running":[{"kind":"jest"}],"queue":[]}' > "$T/td10.status"
+TESTDECK_PORT="$tport" I --apply >/dev/null 2>"$T/ig.err"; rc=$?
+echo '{"running":[],"queue":[]}' > "$T/td10.status"
+TESTDECK_PORT="$tport" I --apply >/dev/null 2>&1; rc2=$?
+[ "$rc" = 4 ] && grep -q 'testdeck(running jobs)' "$T/ig.err" && [ "$rc2" = 0 ]; ok "install.sh --apply refuses while the broker lists running jobs and goes ahead when it lists none (T7)" $?
+kill "$tdpid" 2>/dev/null
 # 8o own-prisma-client.sh (learn R189): refuses the main checkout, the shared-install worktree and a server/node_modules
 # that is a real folder without its marker; --check names a worktree that still reads the shared client
 if command -v cygpath >/dev/null 2>&1; then

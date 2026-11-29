@@ -174,6 +174,29 @@ _jt_requeue() {
   [ "$JT_REQUEUES" -lt 3 ] && ok=1
   TD_REQUEUE_OK=$ok TD_REQUEUE_OF=$old slot_take
 }
+# Testdeck 1.0 job facts (T5; td_acquire sends them, 0.1.x ignores them): the test paths as the label, whether the run
+# needs a DB lane, the suite count when every path names a test file (or the list's file count), and the most workers
+# it will use: the caller's own count, else TEAM_JT_MAX_WORKERS and what the free RAM carries, as capped below.
+if [ -z "$JT_NESTED" ]; then
+  TD_LABEL="${JT_LIST:+files from ${JT_LIST##*/} }$(printf '%s' "$JT_PATTERNS" | tr '\n' ' ')"
+  TD_LABEL="${TD_LABEL% }"; TD_LABEL="${TD_LABEL:0:80}"
+  TD_RDB=""; [ "${1:-}" = --rdb ] && TD_RDB=1
+  TD_SUITES=""
+  if [ -n "$JT_LIST" ]; then TD_SUITES="$(grep -c '^[[:space:]]*[^#[:space:]]' "$JT_LIST")"
+  elif [ -n "$JT_PATTERNS" ]; then
+    TD_SUITES=0
+    while IFS= read -r _a; do
+      case "$_a" in '') ;; *.test.*|*.spec.*) TD_SUITES=$((TD_SUITES + 1)) ;; *) TD_SUITES=""; break ;; esac
+    done <<< "$JT_PATTERNS"
+  fi
+  case " $* " in
+    *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
+    *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
+    *" --maxWorkers "*|*" -w "*) TD_MAX_WORKERS="" ;;
+    *) TD_MAX_WORKERS="${TEAM_JT_MAX_WORKERS:-8}"; _a="$(slot_ram_workers)"
+       [ -n "$_a" ] && [ "$_a" -lt "$TD_MAX_WORKERS" ] 2>/dev/null && TD_MAX_WORKERS=$_a ;;
+  esac
+fi
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
 if [ "${1:-}" = "--rdb" ]; then
   shift
@@ -246,6 +269,10 @@ DIR="${TMPDIR:-/tmp}/jt-$$-$(date +%s)"
 mkdir -p "$DIR"
 JSON="$DIR/result.json"; LOG="$DIR/jest.log"
 JSONP="$JSON"; command -v cygpath >/dev/null 2>&1 && JSONP="$(cygpath -w "$JSON")"
+# T3: the broker gets this run's exact log, so it reads that file instead of listing the pattern.
+if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && declare -F td_started >/dev/null; then
+  _a="$LOG"; command -v cygpath >/dev/null 2>&1 && _a="$(cygpath -w "$LOG")"; td_started "$_a"
+fi
 # 4. Failed-first, outside a gate: the suites that failed last time (same requester and cwd) run first. The
 # sequencer only sorts, and prints the suite count for Testdeck's progress bar; skipped when the caller picks a
 # sequencer, shards or only lists tests.
