@@ -10,6 +10,9 @@
 # Run it from inside the project repository, after a fetch. For every unticked checkbox line that is not `moved to #<n>`
 # it prints one line per problem:
 #   NO-TAG    the line has no [reason: other-batch | risky | big] tag (orchestrate.md, "Fix nits in scope first")
+#   BIG-SIZE  --stdin only: a [reason: big] tag states no fix size, or at most 30 lines. Write
+#             [reason: big: <n> lines] (over 30) or [reason: big: <n> files] (2 or more); a smaller fix is made in the
+#             PR (learn R248)
 #   NO-FILE   the path it cites is not on the integration branch
 #   PAST-END  the line number it cites is past the end of that file
 #   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
@@ -66,6 +69,14 @@ while IFS= read -r line; do
     rtag="$(printf '%s\n' "$item" | grep -oE '\[reason: *risky[^]]*\]' | head -1)"
     if ! printf '%s\n' "$rtag" | grep -qiE 'stock|auth|tenant|migration'; then echo "RISKY     $short"; bad=1
     else case "${item#\`}" in docs/*|changes/*|*.md[:\ \`]*) echo "RISKY     $short"; bad=1 ;; esac; fi
+  fi
+  # learn R248: "big" is over about 30 lines or many files, so a new comment says which (old lines on the list stay).
+  if [ "$src" = stdin ] && printf '%s\n' "$item" | grep -qE '\[reason: *big'; then
+    btag="$(printf '%s\n' "$item" | grep -oE '\[reason: *big[^]]*\]' | head -1)"
+    bn="$(printf '%s\n' "$btag" | grep -oE '[0-9]+ *lines?' | head -1)"; bn="${bn%%[!0-9]*}"
+    if ! printf '%s\n' "$btag" | grep -qE '([2-9]|[1-9][0-9]+) *files' && { [ -z "$bn" ] || [ "$bn" -le 30 ]; }; then
+      echo "BIG-SIZE  $short - state the size, [reason: big: <n> lines] over 30 or <n> files; a smaller fix is made in the PR"; bad=1
+    fi
   fi
   cite="${item#\`}"; cite="${cite%%[\` ]*}"          # first word, without a leading backtick
   path="${cite%%:*}"; num=""

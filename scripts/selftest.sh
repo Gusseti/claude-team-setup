@@ -384,9 +384,9 @@ out2="$(nt extract --file audit.md --repo o/r --out s --skip 'h\.ts')"; rc2=$?
 rm -rf "$T/ntr"
 # 8b nits-lint.sh: an open line needs a reason tag and a cited place that exists (ref HEAD of this repository)
 nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin ); }
-out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big]' | nl)"; rc=$?
+out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big: 60 lines]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big: 60 lines]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^NO-TAG ')" = 1 ] && [ "$(echo "$out" | grep -c '^NO-FILE ')" = 1 ] && [ "$(echo "$out" | grep -c '^PAST-END ')" = 1 ]; ok "nits-lint flags a missing tag, a missing file and a line past the end, and nothing else" $?
-printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
+printf '%s\n' '- [ ] `README.md:3` - fine [reason: big: 60 lines]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
 out="$(printf '%s\n' '- [ ] `README.md:3` - x [reason: risky: auth]' '- [ ] `install.sh:3` - x [reason: risky]' '- [ ] `install.sh:3` - x [reason: risky: stock]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^RISKY ')" = 2 ] && ! echo "$out" | grep -q 'stock'; ok "nits-lint lists a bare risky tag and a risky tag on a Markdown line (learn R171)" $?
 # 8b2 nits-lint.sh --pr / --base (learn R192, #3335): a line on a file the PR changes goes back to the batch
@@ -398,16 +398,19 @@ out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: other-bat
 [ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   `a.ts:2`.* - in-diff: fix it in this PR (PR #42)$'; ok "nits-lint --pr fails a line on a file the PR changes and names the PR (#3335 E1)" $?
 out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned' | nld --base base)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   a.ts:1 .*in-diff: fix it in this PR (diff base...HEAD)$'; ok "nits-lint --base fails an untagged line from git diff <ref>...HEAD (#3335 E1)" $?
-out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: stock]' | nld --pr 42)"; rc=$?
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big: 60 lines]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: stock]' | nld --pr 42)"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-TAGGED ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-TAGGED \[reason: risky: stock\] a.ts:1 .*(PR #42)$' && ! echo "$out" | grep -q '^IN-DIFF   '; ok "nits-lint --pr passes an in-diff line tagged risky or big and lists it with its tag (learn R193)" $?
 out="$(printf '%s\n' '- [ ] `b.ts:2` - x - y - low - reasoned [reason: other-batch]' | nld --pr 42)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'IN-DIFF'; ok "nits-lint --pr passes a line outside the PR's files (#3335 E2)" $?
 a="$(printf '%s\n' 'NITS: none' | nld --pr 42)"; ra=$?; b="$(printf '%s\n' 'NITS: none' | nld)"; rb=$?
-c="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld --base base)"; rcc=$?; d="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld)"; rd=$?
-out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - medium - reasoned [reason: risky: stock]' '- [ ] `a.ts:2` - x - y - high - reproduced [reason: big]' | nld --pr 42)"; rc=$?
+c="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big: 60 lines]' '- [ ] b.ts:1 - no tag' | nld --base base)"; rcc=$?; d="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big: 60 lines]' '- [ ] b.ts:1 - no tag' | nld)"; rd=$?
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - medium - reasoned [reason: risky: stock]' '- [ ] `a.ts:2` - x - y - high - reproduced [reason: big: 60 lines]' | nld --pr 42)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-SEV ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-SEV \[reason: risky: stock\] a.ts:1 .*medium or high: fix it in this PR (PR #42)$'; ok "nits-lint --pr refuses a medium or high line in a file the PR changes, also when tagged risky or big (learn B486)" $?
 [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ "$rcc" = 1 ] && [ "$rd" = 1 ] && [ "$(echo "$c" | grep -v '^nits-lint:')" = "$(echo "$d" | grep -v '^nits-lint:')" ]; ok "nits-lint: NITS: none and out-of-diff lines give the same result with and without --pr or --base (#3335 E3, regression guard)" $?
 nld --pr x </dev/null >/dev/null; [ "$?" = 2 ]; ok "nits-lint refuses a PR number that is not a number" $?
+# learn R248: a new comment states the size of a big park
+out="$(printf '%s\n' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 line]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 30 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 31 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 4 files]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 files]' | nld)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 4 ] && ! echo "$out" | grep '^BIG-SIZE ' | grep -q '31 lines\|4 files'; ok "nits-lint --stdin refuses a big park with no size or at most 30 lines in one file (learn R248)" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
 mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
