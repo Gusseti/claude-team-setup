@@ -595,6 +595,12 @@ out="$(printf '## Goal\n_No response_\n## Expected results\nE1. works\nE1. a -> 
 out="$(printf '## Goal\nx\n## Expected results\nE1 (regression guard). old import -> still 200\n- **E2 (regression guard).** no arrow\n' | TEAM_ISSUE_LINT=block il --stdin)"; rc=$?
 [ "$rc" = 1 ] && [ "$out" = "NO-OUTCOME E2" ]; ok "issue-lint reads a result marked (regression guard) as a numbered result" $?
 il --template | TEAM_ISSUE_LINT=block il --stdin | grep -qx TEMPLATE; ok "issue-lint flags the unfilled template" $?
+# learn R240: a body that cites an older line needs a Premise line before it is filed
+ilp=$'## Goal\nx\n## Expected results\nE1. a -> b\n## Problem\nFrom the weekly learning review (nit #2).\n'
+out="$(printf '%s' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc1=$?
+out2="$(printf '%sPremise: git grep bound origin/main -> 0 hits\n' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc2=$?
+out3="$(printf '%sPremise:\n' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc3=$?
+[ "$rc1" = 1 ] && [ "$out" = NO-PREMISE ] && [ "$rc2" = 0 ] && [ -z "$out2" ] && [ "$rc3" = 1 ] && [ "$out3" = NO-PREMISE ]; ok "issue-lint --stdin asks a body that cites an older line for its Premise line (learn R240)" $?
 out="$(il 1 2 3)"; rc=$?
 [ "$rc" = 0 ] && [ "$out" = $'PASS #1\nWARN #2: NO-GOAL, NO-RESULTS\nWAIVED #3: epic, the sub-issues carry the work' ] && [ "$(wc -l < "$T/il/rep/issue-lint.log" | tr -d ' ')" = 3 ]; ok "issue-lint in warn mode: PASS, WARN and WAIVED, exit 0, one log line each" $?
 TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/null; rc2=$?; il 404 >/dev/null; rc3=$?

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **A live check staging cannot do** (learn R241): the brief says so, with the proving test, from the start.
+- **Premise before an issue** (learn R240): `issue-lint.sh --stdin` prints `NO-PREMISE` when a body cites a parked line, a nit, a weekly review or a learn row without a `Premise:` line.
 - **Testdeck decides the workers** (owner 2026-11-30): with the test broker, `jt.sh` runs the granted workers unchanged and no run waits for RAM on the side; the cap of 8, the RAM cut and the RAM wait of `jt.sh` hold only without the broker, and the gate keeps its rules.
 - **Redis of a test lane is started on demand too** (learn B500): with the new machine key `TEAM_RDB_LANE_REDIS_SCRIPTS` (four Redis start scripts, lane order A to D), `lanes-idle.sh start` also starts a lane's Redis whose port does not answer, also when its MySQL is up. Without the key nothing changes. Redis lanes B to D had died and their lanes stayed unused.
 - **Fix: symbol tests on a large diff** check the tests of the rarest changed names up to the cap instead of listing nothing.

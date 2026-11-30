@@ -19,6 +19,8 @@
 # A result that says a behaviour stays as it is carries a mark after its number: "E3 (regression guard). <state> -> <outcome>".
 #   DUP         an E number is used twice
 #   TEMPLATE    a placeholder of --template is still in the body
+#   NO-PREMISE  --stdin only: the body cites a parked line, a nit, a weekly review or a learn row, and has no line
+#               "Premise: <command on origin/<integration branch>> -> <what it showed>" (learn R240)
 # Mode: the machine key TEAM_ISSUE_LINT (or the environment): `warn` (the default: problems are printed, exit 0),
 # `block` (exit 1 on a problem) or `off`. Every answer is one line (`PASS`, `WAIVED`, `WARN` or `REFUSE`) in
 # issue-lint.log in the reports folder; --stdin is not logged.
@@ -83,7 +85,16 @@ lint_body() {
 }
 
 if [ "${1:-}" = "--stdin" ]; then
-  out="$(lint_body)"; rc=$?
+  body="$(cat)"
+  out="$(printf '%s\n' "$body" | lint_body)"; rc=$?
+  # learn R240: an issue filed from an older line says what the integration branch shows today.
+  case "$out" in WAIVED*) ;; *)
+    if printf '%s\n' "$body" | grep -qiE 'parked|nits? #[0-9]|weekly( learning)? review|learn [BRS][0-9]' \
+      && ! printf '%s\n' "$body" | grep -qE '^[[:space:]]*([-*][[:space:]]+)?(\*\*)?Premise:(\*\*)?[[:space:]]*[^[:space:]*]'; then
+      out="${out:+$out
+}NO-PREMISE"; rc=1
+    fi ;;
+  esac
   [ -n "$out" ] && printf '%s\n' "$out"
   [ "$rc" = 0 ] && exit 0
   echo "issue-lint: fix the lines above before the issue is filed (the sections: issue-lint.sh --template)" >&2
