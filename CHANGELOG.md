@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Testdeck decides the workers** (owner 2026-11-30): with the test broker, `jt.sh` runs the granted workers unchanged and no run waits for RAM on the side; the cap of 8, the RAM cut and the RAM wait of `jt.sh` hold only without the broker, and the gate keeps its rules.
 - **Redis of a test lane is started on demand too** (learn B500): with the new machine key `TEAM_RDB_LANE_REDIS_SCRIPTS` (four Redis start scripts, lane order A to D), `lanes-idle.sh start` also starts a lane's Redis whose port does not answer, also when its MySQL is up. Without the key nothing changes. Redis lanes B to D had died and their lanes stayed unused.
 - **Fix: symbol tests on a large diff** check the tests of the rarest changed names up to the cap instead of listing nothing.
 - **A follow-up PR for a small proven bug the post-merge live check finds** (owner decision 320, learn B531): a third exception to one PR per batch, about 3 files at most, with a full check and a delta review. **Size cap of `orchestrate.md` raised from 36864 to 40960 bytes** (owner decision 321).

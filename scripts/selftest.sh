@@ -644,7 +644,7 @@ grep -q '^--cacheDirectory=.*/jest-cache-jt-[0-9a-f]\{12\}$' "$T/jt.args" && [ -
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 jt a.test.js >/dev/null; rc1=$?; w1="$(grep '^--maxWorkers=' "$T/jt.args")"
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=21 TEAM_JT_MAX_WORKERS=5 jt a.test.js >/dev/null; w2="$(grep '^--maxWorkers=' "$T/jt.args")"
 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jt.args" TD_WORKERS=3 jt a.test.js >/dev/null; w3="$(grep '^--maxWorkers=' "$T/jt.args")"
-[ "$rc1" = 0 ] && [ "$w1" = --maxWorkers=8 ] && [ "$w2" = --maxWorkers=5 ] && [ "$w3" = --maxWorkers=3 ]; ok "jt.sh caps a broker grant of 21 workers at 8 (TEAM_JT_MAX_WORKERS), and keeps a smaller grant" $?
+[ "$rc1" = 0 ] && [ "$w1" = --maxWorkers=8 ] && [ "$w2" = --maxWorkers=5 ] && [ "$w3" = --maxWorkers=3 ]; ok "jt.sh without a broker ticket caps 21 workers at 8 (TEAM_JT_MAX_WORKERS), and keeps a smaller count" $?
 # #3462 E2: never more workers than the free RAM carries: (free MB - 2048) / 700, at least 1; 0 MB per worker = off
 jtram() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TD_WORKERS=8 FAKE_JSON="$(jran a.test.js)" FAKE_ARGS="$T/jtr.args" "$@" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js 2>&1 >/dev/null; grep '^--maxWorkers=' "$T/jtr.args" ); }
 r1="$(jtram env TEAM_FAKE_FREE_MB=3448)"; r2="$(jtram env TEAM_FAKE_FREE_MB=500)"; r3="$(jtram env TEAM_FAKE_FREE_MB=8765)"; r4="$(jtram env TEAM_FAKE_FREE_MB=500 TEAM_JT_WORKER_MB=0)"
@@ -821,6 +821,7 @@ http.createServer((q, s) => {
     try { j = JSON.parse(b || '{}'); } catch { s.statusCode = 400; return s.end(); }
     if (q.url === '/acquire') {
       if (j.ticket) return s.end('{"status":"granted","ticket":7,"workers":3}');
+      if (j.requester === 'big') return s.end('{"status":"granted","ticket":8,"workers":21}');
       if (j.requester === 'old') return s.end('{"status":"waiting","ticket":7,"position":1,"eta_secs":9}');
       return s.end('{"status":"waiting","ticket":7,"position":1,"why":"needs 4 cores, 2 free"}');
     }
@@ -836,8 +837,8 @@ tport="$(tr -d '\r\n' < "$T/td10.port")"
 jtt() { : > "$T/td10.rec"; ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$tport" TESTDECK_REQUESTER="${TDREQ:-selftest}" TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jone" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>&1 >/dev/null ); }
 acq() { grep '^/acquire ' "$T/td10.rec" | head -1; }
 err="$(jtt a.test.js sub/b.test.js)"; a="$(acq)"
-echo "$a" | grep -q '"label":"a.test.js sub/b.test.js"' && echo "$a" | grep -q '"suites":2' && echo "$a" | grep -q '"max_workers":8' && ! echo "$a" | grep -q '"rdb"' \
-  && echo "$err" | grep -q '^queue: waiting in Testdeck, position 1: needs 4 cores, 2 free$'; ok "testdeck-client sends the label, suite count and worker cap of a jt.sh run and prints the broker's wait reason (T5)" $?
+echo "$a" | grep -q '"label":"a.test.js sub/b.test.js"' && echo "$a" | grep -q '"suites":2' && ! echo "$a" | grep -q '"max_workers"' && ! echo "$a" | grep -q '"rdb"' \
+  && echo "$err" | grep -q '^queue: waiting in Testdeck, position 1: needs 4 cores, 2 free$'; ok "testdeck-client sends the label and suite count of a jt.sh run, no worker cap of its own, and prints the broker's wait reason (T5)" $?
 grep '^/started ' "$T/td10.rec" | grep -qE '"log_path":"[^"*]*jt-[0-9]+-[0-9]+[^"*]*jest\.log"'; ok "jt.sh sends the exact path of its jest log (T3)" $?
 jtt --runInBand a.test.js >/dev/null; a1="$(acq)"; jtt --files-from list.txt >/dev/null; a2="$(acq)"; jtt --rdb a.test.js >/dev/null; a3="$(acq)"
 jtt a.test.js --maxWorkers=3 >/dev/null; a4="$(acq)"
@@ -845,6 +846,12 @@ echo "$a1" | grep -q '"max_workers":1' && echo "$a4" | grep -q '"max_workers":3'
 err="$(TDREQ=old jtt a.test.js)"; echo "$err" | grep -q '^queue: waiting in Testdeck, position 1, about 9 s$'; ok "testdeck-client still prints the estimate of a Testdeck 0.1.x wait reply" $?
 grep -v '^[[:space:]]*#' "$CLAUDE_HOME/gate/testdeck-client.sh" | grep -qF '\"label\":' && grep -q 'free_cores' "$CLAUDE_HOME/hooks/test-queue-wrap.js" \
   && node "$CLAUDE_HOME/hooks/test-queue-wrap.js" --self-test >/dev/null 2>&1; ok "client and hook carry what Testdeck 1.0's script check looks for (no \"Older\"), and the hook self-test passes (T2)" $?
+# owner 2026-11-30: a broker grant is the jest worker count, unchanged: no cap, no RAM cut, and no RAM wait although
+# another job holds a slot and little RAM is free
+mkdir -p "$T/tdram/jt-slots/1"; sleep 60 & bp=$!; echo "$bp" > "$T/tdram/jt-slots/1/pid"
+err="$(TDREQ=big TMPDIR="$T/tdram" TEAM_FAKE_FREE_MB=500 FAKE_ARGS="$T/jtbig.args" jtt a.test.js)"; a="$(acq)"
+kill "$bp" 2>/dev/null; rm -rf "$T/tdram"
+echo "$a" | grep -q '"requester":"big"' && grep -qx -- '--maxWorkers=21' "$T/jtbig.args" && ! echo "$err" | grep -q 'free RAM carries\|waiting for RAM'; ok "jt.sh runs the workers the broker grants, unchanged, and does not wait for RAM beside it (owner 2026-11-30)" $?
 # T6: the lane lock names the ticket and the broker hears the phase and the lane (lane B forced, no server needed)
 mkdir -p "$T/locks6"; : > "$T/td10.rec"
 l6() { env -u TEST_DATABASE_URL -u TEST_REDIS_URL TD_TICKET=7 TESTDECK_PORT="$tport" TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38661:38662 38663:38664 38665:38666 38667:38668" RDB_FORCE_LANE=B RDB_LOCK_ROOT="$T/locks6" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" "$@" 2>/dev/null; }

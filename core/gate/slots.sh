@@ -32,8 +32,8 @@ slot_ram_workers() {
   echo "$n"
 }
 
-# #3462 E3: while another heavy job holds a slot (a file-queue slot or a Testdeck grant, which the broker mirrors into
-# $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
+# #3462 E3, only without the broker (owner 2026-11-30: Testdeck admits by free RAM itself): while another heavy job
+# holds a slot (a file-queue slot or a Testdeck grant, which the broker mirrors into $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
 # waits: a worker cap cannot shrink a 4 GB type check or build, so the second job is what has to wait.
 # shortcut: two jobs that start in the same second both see no other slot; ask the broker for its job count instead
 # once Testdeck stops the mirrors (T7 in learning/proposals-open.md).
@@ -100,8 +100,8 @@ slot_take() {
     echo "freeze: test and build runs are paused until $(date -u -d "@$FREEZE_UNTIL" +%H:%M) UTC (${FREEZE_WHY:-no reason given}). Do not retry or bypass it: keep coding, push, and mark the PR as tests not run yet." >&2
     exit 4
   fi
-  _slot_ram_wait
   if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
+  _slot_ram_wait
   local said="" i d
   MYSLOT=""
   while :; do

@@ -188,7 +188,7 @@ _jt_requeue() {
 }
 # Testdeck 1.0 job facts (T5; td_acquire sends them, 0.1.x ignores them): the test paths as the label, whether the run
 # needs a DB lane, the suite count when every path names a test file (or the list's file count), and the most workers
-# it will use: the caller's own count, else TEAM_JT_MAX_WORKERS and what the free RAM carries, as capped below.
+# it will use, only when the caller names a count: the broker caps and sizes every other grant itself.
 if [ -z "$JT_NESTED" ]; then
   TD_LABEL="${JT_LIST:+files from ${JT_LIST##*/} }$(printf '%s' "$JT_PATTERNS" | tr '\n' ' ')"
   TD_LABEL="${TD_LABEL% }"; TD_LABEL="${TD_LABEL:0:80}"
@@ -201,12 +201,10 @@ if [ -z "$JT_NESTED" ]; then
       case "$_a" in '') ;; *.test.*|*.spec.*) TD_SUITES=$((TD_SUITES + 1)) ;; *) TD_SUITES=""; break ;; esac
     done <<< "$JT_PATTERNS"
   fi
+  TD_MAX_WORKERS=""
   case " $* " in
     *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
     *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
-    *" --maxWorkers "*|*" -w "*) TD_MAX_WORKERS="" ;;
-    *) TD_MAX_WORKERS="${TEAM_JT_MAX_WORKERS:-8}"; _a="$(slot_ram_workers)"
-       [ -n "$_a" ] && [ "$_a" -lt "$TD_MAX_WORKERS" ] 2>/dev/null && TD_MAX_WORKERS=$_a ;;
   esac
 fi
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
@@ -255,9 +253,14 @@ case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
 esac
 _jt_wcaller=""
 case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *)
+ if [ -n "${TD_TICKET:-}" ] && [ -n "${TD_WORKERS:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
+  # Owner 2026-11-30: a broker grant is the worker count, unchanged. The broker caps a job and sizes it by free cores
+  # and RAM; the cap and the RAM cut below hold only without it, and inside the gate.
+  JT_WORKERS=$TD_WORKERS
+ else
   : "${JT_WORKERS:=$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
-  # One test run of a batch gets at most TEAM_JT_MAX_WORKERS (default 8), whatever the broker grants (owner 2026-11-25,
-  # learn R163: a grant of 21 took about 10 GB). Inside a gate the gate's own count stays.
+  # One test run of a batch gets at most TEAM_JT_MAX_WORKERS (default 8; owner 2026-11-25, learn R163: 21 workers
+  # took about 10 GB). Inside a gate the gate's own count stays.
   if [ -z "${GATE_EXCL_HELD:-}" ]; then
     [ -n "${TEAM_JT_MAX_WORKERS:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
     _jt_cap="${TEAM_JT_MAX_WORKERS:-8}"
@@ -270,6 +273,7 @@ case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcalle
     echo "jt: $(slot_free_mb) MB free RAM carries $_jt_ram worker(s), not $JT_WORKERS (TEAM_JT_WORKER_MB ${TEAM_JT_WORKER_MB:-700}, reserve ${TEAM_JT_RAM_RESERVE_MB:-2048} MB)" >&2
     JT_WORKERS=$_jt_ram
   fi
+ fi
   set -- --maxWorkers="$JT_WORKERS" "$@";; esac
 # learn R196: with the caller's own flag the line named the broker's JT_WORKERS from the environment (B466 saw 10 while
 # --maxWorkers=2 ran); it now says what jest gets.
