@@ -852,6 +852,14 @@ out="$(l6 bash -c 'cat "$1/.rdb-lock-b/ticket"' _ "$T/locks6")"; rc=$?
 l6 true; rc=$?
 [ "$rc" = 75 ] && grep '^/started ' "$T/td10.rec" | grep -q '"phase":"lane-wait"'; ok "rdb-lock reports phase lane-wait while it waits for a lane (T6)" $?
 rm -rf "$T/locks6"
+# The watcher loop runs from its generated file and calls lanes-idle.sh per pass, so an install can replace the script
+# while it runs (2026-11-30: "writing gate/lanes-idle.sh failed" while a watcher held it open). No lane answers here,
+# so the loop marks itself, makes one pass, finds no lane up and removes its mark.
+mkdir -p "$T/locksw"
+TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38701:38702 38703:38704 38705:38706 38707:38708" LANES_DETACH=inline LANES_WATCH_SEC=1 RDB_LOCK_ROOT="$T/locksw" bash "$CLAUDE_HOME/gate/lanes-idle.sh" watch
+for _ in $(seq 1 30); do [ -s "$T/locksw/.rdb-idle-watch" ] && break; sleep 0.5; done; marked=$([ -s "$T/locksw/.rdb-idle-watch" ] && echo 1)
+for _ in $(seq 1 120); do [ -e "$T/locksw/.rdb-idle-watch" ] || break; sleep 0.5; done
+[ "$marked" = 1 ] && [ ! -e "$T/locksw/.rdb-idle-watch" ] && ! grep -q 'watch-loop' "$T/locksw/.rdb-idle-watch.sh" && grep -q 'any-up || break' "$T/locksw/.rdb-idle-watch.sh"; ok "lanes-idle watch runs its loop from the generated file and ends it when no lane answers, so lanes-idle.sh is never held open" $?
 # T6: lanes-idle.sh stop <lane>, and start under the lane lock
 node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38671,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakestop=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38671) 2>/dev/null && break; sleep 0.3; done

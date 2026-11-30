@@ -145,9 +145,14 @@ case "${1:-}" in
     w=$(sed -n 1p "$p" 2>/dev/null); wid=$(sed -n 2p "$p" 2>/dev/null)
     if [ -n "$w" ] && kill -0 "$w" 2>/dev/null && [ "$(pid_id "$w")" = "$wid" ]; then exit 0; fi
     f="$ROOT/.rdb-idle-watch.sh"
-    printf '#!/bin/sh\nexport PATH=%q\nexec bash %q watch-loop\n' "$PATH" "$SELF" > "$f"
+    # The loop lives in this generated file and calls the script once per pass, so no long-lived process keeps the
+    # script open: Windows refuses to replace an open file, and an install failed on it (2026-11-30).
+    printf '#!/bin/sh\nexport PATH=%q\nbash %q watch-mark "$$"\nwhile :; do\n  sleep "${LANES_WATCH_SEC:-60}"\n  bash %q stop-idle\n  bash %q any-up || break\ndone\nbash %q watch-end "$$"\n' "$PATH" "$SELF" "$SELF" "$SELF" "$SELF" > "$f"
     detach "$f" ;;
-  watch-loop)
+  watch-mark) printf '%s\n%s\n' "${2:-}" "$(pid_id "${2:-}")" > "$ROOT/.rdb-idle-watch" ;;
+  any-up) for i in 0 1 2 3; do lane_ok "$i" && port_open "${MPORTS[$i]}" && exit 0; done; exit 1 ;;
+  watch-end) p="$ROOT/.rdb-idle-watch"; [ "$(sed -n 1p "$p" 2>/dev/null)" = "${2:-}" ] && rm -f "$p"; exit 0 ;;
+  watch-loop) # the loop of watcher files written before 2026-11-30; `watch` no longer starts it
     p="$ROOT/.rdb-idle-watch"
     printf '%s\n%s\n' "$$" "$(pid_id "$$")" > "$p"
     while :; do
