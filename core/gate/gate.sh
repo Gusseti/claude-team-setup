@@ -152,7 +152,7 @@ case "${1:-}" in
     # TEAM_RDB_START_DB and TEAM_RDB_START_REDIS. REAL_DB_REQUIRED=1 makes a closed
     # gate FAIL instead of silently skipping those suites.
     if ! (echo > /dev/tcp/127.0.0.1/$TEAM_RDB_A_MYSQL) 2>/dev/null; then echo "FAIL: local test MySQL is not running on 127.0.0.1:$TEAM_RDB_A_MYSQL ($TEAM_RDB_START_DB)"; exit 1; fi
-    if ! (echo > /dev/tcp/127.0.0.1/$TEAM_RDB_A_REDIS) 2>/dev/null; then echo "FAIL: local test Redis is not running on 127.0.0.1:$TEAM_RDB_A_REDIS ($TEAM_RDB_START_REDIS)"; exit 1; fi
+    if ! team_redis_ok "$TEAM_RDB_A_REDIS"; then echo "FAIL: local test Redis does not answer PING on 127.0.0.1:$TEAM_RDB_A_REDIS ($TEAM_RDB_START_REDIS)"; exit 1; fi
     export TEST_DATABASE_URL="mysql://root@127.0.0.1:$TEAM_RDB_A_MYSQL/rdbtest_main?allowPublicKeyRetrieval=true" TEST_REDIS_URL="redis://127.0.0.1:$TEAM_RDB_A_REDIS" REAL_DB_REQUIRED=1 APP_ENV=staging
     warm_template || exit 1
     # Owner fix 2026-11-13: jest-worker 30.5.2 loses a test file when a worker runs out of memory and then waits forever.
@@ -230,7 +230,7 @@ tests/x
     if [ -z "${GATE_LANE_HELD:-}" ]; then GATE_LANE_HELD=1 RDB_FORCE_LANE=A exec bash "$(dirname "${BASH_SOURCE[0]}")/rdb-lock.sh" bash "${BASH_SOURCE[0]}" "$@"; fi
     need_wt; cd "$WT/tests" || exit 2
     if ! (echo > /dev/tcp/127.0.0.1/$TEAM_RDB_A_MYSQL) 2>/dev/null; then echo "FAIL: local test MySQL is not running on 127.0.0.1:$TEAM_RDB_A_MYSQL ($TEAM_RDB_START_DB)"; exit 1; fi
-    if ! (echo > /dev/tcp/127.0.0.1/$TEAM_RDB_A_REDIS) 2>/dev/null; then echo "FAIL: local test Redis is not running on 127.0.0.1:$TEAM_RDB_A_REDIS ($TEAM_RDB_START_REDIS)"; exit 1; fi
+    if ! team_redis_ok "$TEAM_RDB_A_REDIS"; then echo "FAIL: local test Redis does not answer PING on 127.0.0.1:$TEAM_RDB_A_REDIS ($TEAM_RDB_START_REDIS)"; exit 1; fi
     export TEST_DATABASE_URL="mysql://root@127.0.0.1:$TEAM_RDB_A_MYSQL/rdbtest_main?allowPublicKeyRetrieval=true" TEST_REDIS_URL="redis://127.0.0.1:$TEAM_RDB_A_REDIS" REAL_DB_REQUIRED=1
     warm_template || exit 1
     shift; extra=("$@")

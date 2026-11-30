@@ -68,7 +68,7 @@ mysql_greeting_ok() {
 }
 
 # lane_answers <index 1-3>: both servers of the lane answer, and its MySQL is the lane's RDB_LANE_VERSION server.
-lane_answers() { (echo > "/dev/tcp/127.0.0.1/${RPORTS[$1]}") 2>/dev/null && mysql_greeting_ok "${MPORTS[$1]}"; }
+lane_answers() { team_redis_ok "${RPORTS[$1]}" && mysql_greeting_ok "${MPORTS[$1]}"; }
 
 # lane_up <index>: lanes B-D need both servers to answer, and the MySQL must be the lane's RDB_LANE_VERSION server. Lane A is the
 # fallback and stays eligible when nothing else answers (the original behaviour, and what a forced lane A gets), but a
@@ -187,10 +187,12 @@ while :; do
   if [ -n "$ONDEMAND" ] && [ -z "$FORCE" ]; then
     for i in 0 1 2 3; do
       [ "$i" -lt "$LANES" ] || continue
-      mysql_port_open "${MPORTS[$i]}" && continue
+      # A lane whose MySQL answers is skipped, unless its Redis does not answer and can be started (learn B480).
+      mysql_port_open "${MPORTS[$i]}" && { [ -z "${TEAM_RDB_LANE_REDIS_SCRIPTS:-}" ] || team_redis_ok "${RPORTS[$i]}"; } && continue
       try_lock "${LOCKS[$i]}" || continue
       echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"   # owned while the server starts (no 30 s stale rule)
-      echo "rdb-lock: lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) is stopped; starting it for this run" >&2
+      if mysql_port_open "${MPORTS[$i]}"; then echo "rdb-lock: the Redis of lane ${NAMES[$i]} (:${RPORTS[$i]}) does not answer; starting it for this run" >&2
+      else echo "rdb-lock: lane ${NAMES[$i]} (MySQL :${MPORTS[$i]}) is stopped; starting it for this run" >&2; fi
       td_phase lane-wait "${NAMES[$i]}"
       if LANES_LOCK_HELD=1 bash "$LANES_IDLE" start "$i"; then LOCK="${LOCKS[$i]}"; LANE="${NAMES[$i]}"; LANE_I=$i; break 2; fi
       rm -rf "${LOCKS[$i]}"
@@ -225,6 +227,12 @@ if [ -n "$ONDEMAND" ] && [ -n "$FORCE" ] && ! mysql_port_open "${MPORTS[$LANE_I]
   echo "rdb-lock: forced lane $LANE (MySQL :${MPORTS[$LANE_I]}) is stopped; starting it for this run" >&2
   td_phase lane-wait "$LANE"
   LANES_LOCK_HELD=1 bash "$LANES_IDLE" start "$LANE_I" || { echo "rdb-lock: could not start forced lane $LANE" >&2; rm -rf "$LOCK"; exit 2; }
+fi
+# learn B480, B486: a lane whose MySQL answers while its Redis does not gave false reds (30 in one run). The run starts that
+# Redis when TEAM_RDB_LANE_REDIS_SCRIPTS names a script, and otherwise says so in one line before the run.
+if ! team_redis_ok "${RPORTS[$LANE_I]}"; then
+  [ -n "${TEAM_RDB_LANE_REDIS_SCRIPTS:-}" ] && LANES_LOCK_HELD=1 bash "$LANES_IDLE" start "$LANE_I" >/dev/null 2>&1
+  team_redis_ok "${RPORTS[$LANE_I]}" || echo "rdb-lock: warning: the Redis of lane $LANE (:${RPORTS[$LANE_I]}) does not answer PING; suites that use Redis will fail" >&2
 fi
 # learn R178: lane A is the fallback when no lane answers; say so in one line instead of a run of connection errors.
 if [ "${LANE_I:-}" = 0 ] && [ -z "${FORCE:-}" ] && ! (echo > "/dev/tcp/127.0.0.1/${MPORTS[0]}") 2>/dev/null; then

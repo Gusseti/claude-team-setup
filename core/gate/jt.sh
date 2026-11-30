@@ -24,12 +24,18 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   if [ -n "${TEAM_REPO:-}" ] && [ -n "$_jt_top" ] && [ "$(printf '%s' "${_jt_top%/}" | tr 'A-Z\\' 'a-z/')" = "$(printf '%s' "${TEAM_REPO%/}" | tr 'A-Z\\' 'a-z/')" ]; then
     echo "jt: warning: this run is in the main checkout ($_jt_top), which may be behind origin and has no shared install; run proofs from a worktree (learn R184)" >&2
   fi
+  # learn B490: one line when node's major version is outside the project's engines.node range (tests on one major, the
+  # deployed services on another).
+  _jt_ne="$(node "$(dirname "${BASH_SOURCE[0]}")/node-engines.mjs" 2>/dev/null)"; [ -n "$_jt_ne" ] && echo "jt: $_jt_ne" >&2
   _jt_out="$(mktemp)"
   JT_TOTALS_WRAP=1 bash "${BASH_SOURCE[0]}" "$@" | tee "$_jt_out"; _jt_rc=${PIPESTATUS[0]}
   case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac
   if [ "$_jt_rc" -eq 0 ] && [ -z "$_jt_list" ] && ! sed 's/\x1b\[[0-9;]*m//g' "$_jt_out" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
     echo "jt: the run printed no jest totals with at least 1 test, so it counts as failed (learn R169)"; _jt_rc=1
   fi
+  # learn R182: one line per run in the worktree's git folder, so `jt-runlog.mjs check` can show that an E-line test
+  # failed before the source change of its commit.
+  [ -n "$_jt_list" ] || node "$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs" record "$_jt_rc" "$@" >/dev/null 2>&1
   rm -f "$_jt_out"; exit "$_jt_rc"
 fi
 JT_LIST=""; _jt_prev=""

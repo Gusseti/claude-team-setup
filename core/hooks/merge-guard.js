@@ -18,6 +18,8 @@
 // Check receipt (2026-11-24): the same question for the combined check. `gate/check-receipt.sh` posts the comment
 // "Check: PASS (head <sha>)" after the check passed on the PR head. A head is covered by a receipt that names it, by a
 // receipt of an older commit when the head adds only merges of the base, or by the waiver "No-check (head <sha>): <reason>".
+// A waiver whose reason starts with "text-only" counts only when a full receipt covers an earlier commit of the PR and every
+// file the PR changed after it is a .md file (docs, release fragments; owner 2026-11-30, learn B493).
 // What a missing receipt does is the machine key TEAM_MERGE_GUARD_CHECK (or the environment's MERGE_GUARD_CHECK):
 // `block` (default, owner 2026-11-26) refuses the merge, `warn` lets it pass and says so, `off` skips the question.
 // Every answer is one line in merge-guard-check.log in the project's reports folder.
@@ -104,7 +106,7 @@ function parseCheck(body) {
  * { ok, reason }: does a full check receipt cover the PR head? Same shape and same `sameChange` as judge(). A delta
  * receipt ("Delta check: PASS", posted after a fix) never counts: the full check runs once on the head that merges (learn R160).
  */
-function judgeCheck(pr, sameChange = () => false, relatedBlock = true) {
+function judgeCheck(pr, sameChange = () => false, relatedBlock = true, nonText = () => null) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
   const checked = [];
@@ -118,8 +120,14 @@ function judgeCheck(pr, sameChange = () => false, relatedBlock = true) {
     else checked.push(sha);
   }
   if (checked.some((sha) => head.startsWith(sha))) return { ok: true, reason: `head ${short} has a check receipt` };
-  if (waiver) return { ok: true, reason: `check waiver for head ${short}: ${waiver}` };
   const last = checked.length ? checked[checked.length - 1] : null;
+  if (waiver && /^text-only\b/i.test(waiver)) {
+    const bad = last ? nonText(last, head) : null;
+    if (bad && !bad.length) return { ok: true, reason: `text-only waiver for head ${short}: only .md files changed after the checked ${last.slice(0, 9)}` };
+    const what = !last ? 'no full receipt covers an earlier commit of this PR' : bad ? `files other than .md changed after the checked ${last.slice(0, 9)}: ${bad.slice(0, 5).join(', ')}` : `git could not compare ${last.slice(0, 9)} with the head`;
+    return { ok: false, reason: `the text-only waiver for head ${short} does not hold: ${what}. Run the full combined check on the head: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ...` };
+  }
+  if (waiver) return { ok: true, reason: `check waiver for head ${short}: ${waiver}` };
   if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
   const how = `${fewer ? 'A receipt on this PR ran fewer related test files than the related-tests guard names (its WARN line) and does not count: run them too. ' : ''}`
     + `Run the full combined check (not --delta) on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
@@ -223,6 +231,24 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
   }
 }
 
+/**
+ * The files whose own change against baseRef differs between `checked` and `head` and do not end in .md; null when git
+ * cannot tell or `checked` is not an ancestor of `head`. A merge of the base changes no file's own change.
+ */
+function nonTextSince(cwd, baseRef, checked, head) {
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    git(['merge-base', '--is-ancestor', checked, head]);
+    const own = (sha) => new Map(git(['diff', '-U0', '--no-color', `${baseRef}...${sha}`]).split(/^(?=diff --git )/m).filter(Boolean)
+      .map((c) => [(/^diff --git a\/(\S+)/.exec(c) || [])[1], c.replace(/^index .*$/m, '').replace(/^@@[^@]*@@/gm, '@@')]));
+    const a = own(checked);
+    const b = own(head);
+    return [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f) && !/\.md$/i.test(f));
+  } catch {
+    return null;
+  }
+}
+
 /** The files the PR changes since its merge base with baseRef that also changed on baseRef since then; null when git cannot tell. */
 function upstreamOverlap(cwd, baseRef, head) {
   const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -241,6 +267,8 @@ function judgeStale(files, base, head) {
   const short = String(head || '').slice(0, 9);
   if (files === null) return { ok: true, reason: `stale head not checked: git could not compare ${short} with origin/${base}` };
   if (!files.length) return { ok: true, reason: `no file of head ${short} changed on origin/${base} after its merge base` };
+  // No check reads a .md file, so an overlap of only .md files asks for no re-check (owner 2026-11-30, learn B493).
+  if (files.every((f) => /\.md$/i.test(f))) return { ok: true, reason: `only .md files of head ${short} changed on origin/${base} after its merge base (${files.slice(0, 5).join(', ')})` };
   const list = files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
   return { ok: false, reason: `origin/${base} changed ${files.length} file(s) of this PR after its merge base, so no check ran with both changes (${list}). Merge origin/${base} into the branch, run check-receipt.sh --delta on the new head, and merge again.` };
 }
@@ -265,6 +293,17 @@ function sameChangeIn(cwd, pr) {
   };
 }
 const judgeIn = (cwd, pr) => judge(pr, sameChangeIn(cwd, pr));
+/** The `nonText` of judgeCheck(), wired like sameChangeIn(). */
+function nonTextIn(cwd, pr) {
+  return (checked, head) => {
+    try {
+      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
+    } catch {
+      return null;
+    }
+    return nonTextSince(cwd, `origin/${pr.baseRefName}`, checked, head);
+  };
+}
 
 /**
  * The answers that have a warn mode, for a PR: [{ ok, mode, reason, what }] with `what` 'check' (the check receipt) and
@@ -284,7 +323,7 @@ async function checkIn(cwd, pr) {
     } catch { /* a log that cannot be written never stops a merge */ }
   };
   if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
-  else add('check', mode, judgeCheck(pr, same, relatedBlock));
+  else add('check', mode, judgeCheck(pr, same, relatedBlock, nonTextIn(cwd, pr)));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
   if (mode !== 'off') {
     let files = null;
@@ -357,4 +396,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };
+module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };

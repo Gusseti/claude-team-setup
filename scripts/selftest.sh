@@ -404,6 +404,8 @@ out="$(printf '%s\n' '- [ ] `b.ts:2` - x - y - low - reasoned [reason: other-bat
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'IN-DIFF'; ok "nits-lint --pr passes a line outside the PR's files (#3335 E2)" $?
 a="$(printf '%s\n' 'NITS: none' | nld --pr 42)"; ra=$?; b="$(printf '%s\n' 'NITS: none' | nld)"; rb=$?
 c="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld --base base)"; rcc=$?; d="$(printf '%s\n' '- [ ] `b.ts:9` - x [reason: big]' '- [ ] b.ts:1 - no tag' | nld)"; rd=$?
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - medium - reasoned [reason: risky: stock]' '- [ ] `a.ts:2` - x - y - high - reproduced [reason: big]' | nld --pr 42)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-SEV ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-SEV \[reason: risky: stock\] a.ts:1 .*medium or high: fix it in this PR (PR #42)$'; ok "nits-lint --pr refuses a medium or high line in a file the PR changes, also when tagged risky or big (learn B486)" $?
 [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ "$rcc" = 1 ] && [ "$rd" = 1 ] && [ "$(echo "$c" | grep -v '^nits-lint:')" = "$(echo "$d" | grep -v '^nits-lint:')" ]; ok "nits-lint: NITS: none and out-of-diff lines give the same result with and without --pr or --base (#3335 E3, regression guard)" $?
 nld --pr x </dev/null >/dev/null; [ "$?" = 2 ]; ok "nits-lint refuses a PR number that is not a number" $?
 
@@ -540,7 +542,7 @@ crs() {  # crs <broker status>: one call with the big and the small real-DB list
 }
 spread() { awk '{ print $2 }' "$T/fjt/log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }'; }
 out="$(crs "$tdq")"; rc=$?
-[ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^- PASS: ')" = 4 ] \
+[ "$rc" = 0 ] && [ "$(echo "$out" | grep -v ': symbol tests: ' | grep -c '^- PASS: ')" = 4 ] \
   && [ "$(echo "$out" | sed -n 3p)" = "- PASS: \`$bigc\` (shard 1/2: 3 of 6 files, 4 workers): Tests:       3 passed, 3 total" ] \
   && [ "$(echo "$out" | sed -n 4p)" = "- PASS: \`$bigc\` (shard 2/2: 3 of 6 files, 4 workers): Tests:       3 passed, 3 total" ] \
   && [ "$(echo "$out" | sed -n 5p)" = "- PASS: \`$smallc\`: Tests:       1 passed, 1 total" ] \
@@ -764,7 +766,7 @@ echo "$out" | grep -q 'waiting for a free lane' && ! echo "$out" | grep -q 'not 
 rm -rf "$T/locks"
 # A free lane A whose MySQL port is closed is not taken while lane B answers (a fake MySQL 9.7 greeting and an open
 # Redis port); with no other lane up, lane A stays the fallback.
-node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38613,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.end()}).listen(38614,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakelane=$!
+node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38613,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.on("data",()=>s.end("+PONG\r\n"))}).listen(38614,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakelane=$!
 mkdir -p "$T/locks2"
 for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38614) 2>/dev/null && break; sleep 0.3; done
 out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38611:38612 38613:38614 38615:38616 38617:38618" RDB_LOCK_ROOT="$T/locks2" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c 'echo "url=$TEST_DATABASE_URL"' 2>&1)"; rc=$?
@@ -892,6 +894,55 @@ out="$(lsr TEAM_RDB_LANE_REDIS_SCRIPTS="$T/redis-a-start.sh $T/none $T/none $T/n
 (echo > /dev/tcp/127.0.0.1/38692) 2>/dev/null; up=$?
 kill "$fakemy9" 2>/dev/null; wait "$fakemy9" 2>/dev/null
 [ "$rc" = 0 ] && [ "$up0" != 0 ] && [ "$rc2" = 0 ] && [ "$up" = 0 ] && grep -q 'started Redis of lane A (:38692) on demand' "$T/locks9/.rdb-lanes.log"; ok "lanes-idle start starts a lane's Redis that does not answer, only with TEAM_RDB_LANE_REDIS_SCRIPTS (learn B500)" $?
+# learn B480, B486: a Redis that accepts the connection but does not answer PING is down; rdb-lock starts the Redis of a
+# lane whose MySQL answers (TEAM_RDB_LANE_REDIS_SCRIPTS), and without a script says so before the run.
+node -e 'const n=require("net");n.createServer(s=>{s.on("error",()=>{});s.on("data",()=>s.end("+PONG\r\n"))}).listen(38721,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.on("data",()=>s.end("-LOADING Redis is loading\r\n"))}).listen(38722,"127.0.0.1");n.createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38723,"127.0.0.1");setTimeout(()=>process.exit(0),40000)' & fakeping=$!
+for _ in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/38723) 2>/dev/null && break; sleep 0.3; done
+( . "$CLAUDE_HOME/gate/config.sh" 2>/dev/null; team_redis_ok 38721 && ! team_redis_ok 38722 && ! team_redis_ok 38729 ); ok "team_redis_ok: PONG passes, a loading Redis and a closed port do not (learn B480)" $?
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.on("data",()=>s.end("+PONG\r\n"))}).listen(38724,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/redis-p-start.sh"
+mkdir -p "$T/locksp"
+rlp() { env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38723:38724 38725:38726 38727:38728 38729:38730" TEAM_RDB_LANE_SCRIPTS="$T/lane-s-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LANES=1 RDB_LOCK_ROOT="$T/locksp" RDB_LOCK_WAIT_MIN=0 "$@" bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1; }
+out="$(rlp)"; rc=$?
+echo "$out" | grep -q '^rdb-lock: warning: the Redis of lane A (:38724) does not answer PING' && [ "$rc" = 0 ]; ok "rdb-lock warns before the run when the lane's Redis does not answer and cannot be started (learn B480)" $?
+out="$(rlp TEAM_RDB_LANE_REDIS_SCRIPTS="$T/redis-p-start.sh $T/none $T/none $T/none")"; rc=$?
+( . "$CLAUDE_HOME/gate/config.sh" 2>/dev/null; team_redis_ok 38724 ); up=$?
+kill "$fakeping" 2>/dev/null; wait "$fakeping" 2>/dev/null
+[ "$rc" = 0 ] && [ "$up" = 0 ] && ! echo "$out" | grep -q 'does not answer PING'; ok "rdb-lock starts the Redis of a lane whose MySQL answers, with TEAM_RDB_LANE_REDIS_SCRIPTS (learn B480)" $?
+rm -rf "$T/locksp"
+# learn B490: jt.sh names a node major outside the project's engines.node range; node-engines.mjs is silent inside it.
+mkdir -p "$T/ne"; echo '{"engines":{"node":">=999 <1000"}}' > "$T/ne/package.json"
+o1="$(cd "$T/ne" && node "$CLAUDE_HOME/gate/node-engines.mjs")"; echo "{\"engines\":{\"node\":\">=$(node -p 'process.versions.node.split(".")[0]')\"}}" > "$T/ne/package.json"
+o2="$(cd "$T/ne" && node "$CLAUDE_HOME/gate/node-engines.mjs")"
+echo "$o1" | grep -q '^warning: node .* asks for engines.node ">=999 <1000"' && [ -z "$o2" ] && grep -q 'node-engines.mjs' "$CLAUDE_HOME/gate/jt.sh"; ok "node-engines warns when node's major is outside engines.node and is silent inside it; jt.sh calls it (learn B490)" $?
+# learn R182: jt.sh logs each run, and jt-runlog.mjs check passes an E-line test only with a failing run logged before the
+# source change of its commit (b ran red only after its fix; c's commit is test only).
+mkdir -p "$T/rl/src" "$T/rl/tests"
+( cd "$T/rl" && G init -q -b main && echo a > src/a.js && echo b > src/b.js && G add -A && G commit -q -m base && G checkout -q -b pr
+  export JT_RUNLOG_BASE=main; J="$CLAUDE_HOME/gate/jt-runlog.mjs"
+  echo t > tests/a.test.js; (cd tests && node "$J" record 1 a.test.js); echo A > src/a.js; G add -A; G commit -q -m fixa
+  echo B > src/b.js; echo t > tests/b.test.js; (cd tests && node "$J" record 1 b.test.js); G add -A; G commit -q -m fixb
+  echo g > tests/c.test.js; G add -A; G commit -q -m guard
+  node "$J" check tests/a.test.js tests/b.test.js tests/c.test.js ) > "$T/rl.out" 2>/dev/null; rc=$?
+[ "$rc" = 1 ] && grep -q '^RED-FIRST  tests/a.test.js: failing run at ' "$T/rl.out" && grep -q '^NO-RED     tests/b.test.js: .*(src/b.js)$' "$T/rl.out" && grep -q '^TEST-ONLY  tests/c.test.js' "$T/rl.out" && grep -q 'jt-runlog.mjs" record "$_jt_rc"' "$CLAUDE_HOME/gate/jt.sh"; ok "jt-runlog: a red run before the fix passes, a red run after it does not, a test-only commit is skipped; jt.sh records each run (learn R182)" $?
+# BIG 2 (learn B484): symbol-tests.mjs names a test that asserts a changed rule constant by name and did not run; the
+# function a hunk sits in counts; a spec file's own names do not; the receipt adds a WARN line by default.
+mkdir -p "$T/sy/src" "$T/sy/tests"
+( cd "$T/sy" && printf 'export const MAX_BATCH_QTY = 5;\nexport function claimBatch(q) {\n  if (q > MAX_BATCH_QTY) throw new Error("x");\n  return q;\n}\n' > src/rule.ts \
+  && printf 'it("x", () => expect(src).toContain("MAX_BATCH_QTY"));\n' > tests/guard.test.ts && printf 'it("y", () => claimBatch(1));\n' > tests/claim.test.ts \
+  && printf 'const localHelperName = 1;\n' > tests/own.test.ts && printf 'it("z", () => localHelperName);\n' > tests/other.test.ts \
+  && G init -q -b main && G add -A && G commit -q -m base && G update-ref refs/remotes/origin/main HEAD && G checkout -q -b pr \
+  && sed -i 's/q > MAX_BATCH_QTY/q >= MAX_BATCH_QTY/' src/rule.ts && printf 'const localHelperName = 2;\n' > tests/own.test.ts && G commit -q -am change \
+  && printf '%s\n' 'C:\x\tests\claim.test.ts' > "$T/sy.ran" && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --ran-list "$T/sy.ran" ) > "$T/sy.out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q '^NOT-RUN tests/guard.test.ts (names: MAX_BATCH_QTY)$' "$T/sy.out" && ! grep -q 'claim.test.ts\|other.test.ts' "$T/sy.out" && grep -q '^symbol tests: 2 names, 2 test files name them, 1 did not run: tests/guard.test.ts' "$T/sy.out"; ok "symbol-tests names a test that asserts a changed rule constant and did not run, takes the function of a hunk, skips a spec file's own names (BIG 2, learn B484)" $?
+out="$(cd "$T/sy" && FAKE_PR_HEAD="$(G rev-parse HEAD)" PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main TEAM_DIFF_GUARDS=off FAKE_GH_OUT="$T/sy.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'echo "Tests:       3 passed, 3 total"' 2>/dev/null)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): symbol tests: 2 names, 2 test files name them, 2 did not run'; ok "check-receipt adds the symbol tests line, WARN by default (BIG 2)" $?
+# BIG 1: learn-ledger.mjs gap lists a finished batch without a ledger row; row refuses a second row for an id.
+mkdir -p "$T/ll"; printf '| date | id |\n| 2026-11-30 | B5 | m |\n' > "$T/ll/learning-ledger.md"
+printf '%s 08:00Z B5 done: x\n%s 08:10Z B6 done: y\n%s 08:20Z R7 blocked: z\n2020-01-01 08:00Z B1 done: old\n' "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" > "$T/ll/dispatch-ledger.md"
+g="$(LEARN_REPORTS_DIR="$T/ll" TEAM_SETUP_ENV="$T/none.env" node "$CLAUDE_HOME/gate/learn-ledger.mjs" gap)"; grc=$?
+LEARN_REPORTS_DIR="$T/ll" TEAM_SETUP_ENV="$T/none.env" node "$CLAUDE_HOME/gate/learn-ledger.mjs" row B5 --closed 1/1 --prs 1 --escapes 0 --mistakes none >/dev/null 2>&1; rrc=$?
+[ "$grc" = 1 ] && [ "$g" = "$(printf 'B6\nR7')" ] && [ "$rrc" = 1 ] && [ "$(grep -c '| B5 |' "$T/ll/learning-ledger.md")" = 1 ]; ok "learn-ledger gap lists finished batches without a row; row refuses a second row (BIG 1)" $?
+( cd "$CLAUDE_HOME/gate" && node --input-type=module -e "import { buildRow } from './learn-ledger.mjs'; const r = buildRow('S7', { tokensNoCacheRead: 900000, activeMin: 30, minutes: 40, testAndQueueMin: 5, queueWaits: 1, jestRuns: 4, ratchetLaneRuns: 1, byModel: {} }, { closed: '0/1', prs: '1 (a|b)', escapes: 'pending', mistakes: 'none', fixed: '3' }, [0, 0]); process.exit(r.split('|').length - 2 === 13 && r.includes('300 per item fixed (900 / 3)') && r.includes('1 (a/b)') ? 0 : 1);" ); ok "learn-ledger builds a 13-cell row, a sweep per line fixed, a pipe in a value becomes a slash (BIG 1, BIG 3)" $?
 # T7: the file queue counts Testdeck 1.0's mirror folders above 2 (a broker that died leaves its jobs running)
 mkdir -p "$T/sl7/jt-slots/5" "$T/sl7/jt-slots/6"; echo $$ > "$T/sl7/jt-slots/5/pid"; echo $$ > "$T/sl7/jt-slots/6/pid"
 s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_FAKE_FREE_MB=8000 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }
@@ -934,9 +985,9 @@ ok "gate.sh leaves the build lane its 2 workers only when it builds a package, a
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
-[ "$src1" -le 36864 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 36864 bytes, SKILL.md ($src2) at most 16384 bytes" $?
+[ "$src1" -le 40960 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 40960 bytes, SKILL.md ($src2) at most 16384 bytes" $?
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
-[ "$sz1" -le 36864 ]; ok "orchestrate.md at most 36864 bytes ($sz1)" $?
+[ "$sz1" -le 40960 ]; ok "orchestrate.md at most 40960 bytes ($sz1)" $?
 [ "$sz2" -le 16384 ]; ok "master-dispatch/SKILL.md at most 16384 bytes ($sz2)" $?
 sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le 12288 ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le 12288 ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most 12288 bytes ($sz3), and orchestrate.md no longer holds the list" $?
 

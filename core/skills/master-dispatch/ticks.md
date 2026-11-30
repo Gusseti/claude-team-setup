@@ -6,6 +6,8 @@ Staging health, every tick (learn B193): the version endpoint of the staging API
 
 Live smoke after a rule change (learn B366): after a merge that changes a business rule a live smoke flow covers, run that smoke on staging as soon as the version endpoint shows the merge commit (command: overlay), not only at batch end. The gate does not run the live smoke.
 
+Learn rows, every tick (owner 2026-11-30): `node ~/.claude/gate/learn-ledger.mjs gap` lists the batches, sweeps and reproduce batches marked done or blocked in the last 7 days that have no learning-ledger row; start the learn step for each (the setup thread when the project routes learning there).
+
 Setup drift, every tick: `bash "$TEAM_SETUP_REPO/install.sh" --check`; repo ahead: install when quiet (`learning/README.md`); other drift is one line to the user.
 
 Gate cadence (owner 2026-11-24, learn B302): after 10 merged PRs or 2 hours since the last full gate, run it on staging with threads alive; it waits for both queue slots (about 8 minutes stall).

@@ -75,6 +75,11 @@ team_need() {
   for k in "$@"; do [ -n "${!k:-}" ] || m="$m $k"; done
   [ -z "$m" ] || { echo "config: set$m in $TEAM_SETUP_ENV or ${TEAM_PROJECT_ENV:-<project>/.claude/team-setup.env} (templates: team-setup.env.example, project.team-setup.env.example)" >&2; exit 2; }
 }
+# team_redis_ok <port>: the Redis on 127.0.0.1:<port> answers PING with PONG within 2 s. An open port is not enough: a
+# Redis that is still loading or hung accepts the connection, and a lane with such a Redis gave false reds (learn B480, B486).
+team_redis_ok() {
+  ( exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1; printf 'PING\r\n' >&3; IFS= read -r -t 2 l <&3; [ "${l%$'\r'}" = "+PONG" ] ) 2>/dev/null
+}
 export TEAM_SETUP_ENV TEAM_PROJECT_ENV TEAM_REPO TEAM_GH_REPO TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_NITS_ISSUE TEAM_PARKED_ISSUE TEAM_RDB_LANES \
   TEAM_RDB_START_DB TEAM_RDB_START_REDIS TEAM_INTEGRATION_BRANCH TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_TMP_DIR \
   TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_LEARN_LABEL TEAM_SETUP_REPO

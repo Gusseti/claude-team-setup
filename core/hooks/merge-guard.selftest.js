@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -55,6 +55,13 @@ assert.strictEqual(judgeCheck(pr(fewer, 'No-check (head 164e17809): the cap, sta
 assert.strictEqual(judgeCheck(pr('No-check (head 164e17809): docs only, no code')).ok, true);
 assert.strictEqual(judgeCheck(pr('No-check (head 52c5f1470): docs only')).ok, false, 'a waiver for another commit');
 assert.strictEqual(judgeCheck(pr('No-review (head 164e17809): dependabot')).ok, false);
+// A text-only waiver holds only on top of a full receipt with .md files after it (learn B493).
+const textOnly = (...b) => pr(receipt('52c5f1470'), 'No-check (head 164e17809): text-only, one doc line', ...b);
+assert.strictEqual(judgeCheck(textOnly(), () => false, true, () => []).ok, true, 'only .md files after the receipt');
+assert.match(judgeCheck(textOnly(), () => false, true, () => ['src/a.ts']).reason, /does not hold: files other than \.md changed after the checked 52c5f1470: src\/a\.ts/);
+assert.strictEqual(judgeCheck(textOnly(), () => false, true, () => null).ok, false, 'git cannot compare: no pass');
+assert.match(judgeCheck(pr('No-check (head 164e17809): text-only'), () => false, true, () => []).reason, /no full receipt covers an earlier commit/);
+assert.strictEqual(judgeCheck(textOnly()).ok, false, 'the default nonText cannot tell, so no pass');
 assert.strictEqual(judge(pr('No-check (head 164e17809): docs only')).ok, false);
 
 // Head covered by an approving verdict.
@@ -163,6 +170,15 @@ try {
   assert.strictEqual(judgeStale([], 'staging', late).ok, true);
   assert.strictEqual(judgeStale(null, 'staging', late).ok, true, 'a comparison that cannot run never blocks');
   assert.strictEqual(upstreamOverlap(repo, 'base', 'deadbeef00'), null, 'an unknown head gives null');
+  assert.strictEqual(judgeStale(['notes.md', 'changes/x.md'], 'staging', late).ok, true, 'an overlap of only .md files asks for no re-check');
+  assert.strictEqual(judgeStale(['notes.md', 'a.txt'], 'staging', late).ok, false);
+  // Text-only waiver (learn B493): the own change of a.txt differs after `reviewed`; after `late` only a .md file is added.
+  assert.deepStrictEqual(nonTextSince(repo, 'base', reviewed, late), ['a.txt']);
+  const top = git('rev-parse', 'HEAD');
+  write('notes.md', 'a note\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'doc');
+  assert.deepStrictEqual(nonTextSince(repo, 'base', top, git('rev-parse', 'HEAD')), [], 'a .md file after the receipt is text only');
+  assert.deepStrictEqual(nonTextSince(repo, 'base', merged, reviewed), null, 'the receipt commit must be an ancestor of the head');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

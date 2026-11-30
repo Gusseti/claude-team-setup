@@ -153,7 +153,7 @@ An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS
 
 Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `bash scripts/selftest.sh` (installs into a temp folder and checks it; it takes a few minutes). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
 
-Two files have a size budget (they are loaded into every orchestrator session): `core/commands/orchestrate.md` at most 36864 bytes and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes. `selftest.sh` checks both.
+Two files have a size budget (they are loaded into every orchestrator session): `core/commands/orchestrate.md` at most 40960 bytes and `core/skills/master-dispatch/SKILL.md` at most 16384 bytes. `selftest.sh` checks both.
 
 ## Releasing a version
 

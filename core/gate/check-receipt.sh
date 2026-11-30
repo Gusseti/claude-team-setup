@@ -50,6 +50,7 @@
 # "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
 # A guard that exits 3 could not compare within the cap: the receipt passes and states why on its line
 # ("CAPPED (exit 3)" plus the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
+# Symbol tests (BIG 2): one more line from symbol-tests.mjs on the same run list; mode TEAM_SYMBOL_TESTS_MODE (see below).
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
 # "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
 # full check runs once, on the head that merges.
@@ -230,14 +231,18 @@ if [ "$dmode" != off ] && [ -z "$failed" ]; then
   lines="$lines- $res: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
   [ "$drc" = 0 ] || lines="$lines$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
 fi
-rmode="${TEAM_RELATED_TESTS_MODE:-block}"
-if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
-  ranf="$(mktemp)"
+# ran_files: the test files of every jt.sh run the commands made, from the result.json of each run.
+ran_files() {
   printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
     rj="$(dirname "$lg")/result.json"; [ -r "$rj" ] || continue
     command -v cygpath >/dev/null 2>&1 && rj="$(cygpath -w "$rj")"
     node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults || []) console.log(r.name)' "$rj"
-  done | sort -u > "$ranf"
+  done | sort -u
+}
+rmode="${TEAM_RELATED_TESTS_MODE:-block}"
+if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
+  ranf="$(mktemp)"
+  ran_files > "$ranf"
   nran="$(grep -c . "$ranf")"
   rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
   echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD --ran-list <$nran files>" >&2
@@ -250,6 +255,23 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
   rlabel="related tests"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
   lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
+fi
+# Symbol tests (weekly review 2026-11-30, BIG 2; learn B484, B488): symbol-tests.mjs lists the test files that name a
+# symbol the diff declares or changes (a rule constant, a function, a shared test helper, a changed file's name) and did
+# not run. Mode TEAM_SYMBOL_TESTS_MODE: `warn` (the default for its first week: a WARN line, the receipt passes), `block`
+# or `off`. Over TEAM_RELATED_TESTS_CAP files it passes as CAPPED and says so, like the related-tests guard.
+smode="${TEAM_SYMBOL_TESTS_MODE:-warn}"
+if [ "$smode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
+  sranf="$(mktemp)"
+  ran_files > "$sranf"
+  sl="$sranf"; sg="$(dirname "${BASH_SOURCE[0]}")/symbol-tests.mjs"
+  command -v cygpath >/dev/null 2>&1 && { sl="$(cygpath -w "$sranf")"; sg="$(cygpath -w "$sg")"; }
+  sout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" node "$sg" --ran-list "$sl" 2>&1)"; syrc=$?
+  rm -f "$sranf"
+  printf '%s\n' "$sout" >&2
+  ssum="$(printf '%s\n' "$sout" | grep -v '^[[:space:]]*$' | tail -1)"
+  if [ "$syrc" = 0 ]; then res="PASS"; elif [ "$syrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$smode" = block ]; then res="FAIL (exit $syrc)"; failed=1; else res="WARN (exit $syrc)"; fi
+  lines="$lines- $res: symbol tests: ${ssum#symbol tests: }"$'\n'
 fi
 if [ -n "$failed" ]; then
   printf 'Check: FAIL (head %s), nothing posted\n%s' "$head" "$lines"; exit 1
