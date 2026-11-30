@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Redis of a test lane is started on demand too** (learn B500): with the new machine key `TEAM_RDB_LANE_REDIS_SCRIPTS` (four Redis start scripts, lane order A to D), `lanes-idle.sh start` also starts a lane's Redis whose port does not answer, also when its MySQL is up. Without the key nothing changes. Redis lanes B to D had died and their lanes stayed unused.
+- **Fix: symbol tests on a large diff** check the tests of the rarest changed names up to the cap instead of listing nothing.
 - **A follow-up PR for a small proven bug the post-merge live check finds** (owner decision 320, learn B531): a third exception to one PR per batch, about 3 files at most, with a full check and a delta review. **Size cap of `orchestrate.md` raised from 36864 to 40960 bytes** (owner decision 321).
 - **Learn rows written by a script** (BIG 1): `learn-ledger.mjs row` writes the learn step's ledger row and `gap` lists finished batches without one (every Master tick). **Symbol tests** (BIG 2): a receipt line names the test files that name a changed symbol and did not run (warn for a week). **Sweeps scored per line fixed** (BIG 3).
 - **Red first, checked** (R182): `jt.sh` logs every run, and `jt-runlog.mjs check` shows that each E-line test failed before the source change of its commit.

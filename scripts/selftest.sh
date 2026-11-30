@@ -936,6 +936,11 @@ mkdir -p "$T/sy/src" "$T/sy/tests"
 [ "$rc" = 1 ] && grep -q '^NOT-RUN tests/guard.test.ts (names: MAX_BATCH_QTY)$' "$T/sy.out" && ! grep -q 'claim.test.ts\|other.test.ts' "$T/sy.out" && grep -q '^symbol tests: 2 names, 2 test files name them, 1 did not run: tests/guard.test.ts' "$T/sy.out"; ok "symbol-tests names a test that asserts a changed rule constant and did not run, takes the function of a hunk, skips a spec file's own names (BIG 2, learn B484)" $?
 out="$(cd "$T/sy" && FAKE_PR_HEAD="$(G rev-parse HEAD)" PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main TEAM_DIFF_GUARDS=off FAKE_GH_OUT="$T/sy.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'echo "Tests:       3 passed, 3 total"' 2>/dev/null)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): symbol tests: 2 names, 2 test files name them, 2 did not run'; ok "check-receipt adds the symbol tests line, WARN by default (BIG 2)" $?
+# A second test names claimBatch, so MAX_BATCH_QTY is the rarer name and wins the one place under the cap.
+( cd "$T/sy" && printf 'it("w", () => claimBatch(2));\n' > tests/more.test.ts && G add tests/more.test.ts && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --cap 1 --ran-list "$T/sy.ran" ) > "$T/sy.cap" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q '^NOT-RUN tests/guard.test.ts (names: MAX_BATCH_QTY)$' "$T/sy.cap" && grep -q 'narrowed to the rarest names under the cap of 1, 1 name(s) left to the full gate$' "$T/sy.cap"; r1=$?
+( cd "$T/sy" && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --cap 0 ) > "$T/sy.cap0" 2>&1; rc0=$?
+[ "$r1" = 0 ] && [ "$rc0" = 3 ] && grep -q '^capped: every changed name is in more than 0 test files' "$T/sy.cap0"; ok "symbol-tests over the cap checks the rarest names and says narrowed; capped only when no name fits (learn B484)" $?
 # BIG 1: learn-ledger.mjs gap lists a finished batch without a ledger row; row refuses a second row for an id.
 mkdir -p "$T/ll"; printf '| date | id |\n| 2026-11-30 | B5 | m |\n' > "$T/ll/learning-ledger.md"
 printf '%s 08:00Z B5 done: x\n%s 08:10Z B6 done: y\n%s 08:20Z R7 blocked: z\n2020-01-01 08:00Z B1 done: old\n' "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" > "$T/ll/dispatch-ledger.md"

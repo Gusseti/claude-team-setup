@@ -5,6 +5,7 @@
 Open questions that are not a row of their own. Each has a recommended answer; the weekly review puts them to the owner.
 
 - **Block mode** for the issue lint (`TEAM_ISSUE_LINT`). Owner 2026-11-30 (weekly review): it stays `warn` until the issue template writes `Goal:` and the expected results, then `block` after one week of its log without a false `WARN`. The reviewer question (`TEAM_MERGE_GUARD_REVIEWERS`) is `block` since that review.
+- **Symbol tests to block mode (2026-12-07, Weekly:):** the `symbol tests` receipt line warns for its first week. On two past pull requests it names 254 and up to 299 test files. Before a switch to `block`, count per WARN line how many files did not run and whether a missed suite was among them. Recommended: block only when the usual not-run count is small enough to run in one check; otherwise narrow the names further first.
 
 Learning points that change this repository (rule files, agents, skills, gate scripts, hooks, installer) and have NOT been applied. A sure row is applied by the setup thread without asking; a row whose last cell starts with `Weekly:` waits for the owner in the weekly review (owner rule 2026-11-24). Procedure: `learning/README.md`. Each learn step appends its new SETUP proposals here (or to `setup-proposals-open.md` in the project's reports folder when `TEAM_SETUP_REPO` is unset). A row leaves this file only when it is applied (it moves to `learning/applied.md` with the commit) or rejected (it moves to the "Rejected" section there).
 

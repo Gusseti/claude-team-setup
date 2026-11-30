@@ -13,7 +13,8 @@
 // HEAD), and the test files are read from that head (the work tree when it is HEAD).
 // Output: one summary line last: "symbol tests: <n> names, <m> test files name them, <k> did not run". With --ran-list,
 // one "NOT-RUN <file> (names: ...)" line per file first. Exit: 0 all ran (or no names, or no base), 1 a file did not run,
-// 3 more than --cap (default TEAM_RELATED_TESTS_CAP or 300) files name them: the summary starts with "capped".
+// 3 every name alone passes --cap (default TEAM_RELATED_TESTS_CAP or 300): the summary starts with "capped". When only the
+// union passes the cap, the files of the rarest names up to the cap are checked and the summary says "narrowed".
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -89,10 +90,21 @@ if (process.argv[1] && /symbol-tests\.mjs$/.test(process.argv[1])) {
   // A name that many test files use (a shared fixture, a status word) says nothing about which test asserts the change.
   const nameCap = Number(process.env.SYMBOL_TESTS_NAME_CAP || 50);
   const common = [...byName].filter(([, s]) => s.size > nameCap).map(([n]) => n);
-  const kept = [...byName].filter(([, s]) => s.size <= nameCap);
-  const hits = [...new Set(kept.flatMap(([, s]) => [...s]))].sort();
-  const skipped = common.length ? `; skipped ${common.length} name(s) in over ${nameCap} test files each: ${common.slice(0, 4).join(', ')}` : '';
-  if (hits.length > cap) { console.log(`capped: ${hits.length} test files name ${names.length} changed names, over the cap of ${cap}; the full gate covers them${skipped}`); process.exit(3); }
+  // Over the cap, the rarest names go first and a name whose files would pass the cap is left out: a rare name points at the
+  // test that asserts the change, so a large diff still checks those instead of listing nothing (learn B484).
+  const kept = [];
+  const found = new Set();
+  let dropped = 0;
+  for (const [n, s] of [...byName].filter(([, f]) => f.size <= nameCap).sort((x, y) => x[1].size - y[1].size || x[0].localeCompare(y[0]))) {
+    const more = [...s].filter((f) => !found.has(f)).length;
+    if (found.size + more > cap) { dropped++; continue; }
+    for (const f of s) found.add(f);
+    kept.push([n, s]);
+  }
+  const hits = [...found].sort();
+  const skipped = (common.length ? `; skipped ${common.length} name(s) in over ${nameCap} test files each: ${common.slice(0, 4).join(', ')}` : '')
+    + (dropped ? `; narrowed to the rarest names under the cap of ${cap}, ${dropped} name(s) left to the full gate` : '');
+  if (dropped && !kept.length) { console.log(`capped: every changed name is in more than ${cap} test files; the full gate covers them${skipped}`); process.exit(3); }
   const ranFile = opt('--ran-list');
   if (!ranFile) { for (const h of hits) console.log(h); console.log(`symbol tests: ${names.length} names, ${hits.length} test files name them${skipped}`); process.exit(0); }
   const ran = fs.readFileSync(ranFile, 'utf8').split(/\r?\n/).filter(Boolean).map(norm);
