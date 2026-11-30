@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Redis of a test lane is started on demand too** (learn B500): with the new machine key `TEAM_RDB_LANE_REDIS_SCRIPTS` (four Redis start scripts, lane order A to D), `lanes-idle.sh start` also starts a lane's Redis whose port does not answer, also when its MySQL is up. Without the key nothing changes. Redis lanes B to D had died and their lanes stayed unused.
+- **R236**: an operator procedure in a doc names its rehearsal or proving test, as a runbook step does. R237: a regression-guard E line is scope, not a rule. R238: a flake issue names no cause before one is found, and a must-not-contain marker cannot match by chance. R239: a client mock of a server answer uses the server type or a recorded answer.
 - **Reproduce: a rule-chosen line keeps a red test** for the alternative and an owner question (R234). R235: a live check runs a path behind an off setting on a throwaway record, or marks it not run.
 - **Gate: a red shard names its log** and prints the first failure block (R233).
 - **Fix: the lane watcher no longer holds lanes-idle.sh open**: its loop runs from the generated watcher file and calls the script once per pass, so an install can replace the script while lanes run (the install of 2026-11-30 failed on it). R232: R226 also covers readers of a state a fix makes more common.
