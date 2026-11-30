@@ -35,6 +35,9 @@
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
 # hooks/merge-guard.js looks for that line. A failed command posts nothing. A check that changes a tracked file or
 # moves HEAD gets no receipt either.
+# Diff guards (owner decisions 2026-11-29): after the commands pass, diff-guard.mjs reads the diff of HEAD against
+# origin/<TEAM_INTEGRATION_BRANCH> and the PR body (test weakening and shortcuts on added lines; see its head) and adds
+# one line. Machine key TEAM_DIFF_GUARDS: block (the default: a finding fails the receipt), warn (a WARN line) or off.
 # Related tests (learn R148, B365): when the machine key TEAM_RELATED_TESTS_CMD names the project's related-tests guard
 # (a command that takes `--ran-list <file>` and exits 0 when every related test file is in that list), the receipt
 # adds one line from it, run on the same head: the test files come from the result.json of every jt.sh run the
@@ -107,7 +110,8 @@ run_one() {
   local cp=$!; echo "$cp" >> "$run/pids"; wait "$cp"; rc=$?
   echo "$rc" > "$run/$1.rc"
   case "$rc:$2" in 0:*jt.sh*) no_totals "$run/$1.out" && : > "$run/failed" ;; 0:*) ;; *) : > "$run/failed" ;; esac
-  until mkdir "$run/print.lock" 2>/dev/null; do sleep 0.2; done
+  # The watchdog removed the run folder (this call was stopped): give up instead of waiting for a lock that cannot be made.
+  until mkdir "$run/print.lock" 2>/dev/null; do [ -d "$run" ] || return 1; sleep 0.2; done
   { echo "check-receipt: [$1] ended, exit $rc, $((SECONDS-s)) s: $2"; cat "$run/$1.out"; } >&2
   rmdir "$run/print.lock"
 }
@@ -155,6 +159,7 @@ cmds=("$@")
 cheap=(); rdb=()
 for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i") ;; *) cheap+=("$i") ;; esac; done
 lanes "${cheap[@]}"
+[ -d "$run" ] || exit 130   # stopped: the watchdog ended the trees and removed the run folder; write no receipt
 order=("${!cmds[@]}"); declare -A label=() note=(); split=""; smin="${TEAM_RDB_SPLIT_MIN:-60}"
 if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$smin" != 0 ] && [ -z "${RDB_FORCE_LANE:-}" ]; then
   best=""; bn=0; bf=""
@@ -185,6 +190,7 @@ if [ -n "$split" ]; then
 else
   lanes "${rdb[@]}"
 fi
+[ -d "$run" ] || exit 130
 
 # The receipt keeps the order the caller gave.
 lines=""; failed=""; allout=""
@@ -208,6 +214,21 @@ done
 
 if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
+fi
+dmode="${TEAM_DIFF_GUARDS:-block}"
+if [ "$dmode" != off ] && [ -z "$failed" ]; then
+  dgb="$(mktemp)"
+  if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$dgb" 2>/dev/null; then
+    dg="$(dirname "${BASH_SOURCE[0]}")/diff-guard.mjs"; dgf="$dgb"
+    command -v cygpath >/dev/null 2>&1 && { dg="$(cygpath -w "$dg")"; dgf="$(cygpath -w "$dgb")"; }
+    dout="$(node "$dg" --body-file "$dgf" 2>&1)"; drc=$?
+  else dout="diff-guard: could not read the body of PR #$pr"; drc=2; fi
+  rm -f "$dgb"
+  printf '%s\n' "$dout" >&2
+  dsum="$(printf '%s\n' "$dout" | grep -v '^[[:space:]]*$' | tail -1)"
+  if [ "$drc" = 0 ]; then res="PASS"; elif [ "$dmode" = warn ]; then res="WARN (exit $drc)"; else res="FAIL (exit $drc)"; failed=1; fi
+  lines="$lines- $res: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
+  [ "$drc" = 0 ] || lines="$lines$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
 fi
 rmode="${TEAM_RELATED_TESTS_MODE:-block}"
 if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then

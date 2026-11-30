@@ -9,6 +9,7 @@ for v in $(compgen -v TEAM_); do unset "$v"; done
 unset FREEZE_FILE
 export TEAM_FAKE_FREE_MB=999999   # #3462: worker counts and queue waits must not follow this PC's free RAM
 export TESTDECK_PORT=9   # never the Testdeck broker of this PC: the install guard and the clients ask it
+export TEAM_DIFF_GUARDS=off   # the receipt cases below have no base branch; the diff-guard cases turn it on
 : > "$T/gitconfig"; export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1   # no user git config, hooks or autocrlf in the temp repositories
 total=0; failed=0
 ok() { total=$((total+1)); if [ "$2" = 0 ]; then :; else failed=$((failed+1)); echo "FAIL: $1"; fi; }
@@ -290,6 +291,95 @@ printf '{"type":"user","timestamp":"2026-11-02T09:00:00Z","message":{"content":"
 printf '{"type":"user","timestamp":"2026-11-02T10:00:00Z","message":{"content":"Master batch B7. The brief"}}\n{"type":"user","timestamp":"2026-11-02T10:20:00Z","message":{"content":"x"}}\n' > "$T/lm/home/.claude/projects/-lm-proj/b7.jsonl"
 out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B7)"
 echo "$out" | grep -q '"minutes":20,'; ok "learn-metrics finds a batch whose brief puts a period after the id, and not the batch with a longer id (learn B480-1)" $?
+# 8b1 diff-guard.mjs (owner decisions 2026-11-29): test weakening and shortcuts on the added lines of a branch. Each
+# guard has a fixture diff that must fail and one that must pass; a line that existed on the base is never flagged.
+dg_repo() {  # dg_repo <dir>: a repository with branch main (the base) and a test file, a snapshot and a source file
+  rm -rf "$1"; mkdir -p "$1/src/__snapshots__" && cd "$1" && git init -q -b main . && git config user.email t@t && git config user.name t
+  printf '%s\n' "it('adds', () => {" '  expect(add(1, 2)).toEqual(3);' '  expect(add(0, 0)).toEqual(0);' '  expect(add(-1, 1)).toEqual(0);' '});' > src/a.test.ts
+  printf '%s\n' 'exports[`a 1`] = `"old"`;' > src/__snapshots__/a.test.ts.snap
+  printf '%s\n' 'export const x = y as unknown as number;' 'export function f() {' '  return 1;' '}' > src/x.ts
+  git add -A && git commit -qm base && git checkout -qb feat
+}
+dg() { ( cd "$1" && TEAM_SETUP_ENV="$T/dg-none.env" node "$CLAUDE_HOME/gate/diff-guard.mjs" --base main "${@:2}" 2>&1 ); }
+: > "$T/dg-none.env"
+( dg_repo "$T/dg1"
+  printf '%s\n' "it('adds', () => {" '  expect(add(1, 2)).toBeDefined();' '  expect(add(0, 0)).toEqual(0);' '});' "it.skip('later', () => {});" 'jest.setTimeout(60000);' > src/a.test.ts
+  printf '%s\n' 'exports[`a 1`] = `"new"`;' > src/__snapshots__/a.test.ts.snap
+  git commit -qam weaken ) >/dev/null 2>&1
+out="$(dg "$T/dg1")"; rc=$?
+( [ "$rc" = 1 ] || exit 1; for k in 'TEST-EXPECT src/a.test.ts: 1 fewer' 'TEST-LOOSE src/a.test.ts:2:' 'TEST-SKIP src/a.test.ts:5: added it.skip' 'TEST-TIMEOUT src/a.test.ts:6: timeout 60000 added' 'TEST-GOLDEN src/__snapshots__/a.test.ts.snap'; do echo "$out" | grep -qF "$k" || exit 1; done ); ok "diff-guard fails fewer expects, a loosened matcher, a new skip, a new timeout and a changed snapshot" $?
+printf '%s\n' 'Summary.' '' '## Test changes' '- `src/a.test.ts`: the zero case moved to the sum table test, same asserts' '- `a.test.ts.snap`: the label text changed on purpose' '' '## Other' > "$T/dg1-body.md"
+out="$(dg "$T/dg1" --body-file "$T/dg1-body.md")"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^NAMED TEST-EXPECT src/a.test.ts' && echo "$out" | grep -q '^NAMED TEST-GOLDEN' && echo "$out" | grep -q 'PASS.*5 named in Test changes'; ok "diff-guard passes test changes the PR body names with a reason in its Test changes section" $?
+printf '%s\n' '## Test changes' '- src/a.test.ts' > "$T/dg1-bare.md"
+out="$(dg "$T/dg1" --body-file "$T/dg1-bare.md")"; rc=$?; [ "$rc" = 1 ] && echo "$out" | grep -q "^TEST-EXPECT src/a.test.ts"; ok "diff-guard does not count a Test changes line that names the file without a reason" $?
+( dg_repo "$T/dg2"
+  printf '%s\n' "it('adds', () => {" '  expect(add(1, 2)).toEqual(3);' '  expect(add(0, 0)).toEqual(0);' '  expect(add(-1, 1)).toEqual(0);' '  expect(add(2, 2)).toEqual(4);' '});' > src/a.test.ts
+  git commit -qam more ) >/dev/null 2>&1
+out="$(dg "$T/dg2")"; rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q '^diff-guard: PASS (1 test files'; ok "diff-guard passes a test file that only gains expects" $?
+( dg_repo "$T/dg3"
+  printf '%s\n' 'export const x = y as unknown as number;' 'export function f() {' '  try { g(); } catch {}' '  const z = w as unknown as string;' '  // eslint-disable-next-line no-console' '  console.log(z);' '  try {' '    h();' '  } catch (e) {' '  }' '  p.catch(() => {});' '  return 1;' '}' > src/x.ts
+  git commit -qam shortcuts ) >/dev/null 2>&1
+out="$(dg "$T/dg3")"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^SHORTCUT src/x.ts:')" = 5 ] && echo "$out" | grep -q '^SHORTCUT src/x.ts:4: `as unknown as`' && ! echo "$out" | grep -q '^SHORTCUT src/x.ts:1:'; ok "diff-guard fails added empty catches, as unknown as and eslint-disable, never a line the base had" $?
+( dg_repo "$T/dg4"
+  printf '%s\n' 'export const x = y as unknown as number;' 'export function f() {' '  // shortcut: g throws only on a closed socket, nothing to do' '  try { g(); } catch {}' '  const z = w as unknown as string; // shortcut: the lib types are wrong, upgrade at v3' '  // shortcut: debug output for the import run' '  // eslint-disable-next-line no-console' '  console.log(z);' '  return 1;' '}' > src/x.ts
+  git commit -qam marked ) >/dev/null 2>&1
+out="$(dg "$T/dg4")"; rc=$?; [ "$rc" = 0 ] && ! echo "$out" | grep -q '^SHORTCUT'; ok "diff-guard passes a shortcut with a shortcut: comment on the line or the line above" $?
+rm -rf "$T/dg1" "$T/dg2" "$T/dg3" "$T/dg4" "$T/dg1-body.md" "$T/dg1-bare.md" "$T/dg-none.env"
+# 8b0 nit-triage.mjs (owner decision 2026-11-29): extract takes only the open lines, merge ticks a medium, high or risky
+# line only on a Sonnet verdict and refuses a malformed verdict, apply is a dry run until --apply and skips a changed line.
+mkdir -p "$T/ntr"; : > "$T/ntr/none.env"
+node -e '
+const fs = require("fs"), d = process.argv[1];
+fs.writeFileSync(d + "/issue7.json", JSON.stringify({ body: "intro\n- [ ] a.ts:3 - body line - fix - low - reasoned\n- [x] done line\n" }));
+const c11 = { id: 11, body: "### From B1\r\n- [ ] b.ts:9 - wrong total - fix - medium - reproduced\r\n- [ ] c.ts:1 - naming - rename - low - reasoned [reason: risky: stock]\r\n- [ ] moved to #12 d.ts - x\r\n" };
+fs.writeFileSync(d + "/comments7.json", JSON.stringify([[c11, { id: 12, body: "- [ ] e.ts:2 - style - x - low - reasoned" }]]));
+fs.writeFileSync(d + "/comment11.json", JSON.stringify(c11));
+fs.writeFileSync(d + "/comment12.json", JSON.stringify({ id: 12, body: "- [ ] e.ts:2 - style - x - low - reasoned (edited)" }));
+' "$T/ntr"
+cat > "$T/ntr/gh" <<'EOF'
+d="$(dirname "$0")"
+case "$*" in
+  "api repos/o/r/issues/7") cat "$d/issue7.json" ;;
+  "api --paginate --slurp repos/o/r/issues/7/comments?per_page=100") cat "$d/comments7.json" ;;
+  "api repos/o/r/issues/comments/11") cat "$d/comment11.json" ;;
+  "api repos/o/r/issues/comments/12") cat "$d/comment12.json" ;;
+  "api -X PATCH repos/o/r/issues/7 --input -") cat > "$d/patch7.json" ;;
+  "api -X PATCH repos/o/r/issues/comments/11 --input -") cat > "$d/patch11.json" ;;
+  *) echo "gh: unexpected $*" >&2; exit 1 ;;
+esac
+EOF
+nt() { ( cd "$T/ntr" && NIT_TRIAGE_GH="$T/ntr/gh" TEAM_SETUP_ENV="$T/ntr/none.env" node "$CLAUDE_HOME/gate/nit-triage.mjs" "$@" 2>&1 ); }
+out="$(nt extract 7 --repo o/r --out t --chunk 2)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^#7: 4 open lines in 3 sources' && [ "$(wc -l < "$T/ntr/t-lines.jsonl")" = 4 ] && [ -s "$T/ntr/t-chunk-2.jsonl" ] && ! grep -q 'moved to\|done line\|\\r' "$T/ntr/t-lines.jsonl" && grep -q '"key":"7-11-1","repo":"o/r".*"risky":true' "$T/ntr/t-lines.jsonl"; ok "nit-triage extract takes the open lines of the body and every comment, not ticked or moved ones, without CR" $?
+printf '%s\n' '{"key":"7-11-0","verdict":"worth","reason":"real","by":"haiku"}' '{"key":"7-11-1","verdict":"not-worth","reason":"cosmetic","by":"haiku"}' '{"key":"7-12-0","verdict":"not-worth","reason":"style","by":"haiku"}' > "$T/ntr/v1.jsonl"
+out="$(nt sample --lines t-lines.jsonl --verdicts v1.jsonl --min 1)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^3 lines to re-check (2 medium, high or risky, 1 sampled)' && grep -q '"key":"7-11-1".*"first":{"verdict":"not-worth"' "$T/ntr/t-recheck.jsonl"; ok "nit-triage sample re-checks every medium, high or risky line plus a sample, with the first verdict" $?
+printf '%s\n' '{"key":"7-body-0","verdict":"void","reason":"gone: file deleted","by":"sonnet"}' > "$T/ntr/v2.jsonl"
+out="$(nt merge --lines t-lines.jsonl --verdicts v1.jsonl --verdicts v2.jsonl)"; rc=$?
+[ "$rc" = 0 ] && grep -q '1 waiting for the Sonnet re-check' "$T/ntr/t-report.md" && grep -q '\*\*issue+batch\*\*' "$T/ntr/t-report.md" && ! grep -q '"key": "7-11-1"' "$T/ntr/t-plan.json" && [ "$(grep -c '"key"' "$T/ntr/t-plan.json")" = 2 ]; ok "nit-triage merge keeps a risky line open on a Haiku verdict alone and flags a medium reproduced line for an issue" $?
+printf '%s\n' '{"key":"7-11-0","verdict":"maybe","reason":"x"}' > "$T/ntr/bad.jsonl"; rm -f "$T/ntr/t-report.md"
+out="$(nt merge --lines t-lines.jsonl --verdicts bad.jsonl)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q 'verdict "maybe" is not void' && [ ! -e "$T/ntr/t-report.md" ]; ok "nit-triage merge refuses a malformed verdict and writes no report" $?
+printf '%s\n' '{"key":"7-11-1","verdict":"not-worth","reason":"cosmetic","by":"sonnet"}' >> "$T/ntr/v2.jsonl"
+nt merge --lines t-lines.jsonl --verdicts v1.jsonl --verdicts v2.jsonl >/dev/null
+out="$(nt apply --plan t-plan.json)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^dry run: would tick 2 of 3; skipped 1' && [ ! -e "$T/ntr/patch7.json" ] && [ ! -e "$T/ntr/patch11.json" ]; ok "nit-triage apply without --apply is a dry run and writes nothing" $?
+out="$(nt apply --plan t-plan.json --apply)"; rc=$?
+node -e '
+const fs = require("fs"), d = process.argv[1];
+const b7 = JSON.parse(fs.readFileSync(d + "/patch7.json", "utf8")).body, b11 = JSON.parse(fs.readFileSync(d + "/patch11.json", "utf8")).body;
+const ok = /^- \[x\] void: gone: file deleted \(triage \d{4}-\d\d-\d\d\) a\.ts:3 - body line/m.test(b7) && b7.includes("- [x] done line")
+  && /\r\n- \[x\] won.t fix: cosmetic \(triage \d{4}-\d\d-\d\d\) c\.ts:1 - naming/.test(b11) && b11.includes("\r\n- [ ] b.ts:9 - wrong total") && b11.includes("- [ ] moved to #12");
+process.exit(ok ? 0 : 1);
+' "$T/ntr" && [ "$rc" = 0 ] && echo "$out" | grep -q '^skipped 7-12-0 (changed or ticked since extract)'; ok "nit-triage apply --apply ticks void and won't-fix lines with the reason, keeps CRLF and skips a line changed since extract" $?
+printf '%s\n' '- [ ] f.ts:1 - same rule as g.ts in other words - merge them - medium - reasoned' '- [ ] h.ts:2 - long name - shorten - low - reasoned' > "$T/ntr/audit.md"
+out="$(nt extract --file audit.md --repo o/r --out a)"; rc=$?
+printf '%s\n' '{"key":"file-0","verdict":"worth","reason":"real duplicate","by":"sonnet"}' '{"key":"file-1","verdict":"not-worth","reason":"cosmetic","by":"haiku"}' > "$T/ntr/va.jsonl"
+nt merge --lines a-lines.jsonl --verdicts va.jsonl >/dev/null
+[ "$rc" = 0 ] && echo "$out" | grep -q '^audit.md: 2 open lines' && [ "$(cat "$T/ntr/a-worth.md")" = '- [ ] f.ts:1 - same rule as g.ts in other words - merge them - medium - reasoned' ] && grep -q '"ticks": \[\]' "$T/ntr/a-plan.json"; ok "nit-triage extract --file triages a findings file, never ticks it, and writes the worth-it lines to post" $?
+rm -rf "$T/ntr"
 # 8b nits-lint.sh: an open line needs a reason tag and a cited place that exists (ref HEAD of this repository)
 nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOME/gate/nits-lint.sh" --stdin ); }
 out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big]' | nl)"; rc=$?
@@ -331,6 +421,16 @@ FAKE_PR_HEAD="$crh" cr 7 'true' >/dev/null; rc=$?
 [ "$rc" = 0 ] && [ "$(head -1 "$T/cr.posted")" = "Check: PASS (head $crh)" ]; ok "check-receipt posts the receipt when every command passes" $?
 rm -f "$T/cr.posted"; out="$(FAKE_PR_HEAD="$crh" cr 7 'true' 'exit 3')"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$T/cr.posted" ] && echo "$out" | grep -q '^- FAIL (exit 3): `exit 3`'; ok "check-receipt posts nothing when a command fails" $?
+# 8c2 the receipt's diff guard line (owner 2026-11-29): a shortcut on an added line fails it, warn only reports it
+crdg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crd" "$@"; }
+mkdir -p "$T/crd"; crdg init -q -b main; printf 'export const a = 1;\n' > "$T/crd/a.ts"; crdg add a.ts; crdg commit -q -m base; crdg update-ref refs/remotes/origin/main HEAD
+printf 'export const a = b as unknown as number;\n' > "$T/crd/a.ts"; crdg commit -q -am shortcut; crdh="$(crdg rev-parse HEAD)"
+crd() { ( cd "$T/crd" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main FAKE_PR_HEAD="$crdh" FAKE_GH_OUT="$T/crd.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'true' 2>/dev/null ); }
+out="$(TEAM_DIFF_GUARDS=block crd)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 1): diff guards (test weakening, shortcuts): diff-guard: FAIL, 1 finding' && echo "$out" | grep -q '^  - SHORTCUT a.ts:1: `as unknown as`'; ok "check-receipt fails the receipt on a diff guard finding and lists it" $?
+out="$(TEAM_DIFF_GUARDS=warn crd)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): diff guards'; ok "check-receipt with TEAM_DIFF_GUARDS=warn reports a diff guard finding and still passes" $?
+rm -rf "$T/crd"
 FAKE_PR_HEAD="0000000000000000000000000000000000000000" cr 7 'touch ran.txt' >/dev/null; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt refuses, and runs nothing, when HEAD is not the PR head" $?
 echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; rc=$?
@@ -402,8 +502,14 @@ crk() {  # crk <kill mode>: 0 when the command's process is gone within 20 s aft
   c="$(cat "$T/crk.pid" 2>/dev/null)"; [ -n "$c" ] || return 1
   if [ "$1" = term ]; then kill -TERM "$crp"
   else { read -r w < "/proc/$crp/winpid"; } 2>/dev/null; MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /F >/dev/null 2>&1; fi
-  for _ in $(seq 1 40); do kill -0 "$c" 2>/dev/null || { wait "$crp" 2>/dev/null; return 0; }; sleep 0.5; done
-  kill "$c" 2>/dev/null; return 1
+  for _ in $(seq 1 40); do kill -0 "$c" 2>/dev/null || break; sleep 0.5; done
+  kill -0 "$c" 2>/dev/null && { kill "$c" 2>/dev/null; return 1; }
+  wait "$crp" 2>/dev/null
+  # The receipt shell itself ends too: after a hard kill it spun forever on a lock in the removed run folder (one leftover
+  # per selftest run). Its arguments name this run's own temp folder, so the match finds only its processes.
+  local m="$(basename "$T")/crk.pid" left
+  for _ in $(seq 1 40); do left="$(ps -ef | grep -F "$m" | grep -v grep | awk '{print $2}')"; [ -z "$left" ] && return 0; sleep 0.5; done
+  kill $left 2>/dev/null; return 1
 }
 if command -v taskkill >/dev/null 2>&1; then
   crk term; ok "check-receipt ends its commands' process trees when it is stopped with a signal (learn R196)" $?
@@ -544,14 +650,16 @@ sltake() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TMPD
 rm -rf "$T/slram"; mkdir -p "$T/slram"
 s1="$(sltake TEAM_FAKE_FREE_MB=1000)"; rc1=$?
 mkdir -p "$T/slram/jt-slots/1"; sleep 30 & bp=$!; echo "$bp" > "$T/slram/jt-slots/1/pid"
-( sleep 3; kill "$bp" 2>/dev/null ) & SECONDS=0
-s2="$(sltake TEAM_FAKE_FREE_MB=1000)"; rc2=$?; t2=$SECONDS
+# The holder dies only once slot_take says it waits: a fixed 3 s timer lost the race to a slow shell start (9 to 13 s here).
+sltake TEAM_FAKE_FREE_MB=1000 > "$T/slram.s2" & s2p=$!
+for _ in $(seq 1 200); do grep -q 'waiting for RAM' "$T/slram.s2" 2>/dev/null && break; sleep 0.3; done
+kill "$bp" 2>/dev/null; wait "$s2p"; rc2=$?; s2="$(cat "$T/slram.s2")"; rm -f "$T/slram.s2"
 mkdir -p "$T/slram/jt-slots/1"; sleep 30 & bp=$!; echo "$bp" > "$T/slram/jt-slots/1/pid"
 s3="$(sltake TEAM_FAKE_FREE_MB=8000)"; rc3=$?
 s4="$(sltake TEAM_FAKE_FREE_MB=1000 TEAM_HEAVY_MIN_FREE_GB=0)"; rc4=$?
 kill "$bp" 2>/dev/null; rm -rf "$T/slram"
 [ "$rc1" = 0 ] && echo "$s1" | grep -qx took && ! echo "$s1" | grep -q 'waiting for RAM' \
-  && [ "$rc2" = 0 ] && echo "$s2" | grep -q '^queue: waiting for RAM (1000 MB free; a second heavy job starts at 4 GB free' && echo "$s2" | grep -qx took && [ "$t2" -ge 3 ] \
+  && [ "$rc2" = 0 ] && echo "$s2" | grep -q '^queue: waiting for RAM (1000 MB free; a second heavy job starts at 4 GB free' && echo "$s2" | grep -qx took \
   && [ "$rc3" = 0 ] && ! echo "$s3" | grep -q 'waiting for RAM' && [ "$rc4" = 0 ] && ! echo "$s4" | grep -q 'waiting for RAM'
 ok "slots.sh holds a second heavy job while under TEAM_HEAVY_MIN_FREE_GB is free, never the first, and 0 turns it off (#3462)" $?
 # jt.sh selects the jest projects that own the test files (a stand-in picomatch: "**/<dir>/**" matches /<dir>/)
@@ -603,7 +711,8 @@ node "$T/broker.js" > "$T/broker.port" 2>/dev/null & bpid=$!
 for n in $(seq 1 50); do [ -s "$T/broker.port" ] && break; sleep 0.2; done
 bport="$(tr -d '\r\n' < "$T/broker.port")"
 jtd() { ( cd "$T/cr" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$bport" TESTDECK_REQUESTER=selftest TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jone" FAKE_COUNT="$T/jt.count" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
-FAKE_SLEEP=8 TESTDECK_NO_CACHE=1 jtd a.test.js > "$T/jt.first" & jpid=$!
+# 25 s, not 8: under load the second jt.sh takes 9 to 13 s to start, and it found the first run already ended.
+FAKE_SLEEP=25 TESTDECK_NO_CACHE=1 jtd a.test.js > "$T/jt.first" & jpid=$!
 for n in $(seq 1 150); do [ -s "$T/jt.count" ] && break; sleep 0.2; done
 out="$(TESTDECK_NO_CACHE=1 jtd a.test.js)"; rc=$?; wait "$jpid"
 [ "$rc" = 0 ] && echo "$out" | grep -q '^jt: (joined an identical run)$' && echo "$out" | grep -q '^Tests:' && grep -q '^Tests:' "$T/jt.first" && [ "$(wc -l < "$T/jt.count" | tr -d ' ')" = 1 ]; ok "jt.sh: a second identical no-cache run joins the first, and the runner starts once" $?
@@ -654,11 +763,13 @@ rm -rf "$T/locks2"
 
 # 8n lanes on demand (owner 2026-11-27, lanes-idle.sh): a run that finds every lane down starts the first free lane and
 # records its use; the idle stop leaves a locked or recently used lane alone and stops an idle one under its lock.
+# The idle fake lives 90 s: on Windows a probe of a closed port takes about 2.5 s, so the three stop-idle calls below
+# (each probes three closed lanes) ran past a 20 s fake and the last check raced it. The case kills it at the end.
 printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38631,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/lane-a-start.sh"
 mkdir -p "$T/locks3"
 out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38631:38632 38633:38634 38635:38636 38637:38638" TEAM_RDB_LANE_SCRIPTS="$T/lane-a-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LANES=1 RDB_LOCK_ROOT="$T/locks3" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: lane A (MySQL :38631) is stopped; starting it for this run$' && [ -s "$T/locks3/.rdb-used-A" ] && grep -q 'started lane A on demand' "$T/locks3/.rdb-lanes.log"; ok "rdb-lock on demand: a run with every lane down starts lane A and records its use" $?
-node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38641,"127.0.0.1");setTimeout(()=>process.exit(0),20000)' & fakeidle=$!
+node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38641,"127.0.0.1");setTimeout(()=>process.exit(0),90000)' & fakeidle=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do (echo > /dev/tcp/127.0.0.1/38641) 2>/dev/null && break; sleep 0.3; done
 printf '#!/bin/sh\necho "$*" > "%s/madm.args"\nkill %s\n' "$T" "$fakeidle" > "$T/madm.sh"; chmod +x "$T/madm.sh"
 mkdir -p "$T/locks4"; echo $(( $(date +%s) - 1200 )) > "$T/locks4/.rdb-used-A"; mkdir "$T/locks4/.rdb-lock"
@@ -751,7 +862,7 @@ out="$(lss LANES_START_WAIT=15)"; rc=$?; out2="$(lss LANES_START_WAIT=15)"; rc2=
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(grep -c started "$T/start8.marks" 2>/dev/null)" = 1 ] && [ ! -d "$T/locks8/.rdb-lock" ]; ok "lanes-idle start starts a free lane under its lock, frees the lock, and leaves a lane that answers as it is (T6)" $?
 # T7: the file queue counts Testdeck 1.0's mirror folders above 2 (a broker that died leaves its jobs running)
 mkdir -p "$T/sl7/jt-slots/5" "$T/sl7/jt-slots/6"; echo $$ > "$T/sl7/jt-slots/5/pid"; echo $$ > "$T/sl7/jt-slots/6/pid"
-s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }
+s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_FAKE_FREE_MB=8000 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }
 o1="$(s7 slot_take)"; o2="$(s7 slot_excl)"; rm -rf "$T/sl7/jt-slots/6" "$T/sl7/jt-slots/excl"; o3="$(s7 slot_take)"   # timeout leaves the gate's excl
 ! echo "$o1" | grep -q took && echo "$o1" | grep -q 'waiting for a free test slot' && ! echo "$o2" | grep -q took && echo "$o3" | grep -q took; ok "the file queue counts slot folders above 2: with 5 and 6 held no slot and no gate, with one held a slot (T7)" $?
 rm -rf "$T/sl7"
