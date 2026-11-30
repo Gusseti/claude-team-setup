@@ -170,5 +170,7 @@ foreach ($e in $entries) {
   "REMOVED $name$bnote$ign"
   $removed++
 }
+$seen = @($entries | Where-Object { (Split-Path $_.path -Parent) -eq $wtRoot } | ForEach-Object { Split-Path $_.path -Leaf })
+foreach ($n in $Names) { if ($seen -notcontains $n) { $skipped += "$n not-found (no worktree of that name under $wtRoot; only that folder is cleaned, so make worktrees with new-worktree.sh)" } }
 "removed/would-remove: $removed"; "skipped: $($skipped.Count)"; $skipped | ForEach-Object { "  $_" }
 "shared install intact: $(Test-Path $shared)"

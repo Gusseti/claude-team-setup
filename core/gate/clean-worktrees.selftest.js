@@ -106,6 +106,10 @@ try {
   assert.match(out, /WOULD REMOVE wfree /, 'a run from inside a worktree resolves the main repository');
   assert.match(out, /wlocked SKIPPED \(locked\)/);
 
+  // learn R247: a named worktree outside the cleaner's folder is said, not silently counted as nothing.
+  out = run(false, null, ['-Names', 'wnosuch']);
+  assert.match(out, /wnosuch not-found \(no worktree of that name under /, 'a name the cleaner cannot see is reported');
+
   // Apply: removed ones are gone whole; skipped ones keep every file and the junction.
   out = run(true);
   assert.match(out, /^REMOVED wfree \(local branch b-wfree deleted, was [0-9a-f]+\)\s*$/m, 'a removal deletes the local branch and says so');
