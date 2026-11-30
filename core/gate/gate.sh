@@ -170,7 +170,9 @@ case "${1:-}" in
       else rc=1; echo "FAIL: real-db harness tests (see $OUT/harness.log)"; grep -E "^(Tests|FAIL)|●" "$OUT/harness.log" | head -10; fi
     fi
     grep -E "^(Tests|Test Suites):|^FAIL " "$OUT/full-${2////of}.log" | sort -u | head -40
-    [ $rc -eq 0 ] && echo "PASS: shard ${2:-1/1}" || { echo "FAIL: shard ${2:-1/1}"; exit 1; }
+    # A red shard names its log and prints the first failure, so the reader can grep it (2026-11-30: a gate FAIL named
+    # only the test, and the failure could not be read).
+    [ $rc -eq 0 ] && echo "PASS: shard ${2:-1/1}" || { echo "FAIL: shard ${2:-1/1} (log: $OUT/full-${2////of}.log)"; grep -a -m1 -A 25 '^  ● ' "$OUT/full-${2////of}.log"; exit 1; }
     ;;
   build)
     need_wt
