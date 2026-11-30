@@ -302,6 +302,15 @@ fi
 if [ -n "${TD_TICKET:-}" ]; then
   case " $* " in *" --reporters"*) ;; *) set -- --reporters=default "$@";; esac
 fi
+# A jest cache folder of our own per worktree, made before every run: in the shared default folder (<temp>/jest) a
+# cache subfolder vanished while runs wrote to it, and runs failed with ENOENT on open or rename (2026-11-30, about 12
+# runs at once). Skipped when the caller passes --cacheDirectory.
+case " $* " in *" --cacheDirectory"*) ;; *)
+  . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+  _jt_top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  JT_CACHE_DIR="${JT_CACHE_DIR:-$TEAM_TMP_DIR/jest-cache-jt-$(printf '%s' "$_jt_top" | sha1sum | cut -c1-12)}"
+  mkdir -p "$JT_CACHE_DIR" && set -- --cacheDirectory="$JT_CACHE_DIR" "$@";;
+esac
 
 # learn G47: a test that leaves a handle open (a timer, a socket, a server) keeps jest alive after it wrote its result
 # ("Jest did not exit one second after the test run has completed"). One such run held a real-database lane and a queue

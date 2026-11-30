@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -149,6 +149,20 @@ try {
   assert.strictEqual(sameOwnChange(repo, 'base', reviewed, late), false, 'a commit after the verdict is seen');
   assert.strictEqual(sameOwnChange(repo, 'base', late, reviewed), false, 'the reviewed commit must be an ancestor of the head');
   assert.strictEqual(sameOwnChange(repo, 'base', 'deadbeef00', late), false, 'an unknown commit is not a pass');
+  // Stale head (learn B505): base 2 changed only b.txt, which the PR does not touch; base 3 changes a.txt, which it does.
+  assert.deepStrictEqual(upstreamOverlap(repo, 'base', reviewed), [], 'a base change in a file the PR does not touch is no overlap');
+  git('checkout', '-q', 'base');
+  write('a.txt', 'ONE\ntwo\nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'base 3');
+  git('checkout', '-q', 'pr');
+  assert.deepStrictEqual(upstreamOverlap(repo, 'base', late), ['a.txt'], 'a base change in a file of the PR is an overlap');
+  const st = judgeStale(['a.txt'], 'staging', late);
+  assert.ok(!st.ok && /a\.txt/.test(st.reason) && /check-receipt\.sh --delta/.test(st.reason), 'the refusal names the file and the delta check');
+  git('merge', '-q', '--no-edit', '-X', 'ours', 'base');
+  assert.deepStrictEqual(upstreamOverlap(repo, 'base', git('rev-parse', 'HEAD')), [], 'after a merge of the base the overlap is gone');
+  assert.strictEqual(judgeStale([], 'staging', late).ok, true);
+  assert.strictEqual(judgeStale(null, 'staging', late).ok, true, 'a comparison that cannot run never blocks');
+  assert.strictEqual(upstreamOverlap(repo, 'base', 'deadbeef00'), null, 'an unknown head gives null');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

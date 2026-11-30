@@ -34,6 +34,12 @@
 // MERGE_GUARD_REVIEWERS), `warn` (default), `block` or `off`; logged to the same file with the word "reviewers:".
 // Without TEAM_REVIEWERS the question is not asked.
 //
+// Stale head (owner 2026-11-30, learn B505: a PR merged 48 commits behind its base): a merge is refused when a file the PR
+// changes also changed on origin/<base> after the PR's merge base, because its receipt never ran with that change. The
+// batch merges origin/<base> into its branch and runs a delta check (check-receipt.sh --delta). No commit cap: a busy
+// base moves dozens of commits an hour. It follows the check-receipt mode (TEAM_MERGE_GUARD_CHECK); a comparison that
+// cannot run (no fetch) passes and says so.
+//
 // Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
 // Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO of the project file of the directory the
 // hook runs in (<project root>/.claude/team-setup.env) AND of ~/.claude/gate/team-setup.env together (the union: a branch that
@@ -217,6 +223,28 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
   }
 }
 
+/** The files the PR changes since its merge base with baseRef that also changed on baseRef since then; null when git cannot tell. */
+function upstreamOverlap(cwd, baseRef, head) {
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const mb = git(['merge-base', baseRef, head]).trim();
+    const files = (to) => git(['diff', '--name-only', mb, to]).split('\n').map((s) => s.trim()).filter(Boolean);
+    const up = new Set(files(baseRef));
+    return files(head).filter((f) => up.has(f));
+  } catch {
+    return null;
+  }
+}
+
+/** { ok, reason } for the stale-head question, from upstreamOverlap(). */
+function judgeStale(files, base, head) {
+  const short = String(head || '').slice(0, 9);
+  if (files === null) return { ok: true, reason: `stale head not checked: git could not compare ${short} with origin/${base}` };
+  if (!files.length) return { ok: true, reason: `no file of head ${short} changed on origin/${base} after its merge base` };
+  const list = files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
+  return { ok: false, reason: `origin/${base} changed ${files.length} file(s) of this PR after its merge base, so no check ran with both changes (${list}). Merge origin/${base} into the branch, run check-receipt.sh --delta on the new head, and merge again.` };
+}
+
 function readPr(number, repo, cwd) {
   const args = ['pr', 'view'];
   if (number) args.push(String(number));
@@ -258,6 +286,14 @@ async function checkIn(cwd, pr) {
   if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
   else add('check', mode, judgeCheck(pr, same, relatedBlock));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
+  if (mode !== 'off') {
+    let files = null;
+    try {
+      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
+      files = upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid);
+    } catch { /* no fetch: judgeStale passes and says so */ }
+    add('stale', mode, judgeStale(files, pr.baseRefName, pr.headRefOid));
+  }
   return out;
 }
 
@@ -321,4 +357,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, mergeTarget, guardedRepos };
+module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };
