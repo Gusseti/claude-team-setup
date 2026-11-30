@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Text nits after an approval** (learn R249): a delta or approving verdict's text-only nit in the PR's files is fixed before the merge.
 - **A big park states its size** (learn R248): `nits-lint.sh --stdin` refuses `[reason: big]` with no size or at most 30 lines.
 - **Fix: the worktree cleaner names what it cannot see** (learn R247): a named worktree outside its folder is listed as not-found.
 - **Conditions for a switch** (learn R246): a concern that must be fixed before a switch goes on has a place also when the switch has no issue.
