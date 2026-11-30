@@ -2,13 +2,14 @@
 // nit-triage.mjs: the one-off triage pass over a parked nits list (owner decision 2026-11-29). The Master runs it; the
 // steps, the agent briefs and the verdict rules are in ~/.claude/skills/master-dispatch/nit-triage.md.
 //
-//   node nit-triage.mjs extract [<issue>...] [--file <findings file>] [--chunk 50] [--out <prefix>]
+//   node nit-triage.mjs extract [<issue>...] [--file <findings file>] [--skip <regex>] [--chunk 50] [--out <prefix>]
 //        reads the body and every comment of each issue (gh api) and writes the open lines (`- [ ] ...`, not
 //        `moved to #<n>`) to <prefix>-lines.jsonl, plus <prefix>-chunk-<i>.jsonl files of --chunk lines each for the
 //        classifier agents. One JSON object per line: key, issue, comment (comment id, or null for the issue body),
 //        text (the line without "- [ ] "), sev (low|medium|high or ""), proof (reproduced|reasoned or ""), risky (bool).
 //        --file takes the open lines of a findings file instead (issue and comment null): they are never ticked, and
 //        merge writes the worth-it ones to <prefix>-worth.md.
+//        --skip leaves out every line whose text matches the regex: the lines a running batch or sweep holds (learn B504).
 //   node nit-triage.mjs sample --lines <file> --verdicts <file>... [--rate 0.1] [--min 5] [--out <file>]
 //        writes the lines for the Sonnet re-check: every medium or high line, every [reason: risky ...] line, and a
 //        fixed sample of the rest (the same keys on every run). Default out: <lines prefix>-recheck.jsonl.
@@ -106,6 +107,13 @@ function extract(o) {
       });
     }
     console.log(`#${n}: ${count} open lines in ${sources.length} sources`);
+  }
+  if (o.skip) {
+    let re;
+    try { re = new RegExp(o.skip); } catch (e) { die(`--skip is not a valid regex: ${e.message}`); }
+    const held = rows.filter((r) => re.test(r.text));
+    rows.splice(0, rows.length, ...rows.filter((r) => !re.test(r.text)));
+    console.log(`skipped ${held.length} lines that match --skip (held by a running batch)`);
   }
   fs.mkdirSync(path.dirname(prefix), { recursive: true });
   writeJsonl(`${prefix}-lines.jsonl`, rows);

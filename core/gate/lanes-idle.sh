@@ -4,6 +4,8 @@
 # use and makes sure one watcher runs; the watcher shuts down each lane that nobody used for TEAM_RDB_IDLE_MIN minutes.
 # Machine keys (~/.claude/gate/team-setup.env):
 #   TEAM_RDB_LANE_SCRIPTS  four MySQL start scripts in lane order A B C D, space separated; on-demand mode is on when set
+#   TEAM_RDB_LANE_REDIS_SCRIPTS  optional: four Redis start scripts in the same order; `start` also starts a lane's Redis
+#                          when its port does not answer (learn B500: Redis B to D died and their lanes stayed unused)
 #   TEAM_RDB_MYSQLADMIN    path to mysqladmin, used for a clean shutdown (`-h127.0.0.1 -P<port> -uroot shutdown`)
 #   TEAM_RDB_IDLE_MIN      minutes without a run before a lane is stopped (default 15)
 # usage:
@@ -20,7 +22,7 @@
 #                                    lock while it stops the server, so no run can take the lane meanwhile
 # Servers and the watcher start detached (Windows: Win32_Process Create, the way start-lanes-detached.ps1 does), so they
 # outlive the agent session or job that started them (learn R178). LANES_DETACH=inline runs them as plain background
-# processes instead (tests). Redis is not started or stopped here: it is small and stays up.
+# processes instead (tests). Redis is never stopped here (it is small); it is started only by `start`, as above.
 # Each stop is logged to <lock root>/.rdb-lanes.log with its UTC time.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
@@ -30,6 +32,8 @@ NAMES=(A B C D)
 LOCKS=("${RDB_LOCK_DIR:-$ROOT/.rdb-lock}" "$ROOT/.rdb-lock-b" "$ROOT/.rdb-lock-c" "$ROOT/.rdb-lock-d")
 MPORTS=("${TEAM_RDB_MPORTS[@]}")
 read -r -a SCRIPTS <<< "${TEAM_RDB_LANE_SCRIPTS:-}"
+read -r -a RSCRIPTS <<< "${TEAM_RDB_LANE_REDIS_SCRIPTS:-}"
+RPORTS=("${TEAM_RDB_RPORTS[@]}")
 IDLE_MIN="${TEAM_RDB_IDLE_MIN:-15}"
 LANE_VERSION="${RDB_LANE_VERSION:-9.7}"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -83,6 +87,14 @@ case "${1:-}" in
     i="${2:-}"; lane_ok "$i" || { echo "lanes-idle: usage: start <lane 0-3>" >&2; exit 2; }
     s="${SCRIPTS[$i]:-}"
     [ -n "$s" ] && [ -f "$s" ] || { echo "lanes-idle: no start script for lane ${NAMES[$i]} (TEAM_RDB_LANE_SCRIPTS)" >&2; exit 1; }
+    r="${RSCRIPTS[$i]:-}"
+    if [ -n "$r" ] && [ -f "$r" ] && ! port_open "${RPORTS[$i]}"; then
+      g="$ROOT/.rdb-start-redis-${NAMES[$i]}.sh"
+      printf '#!/bin/sh\nexport PATH=%q\nexec sh %q > %q 2>&1\n' "$PATH" "$r" "$(dirname "$r")/redis-lane-${NAMES[$i]}.log" > "$g"
+      detach "$g" clean && for _ in $(seq 1 20); do port_open "${RPORTS[$i]}" && break; sleep 1; done
+      if port_open "${RPORTS[$i]}"; then log "started Redis of lane ${NAMES[$i]} (:${RPORTS[$i]}) on demand"
+      else echo "lanes-idle: Redis of lane ${NAMES[$i]} (:${RPORTS[$i]}) did not answer within 20 s; see $(dirname "$r")/redis-lane-${NAMES[$i]}.log" >&2; fi
+    fi
     greeting_ok "${MPORTS[$i]}" && { bash "$SELF" used "$i"; exit 0; }
     if [ -z "${LANES_LOCK_HELD:-}" ]; then
       if ! mkdir "${LOCKS[$i]}" 2>/dev/null; then

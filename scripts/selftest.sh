@@ -378,6 +378,8 @@ printf '%s\n' '- [ ] f.ts:1 - same rule as g.ts in other words - merge them - me
 out="$(nt extract --file audit.md --repo o/r --out a)"; rc=$?
 printf '%s\n' '{"key":"file-0","verdict":"worth","reason":"real duplicate","by":"sonnet"}' '{"key":"file-1","verdict":"not-worth","reason":"cosmetic","by":"haiku"}' > "$T/ntr/va.jsonl"
 nt merge --lines a-lines.jsonl --verdicts va.jsonl >/dev/null
+out2="$(nt extract --file audit.md --repo o/r --out s --skip 'h\.ts')"; rc2=$?
+[ "$rc2" = 0 ] && echo "$out2" | grep -q '^skipped 1 lines that match --skip' && [ "$(wc -l < "$T/ntr/s-lines.jsonl" | tr -d ' ')" = 1 ] && grep -q '"text":"f.ts:1' "$T/ntr/s-lines.jsonl" && ! grep -q 'h.ts' "$T/ntr/s-chunk-1.jsonl"; ok "nit-triage extract --skip leaves out the lines a running batch holds (learn B504)" $?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^audit.md: 2 open lines' && [ "$(cat "$T/ntr/a-worth.md")" = '- [ ] f.ts:1 - same rule as g.ts in other words - merge them - medium - reasoned' ] && grep -q '"ticks": \[\]' "$T/ntr/a-plan.json"; ok "nit-triage extract --file triages a findings file, never ticks it, and writes the worth-it lines to post" $?
 rm -rf "$T/ntr"
 # 8b nits-lint.sh: an open line needs a reason tag and a cited place that exists (ref HEAD of this repository)
@@ -868,6 +870,17 @@ out="$(lss LANES_START_WAIT=2)"; rc=$?
 rm -rf "$T/locks8/.rdb-lock"
 out="$(lss LANES_START_WAIT=15)"; rc=$?; out2="$(lss LANES_START_WAIT=15)"; rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(grep -c started "$T/start8.marks" 2>/dev/null)" = 1 ] && [ ! -d "$T/locks8/.rdb-lock" ]; ok "lanes-idle start starts a free lane under its lock, frees the lock, and leaves a lane that answers as it is (T6)" $?
+# learn B500: a lane whose MySQL answers but whose Redis is down gets its Redis started (TEAM_RDB_LANE_REDIS_SCRIPTS).
+node -e 'require("net").createServer(s=>{s.on("error",()=>{});s.end(Buffer.from("\n9.7.4\0"))}).listen(38691,"127.0.0.1");setTimeout(()=>process.exit(0),30000)' & fakemy9=$!
+for _ in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/38691) 2>/dev/null && break; sleep 0.3; done
+printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()=>{});s.end()}).listen(38692,"127.0.0.1");setTimeout(()=>process.exit(0),15000)'"'" > "$T/redis-a-start.sh"
+mkdir -p "$T/locks9"
+lsr() { env TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_LANES="38691:38692 38693:38694 38695:38696 38697:38698" TEAM_RDB_LANE_SCRIPTS="$T/lane-s-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_LOCK_ROOT="$T/locks9" "$@" bash "$CLAUDE_HOME/gate/lanes-idle.sh" start 0 2>&1; }
+out="$(lsr)"; rc=$?; (echo > /dev/tcp/127.0.0.1/38692) 2>/dev/null; up0=$?
+out="$(lsr TEAM_RDB_LANE_REDIS_SCRIPTS="$T/redis-a-start.sh $T/none $T/none $T/none")"; rc2=$?
+(echo > /dev/tcp/127.0.0.1/38692) 2>/dev/null; up=$?
+kill "$fakemy9" 2>/dev/null; wait "$fakemy9" 2>/dev/null
+[ "$rc" = 0 ] && [ "$up0" != 0 ] && [ "$rc2" = 0 ] && [ "$up" = 0 ] && grep -q 'started Redis of lane A (:38692) on demand' "$T/locks9/.rdb-lanes.log"; ok "lanes-idle start starts a lane's Redis that does not answer, only with TEAM_RDB_LANE_REDIS_SCRIPTS (learn B500)" $?
 # T7: the file queue counts Testdeck 1.0's mirror folders above 2 (a broker that died leaves its jobs running)
 mkdir -p "$T/sl7/jt-slots/5" "$T/sl7/jt-slots/6"; echo $$ > "$T/sl7/jt-slots/5/pid"; echo $$ > "$T/sl7/jt-slots/6/pid"
 s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_FAKE_FREE_MB=8000 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }
