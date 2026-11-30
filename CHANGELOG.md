@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Conditions for a switch** (learn R246): a concern that must be fixed before a switch goes on has a place also when the switch has no issue.
 - **Parked lines and faked live checks** (learn R242, R243): a batch ticks a parked line its change closes, and a scanner path without hardware is briefed as synthetic keys only.
 - **A live check staging cannot do** (learn R241): the brief says so, with the proving test, from the start.
 - **Premise before an issue** (learn R240): `issue-lint.sh --stdin` prints `NO-PREMISE` when a body cites a parked line, a nit, a weekly review or a learn row without a `Premise:` line.
