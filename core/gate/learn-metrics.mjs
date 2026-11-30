@@ -10,14 +10,14 @@ import os from 'node:os';
 import { team } from './config.mjs';
 
 const id = process.argv[2];
-if (!/^[BS]\d+$/.test(id || '')) { console.error('usage: learn-metrics.mjs B<n>|S<n>'); process.exit(2); }
+if (!/^[BSR]\d+$/.test(id || '')) { console.error('usage: learn-metrics.mjs B<n>|S<n>|R<n>'); process.exit(2); }
 const repo = team('TEAM_REPO');
 if (!repo) { console.error('TEAM_REPO is not set in team-setup.env'); process.exit(2); }
 // Claude Code names a project's session folder after its path: every character that is not a letter or digit becomes '-'.
 const dir = path.join(os.homedir(), '.claude/projects', repo.replace(/[^A-Za-z0-9]/g, '-'));
 // The id ends at any character that cannot continue it: "Master batch B480. The" matched no session with a trailing
 // space (learn B480-1), and B48 must not match B480.
-const needle = new RegExp(`Master ${id[0] === 'B' ? 'batch' : 'sweep'} ${id}(?![0-9A-Za-z])`);
+const needle = new RegExp(`Master ${{ B: 'batch', S: 'sweep', R: 'reproduce batch' }[id[0]]} ${id}(?![0-9A-Za-z])`);
 
 function lines(f) {
   return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
