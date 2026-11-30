@@ -678,6 +678,14 @@ out="$(FAKE_JSON="$(jran a.test.js)" jt --files-from=list.txt)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: 1 of 2 listed test files did not run .*: sub/b.test.js$'; ok "jt.sh fails a --files-from run in which a listed file did not run, and names it" $?
 jt --files-from empty.txt >/dev/null; rc1=$?; jt --files-from missing.txt >/dev/null; rc2=$?; jt --files-from >/dev/null; rc3=$?
 [ "$rc1" = 2 ] && [ "$rc2" = 2 ] && [ "$rc3" = 2 ]; ok "jt.sh refuses an empty, a missing and an unnamed --files-from list" $?
+case "${OSTYPE:-}" in msys*|cygwin*)
+  rm -f "$T/jt.long"; SECONDS=0
+  out="$(cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" FAKE_ARGS="$T/jt.long" bash "$CLAUDE_HOME/gate/jt.sh" $(seq -f 'tests/integration/some-area/a-long-test-file-name-%03g.test.ts' 1 190) 2>&1)"; rc=$?
+  [ "$rc" = 2 ] && echo "$out" | grep -q '^jt: refused: the arguments are [0-9]* characters.*--files-from <file>$' && [ ! -e "$T/jt.long" ] && [ "$SECONDS" -lt 30 ]; ok "jt.sh refuses about 190 test paths before the queue and names --files-from (learn B496)" $?
+  out="$(cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$(jran a.test.js)" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && ! echo "$out" | grep -q 'refused'; ok "jt.sh still runs a short list of test paths (learn B496, regression guard)" $?
+  ;;
+esac
 out="$(cd "$T/jtrun" && JT_FILES_FROM=list.txt node -e 'const p=require("path");require(process.argv[1])(["a.test.js","c.test.js","sub/b.test.js"].map(f=>p.resolve(f))).then(r=>console.log(r.filtered.map(f=>p.basename(f)).join(",")))' "$CLAUDE_HOME/gate/jt-filter.js")"
 [ "$out" = "a.test.js,b.test.js" ]; ok "jt-filter keeps the listed files of the paths the runner found" $?
 

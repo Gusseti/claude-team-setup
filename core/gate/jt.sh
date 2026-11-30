@@ -57,6 +57,12 @@ case " $* " in *" --files-from "*|*" --files-from="*)
     echo "jt: refused: the file of --files-from ('$JT_LIST') is missing or names no test file" >&2; exit 2
   fi ;;
 esac
+# learn B496: on Windows npx runs jest through cmd.exe, which refuses a command line over 8191 characters, and it did so
+# only after the queue wait (about 190 test paths). Refuse here, before the queue; a long list goes through --files-from.
+_jt_all="$*"
+case "${OSTYPE:-}" in msys*|cygwin*) if [ "${#_jt_all}" -gt 6000 ]; then
+  echo "jt: refused: the arguments are ${#_jt_all} characters, over the Windows command line limit (8191, with what jt adds); put the test files in a file, one path per line, and pass --files-from <file>" >&2; exit 2
+fi ;; esac
 # Refuse a run with no test path or pattern: it would run the whole suite (2600+ files) in a slot.
 # The full suite belongs to gate.sh; JT_ALLOW_ALL=1 overrides for a deliberate whole-suite run (owner rule 2026-11-17).
 if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
