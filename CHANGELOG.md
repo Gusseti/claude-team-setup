@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A guard that no check runs is not done** (learn R257): a guard issue closes only when the default PR check runs the new guard.
 - **The release gate runs the browser specs** (learn R256): with `scripts/browser-check.mjs` in the project, `gate.sh all` runs it with `--all` after the build lane; new mode `gate.sh browser`.
 - **Importers do not make a fix big** (learn R255): on a file the PR changes, a `big` park needs the line count of the fix.
 - **A new value names itself** (learn R254): the builder self-check updates the comment that lists a field's values; batch statistics left the file to keep it under its cap.
