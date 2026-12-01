@@ -12,7 +12,8 @@
 #   NO-TAG    the line has no [reason: other-batch | risky | big] tag (orchestrate.md, "Fix nits in scope first")
 #   BIG-SIZE  --stdin only: a [reason: big] tag states no fix size, or at most 30 lines. Write
 #             [reason: big: <n> lines] (over 30) or [reason: big: <n> files] (2 or more); a smaller fix is made in the
-#             PR (learn R248)
+#             PR (learn R248). With --pr or --base, a big line on a file the PR changes needs the line count: <n> files
+#             alone is refused, since files that import one are not files the fix edits (learn R255)
 #   NO-FILE   the path it cites is not on the integration branch
 #   PAST-END  the line number it cites is past the end of that file
 #   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
@@ -86,6 +87,10 @@ while IFS= read -r line; do
     # A risky or big item may still be handed over from a file the PR touches (orchestrate.md, "Fix nits in scope first"):
     # it passes, listed with its tag so the reviewer sees it. Every other in-diff line is fixed in the PR.
     itag="$(printf '%s\n' "$item" | grep -oE '\[reason: *(risky|big)[^]]*\]' | head -1)"
+    # learn R255: a tag that passed the size check above on "<n> files" alone may be counting importers.
+    if [ "$src" = stdin ] && printf '%s\n' "$itag" | grep -qE 'big[^]]*([2-9]|[1-9][0-9]+) *files' && { [ -z "$bn" ] || [ "$bn" -le 30 ]; }; then
+      echo "BIG-SIZE  $short - the PR changes this file: state the lines of the fix, over 30, or fix it; files that import it do not count"; bad=1
+    fi
     if [ -n "$itag" ] && printf '%s\n' "$item" | grep -qiE ' - (medium|high)( -|$| \[)'; then echo "IN-DIFF-SEV $itag $short - medium or high: fix it in this PR ($where)"; bad=1
     elif [ -n "$itag" ]; then echo "IN-DIFF-TAGGED $itag $short ($where)"
     else echo "IN-DIFF   $short - in-diff: fix it in this PR ($where)"; bad=1; fi

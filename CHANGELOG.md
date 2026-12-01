@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Importers do not make a fix big** (learn R255): on a file the PR changes, a `big` park needs the line count of the fix.
 - **A new value names itself** (learn R254): the builder self-check updates the comment that lists a field's values; batch statistics left the file to keep it under its cap.
 - **What is left after a batch** (learn R253): a brief's claim about what remains is checked on the integration branch like its items.
 - **Counts, dialogs and running loops** (learn R251): the builder self-check tests them with nothing or only part to change, and with the user leaving mid-run.

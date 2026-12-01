@@ -411,6 +411,9 @@ nld --pr x </dev/null >/dev/null; [ "$?" = 2 ]; ok "nits-lint refuses a PR numbe
 # learn R248: a new comment states the size of a big park
 out="$(printf '%s\n' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 line]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 30 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 31 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 4 files]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 files]' | nld)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 4 ] && ! echo "$out" | grep '^BIG-SIZE ' | grep -q '31 lines\|4 files'; ok "nits-lint --stdin refuses a big park with no size or at most 30 lines in one file (learn R248)" $?
+# learn R255: on a file the PR changes, the files that import it are no size
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files, 1 line]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 3 files, 60 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 192 files]' | nld --pr 42)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 2 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE  a.ts:1 .*191 files.*the PR changes this file')" = 2 ]; ok "nits-lint --stdin --pr refuses a big park on a changed file with no line count over 30 (learn R255)" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
 mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
