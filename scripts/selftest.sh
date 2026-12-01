@@ -1007,6 +1007,22 @@ gw="$(TEAM_FAKE_FREE_MB=3448 bash -c '. "$CLAUDE_HOME/gate/slots.sh" 2>/dev/null
   && [ "$(grep -c 'maxWorkers=$(gate_workers ' "$g")" = 3 ]
 ok "gate.sh leaves the build lane its 2 workers only when it builds a package, and caps every jest lane by free RAM (#3462)" $?
 
+# learn R256: gate.sh browser runs the project's browser check from the gate worktree, and `all` counts its exit code
+gb="$T/gb"; mkdir -p "$gb/wts/g/tests" "$gb/wts/g/scripts" "$gb/tmp"
+( cd "$gb/wts/g" && G init -q -b main && echo a > kept.txt && G add kept.txt && G commit -q -m base ) >/dev/null 2>&1
+gbr() { TEAM_SETUP_ENV="$T/none.env" TEAM_REPO="$gb" TEAM_WORKTREES_DIR="$gb/wts" TEAM_GATE_WORKTREE=g TEAM_RDB_LANES=x TEAM_TMP_DIR="$gb/tmp" GATE_EXCL_HELD=1 bash "$CLAUDE_HOME/gate/gate.sh" browser 2>&1; }
+o0="$(gbr)"; r0=$?
+printf '%s\n' "const fs = require('fs');" "const clean = fs.readFileSync('kept.txt', 'utf8').trim() === 'a';" "console.log('args ' + process.argv.slice(2).join(' ') + (clean ? ' clean' : ' dirty'));" 'process.exit(Number(process.env.STUB_RC || (clean ? 0 : 2)));' > "$gb/wts/g/scripts/browser-check.mjs.cjs"
+printf '%s\n' "import './browser-check.mjs.cjs';" > "$gb/wts/g/scripts/browser-check.mjs"
+echo changed > "$gb/wts/g/kept.txt"
+o1="$(gbr)"; r1=$?; log1="$(cat "$gb/tmp"/gate-out/browser.log 2>/dev/null)"
+o2="$(STUB_RC=1 gbr)"; r2=$?
+[ "$r0" = 0 ] && echo "$o0" | grep -q '^skip browser specs'; ok "gate.sh browser skips a project without the browser check script (learn R256)" $?
+[ "$r1" = 0 ] && echo "$o1" | grep -q '^PASS: browser specs' && echo "$o1" | grep -q 'kept.txt' && [ "$log1" = "args --all clean" ]; ok "gate.sh browser restores modified tracked files and runs the script with --all (learn R256)" $?
+[ "$r2" = 1 ] && echo "$o2" | grep -q '^FAIL: browser specs' && echo "$o2" | grep -q '^args --all'; ok "gate.sh browser fails on a non-zero exit and prints the log (learn R256)" $?
+g="$CLAUDE_HOME/gate/gate.sh"; al="$(sed -n '/^  all)/,/^    ;;/p' "$g")"
+[ "$(echo "$al" | grep -n 'wait "$bpid"' | cut -d: -f1)" -lt "$(echo "$al" | grep -n 'bash "$0" browser' | cut -d: -f1)" ] && echo "$al" | grep -q '\[ $bw -eq 0 \]; then echo "GATE PASS'; ok "gate.sh all runs the browser specs after the build lane and needs them for GATE PASS (learn R256)" $?
+
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 40960 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 40960 bytes, SKILL.md ($src2) at most 16384 bytes" $?

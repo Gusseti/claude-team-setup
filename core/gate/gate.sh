@@ -8,8 +8,9 @@
 #   gate.sh auto                              DEFAULT for a branch: classify the change and run only what it needs (see tiers below)
 #   gate.sh status                            live progress of a running gate (lanes, suites done, failures so far)
 #   gate.sh classify                          print the tier and why, run nothing
+#   gate.sh browser                           every browser spec, when the project has scripts/browser-check.mjs (--all)
 #   gate.sh all                               DEFAULT for a batch: build lane in parallel with full-jest 1/2 then 2/2,
-#                                             one combined summary, exit 0 only when everything passed.
+#                                             then `browser`; one combined summary, exit 0 only when everything passed.
 #                                             Run it with run_in_background from the orchestrator (no agent needed).
 #
 # Lanes A and B can run at the same time (8 cores). Each prints a compact result: PASS or FAIL + failing items.
@@ -99,7 +100,7 @@ classify() {
 
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): every running mode takes the whole PC. It waits until the
 # jt.sh/heavy.sh slots drain, blocks new ones until it exits, and does so before the rdb lane lock (same lock order).
-case "${1:-}" in jest|full-jest|build|scoped-jest|auto|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
+case "${1:-}" in jest|full-jest|build|scoped-jest|auto|browser|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
 # Jest workers of a gate run: its budget, but never more than the free RAM carries when jest starts (#3462 E2).
 gate_workers() {
   local w="$1" r; r="$(slot_ram_workers)"
@@ -211,6 +212,17 @@ tests/x
     done
     [ $fail -eq 0 ] && echo "PASS: lint/tsc/build for touched packages" || exit 1
     ;;
+  browser)
+    # learn R256: the release gate runs every browser spec; a PR check may select only some. `all` calls this after the
+    # build lane, never beside it: both write the same build folder.
+    need_wt; cd "$WT" || exit 2
+    [ -f scripts/browser-check.mjs ] || { echo "skip browser specs (no scripts/browser-check.mjs)"; exit 0; }
+    # The script refuses modified tracked files and a build can rewrite some; every prepare resets this worktree anyway.
+    dirty="$(git -C "$WT" status --porcelain --untracked-files=no)"
+    if [ -n "$dirty" ]; then echo "restoring tracked files changed in the gate worktree:"; echo "$dirty" | head -10; git -C "$WT" checkout -q -- .; fi
+    if timeout --kill-after=60 "${GATE_BROWSER_TIMEOUT:-1800}" node scripts/browser-check.mjs --all >"$OUT/browser.log" 2>&1; then echo "PASS: browser specs"
+    else echo "FAIL: browser specs (log: $OUT/browser.log)"; tail -n 25 "$OUT/browser.log"; exit 1; fi
+    ;;
   classify)
     need_wt; classify; echo "TIER: $TIER"; echo "REASON: $TIER_WHY"; echo "PKGS: $PKGS"
     ;;
@@ -315,7 +327,9 @@ tests/x
     : >"$OUT/lane-jest2.txt"
     wait "$bpid"
     brc=$(cat "$OUT/lane-build.rc" 2>/dev/null || echo 1)
+    bw=0; bash "$0" browser >"$OUT/lane-browser.txt" 2>&1 || bw=1   # learn R256: after the build lane has ended
     echo "== build";    tail -n 25 "$OUT/lane-build.txt"
+    echo "== browser";  tail -n 30 "$OUT/lane-browser.txt"
     echo "== jest (full)"; grep -a -E "^(PASS|FAIL)|^(Tests|Test Suites):|^FAIL " "$OUT/lane-jest1.txt" | sort -u | head -20
     echo "== jest 2/2"; grep -a -E "^(PASS|FAIL)|^(Tests|Test Suites):|^FAIL " "$OUT/lane-jest2.txt" | sort -u | head -20
     if [ $j1 -ne 0 ] || [ $j2 -ne 0 ]; then
@@ -325,7 +339,7 @@ tests/x
       echo "Known flake: rate-limit/api-v1-edge-and-parser-select under load: rerun it alone before blaming a branch."
     fi
     secs=$(( $(date +%s) - start ))
-    if [ $j1 -eq 0 ] && [ $j2 -eq 0 ] && [ "$brc" = "0" ]; then echo "GATE PASS (${secs}s)"; else echo "GATE FAIL (${secs}s)"; exit 1; fi
+    if [ $j1 -eq 0 ] && [ $j2 -eq 0 ] && [ "$brc" = "0" ] && [ $bw -eq 0 ]; then echo "GATE PASS (${secs}s)"; else echo "GATE FAIL (${secs}s)"; exit 1; fi
     ;;
-  *) echo "usage: gate.sh prepare <branch>... | all | jest | build | full-jest <n>/<total> | warm"; exit 2 ;;
+  *) echo "usage: gate.sh prepare <branch>... | all | jest | build | full-jest <n>/<total> | warm | browser"; exit 2 ;;
 esac
