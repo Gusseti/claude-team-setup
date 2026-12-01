@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Counts, dialogs and running loops** (learn R251): the builder self-check tests them with nothing or only part to change, and with the user leaving mid-run.
 - **Screenshots of a changed screen** (learn R250): the builder self-check names screen wording, screenshots and training pages beside comments and docs.
 - **Text nits after an approval** (learn R249): a delta or approving verdict's text-only nit in the PR's files is fixed before the merge.
 - **A big park states its size** (learn R248): `nits-lint.sh --stdin` refuses `[reason: big]` with no size or at most 30 lines.
