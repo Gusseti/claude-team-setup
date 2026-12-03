@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A new read reaches the fixtures** (learn B561-1): the builder self-check greps the hand-built fixtures of a type when a change reads a new field of it.
 - **The gate drops stale generated types** (learn R260): the build step deletes `.next/types` before the type check.
 - **An unproven result keeps the issue open** (learn B558-1): a `not run` expected result holds the close, unless the issue itself defers it and the close comment says who owes it.
 - **A new render formats like the others** (learn B553-1): the builder self-check asks a new render of a field to use the formatter of its other renders.
