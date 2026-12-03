@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A second PR names its reason** (learn R259): the report and the ledger DONE line give the PR sizing exception behind each extra pull request.
 - **A display class switches a line clamp off** (learn R258): the builder self-check drops `block`, `flex` and the like beside `line-clamp-N`.
 - **A guard that no check runs is not done** (learn R257): a guard issue closes only when the default PR check runs the new guard.
 - **The release gate runs the browser specs** (learn R256): with `scripts/browser-check.mjs` in the project, `gate.sh all` runs it with `--all` after the build lane; new mode `gate.sh browser`.
