@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A new render formats like the others** (learn B553-1): the builder self-check asks a new render of a field to use the formatter of its other renders.
 - **A fix in one quantity input checks the others** (learn B549-1): the builder self-check greps every quantity, pack and count input, not only that folder.
 - **A second PR names its reason** (learn R259): the report and the ledger DONE line give the PR sizing exception behind each extra pull request.
 - **A display class switches a line clamp off** (learn R258): the builder self-check drops `block`, `flex` and the like beside `line-clamp-N`.
