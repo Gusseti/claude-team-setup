@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The receipt names core files** (learn R263): with the machine key `TEAM_CORE_PATHS_CMD` set, `check-receipt.sh` adds the command's last line to every receipt. It informs and never blocks.
 - **A bug named by page or symptom is swept too** (learn B573-1): the builder self-check greps the siblings of the bug also when the item gives no file:line.
 - **A green run keeps its `Tests:` line** (learn R262): the database lock reads stdout and stderr apart, and keeps a copy of the output when it refuses a run for a missing line.
 - **A new read reaches the fixtures** (learn B561-1): the builder self-check greps the hand-built fixtures of a type when a change reads a new field of it.

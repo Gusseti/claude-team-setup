@@ -462,6 +462,11 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
+# learn R263: the project's core-paths line is part of the receipt and never blocks it
+out="$(FAKE_PR_HEAD="$crh" TEAM_CORE_PATHS_CMD="echo '  a.ts'; echo 'core: TOUCHED 1 file(s): a.ts'" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- INFO: core paths: core: TOUCHED 1 file(s): a.ts$'; ok "check-receipt adds the last line of TEAM_CORE_PATHS_CMD (learn R263)" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_CORE_PATHS_CMD="echo no-such-ref; exit 2" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 2): core paths: no-such-ref$'; ok "check-receipt passes with a WARN line when TEAM_CORE_PATHS_CMD fails (learn R263)" $?
 # Parallel lanes (owner 2026-11-26): a jt.sh, a heavy.sh and a plain command overlap; the receipt keeps the given order.
 # Overlap is read from the start times (spread at most 2 s; serial would be 6 s or more), not the wall clock, which a
 # loaded machine stretched past a fixed limit for the old and the new script alike (learn R196).

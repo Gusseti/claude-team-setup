@@ -273,6 +273,15 @@ if [ "$smode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   if [ "$syrc" = 0 ]; then res="PASS"; elif [ "$syrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$smode" = block ]; then res="FAIL (exit $syrc)"; failed=1; else res="WARN (exit $syrc)"; fi
   lines="$lines- $res: symbol tests: ${ssum#symbol tests: }"$'\n'
 fi
+# Receipt note (learn R263): TEAM_CORE_PATHS_CMD names a project command whose last output line says what the diff
+# touches (for example its core files). The line is information: a failing command adds a WARN line, never a FAIL.
+if [ -n "${TEAM_CORE_PATHS_CMD:-}" ] && [ -z "$failed" ]; then
+  cout="$(bash -c "$TEAM_CORE_PATHS_CMD" 2>&1)"; crc=$?
+  printf '%s\n' "$cout" >&2
+  csum="$(printf '%s\n' "$cout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
+  if [ "$crc" = 0 ]; then res="INFO"; else res="WARN (exit $crc)"; fi
+  lines="$lines- $res: core paths: ${csum:0:200}"$'\n'
+fi
 if [ -n "$failed" ]; then
   printf 'Check: FAIL (head %s), nothing posted\n%s' "$head" "$lines"; exit 1
 fi
