@@ -1023,6 +1023,19 @@ o2="$(STUB_RC=1 gbr)"; r2=$?
 g="$CLAUDE_HOME/gate/gate.sh"; al="$(sed -n '/^  all)/,/^    ;;/p' "$g")"
 [ "$(echo "$al" | grep -n 'wait "$bpid"' | cut -d: -f1)" -lt "$(echo "$al" | grep -n 'bash "$0" browser' | cut -d: -f1)" ] && echo "$al" | grep -q '\[ $bw -eq 0 \]; then echo "GATE PASS'; ok "gate.sh all runs the browser specs after the build lane and needs them for GATE PASS (learn R256)" $?
 
+# learn R260: gate.sh build drops the generated type folders before the type check, never through a linked .next
+gt="$T/gt"; mkdir -p "$gt/bin" "$gt/tmp" "$gt/elsewhere/types" "$gt/wts/g"
+for d in server client admin landing tests; do mkdir -p "$gt/wts/g/$d"; echo '{}' > "$gt/wts/g/$d/package.json"; done
+mkdir -p "$gt/wts/g/client/.next/types" "$gt/wts/g/client/.next/dev/types" "$gt/wts/g/client/.next/cache"
+node -e "require('fs').symlinkSync(require('path').resolve(process.argv[1]), process.argv[2], 'junction')" "$gt/elsewhere" "$gt/wts/g/admin/.next"
+( cd "$gt/wts/g" && G init -q -b main && G add . && G commit -q -m base ) >/dev/null 2>&1
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$gt/bin/npm"
+printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = tsc ] && [ -e .next/types ]; then echo "types in ${PWD##*/}" >> "$GT_LOG"; fi' 'exit 0' > "$gt/bin/npx"
+chmod +x "$gt/bin/npm" "$gt/bin/npx"
+o="$(PATH="$gt/bin:$PATH" GT_LOG="$gt/seen" TEAM_SETUP_ENV="$T/none.env" TEAM_REPO="$gt" TEAM_WORKTREES_DIR="$gt/wts" TEAM_GATE_WORKTREE=g TEAM_RDB_LANES=x TEAM_TMP_DIR="$gt/tmp" GATE_EXCL_HELD=1 bash "$CLAUDE_HOME/gate/gate.sh" build 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$gt/wts/g/client/.next/types" ] && [ ! -e "$gt/wts/g/client/.next/dev/types" ] && [ -d "$gt/wts/g/client/.next/cache" ] && ! grep -q 'types in client' "$gt/seen" 2>/dev/null; ok "gate.sh build removes stale type folders before tsc and keeps the build cache (learn R260)" $?
+[ -d "$gt/elsewhere/types" ]; ok "gate.sh build leaves the target of a linked .next alone (learn R260)" $?
+
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
 [ "$src1" -le 40960 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 40960 bytes, SKILL.md ($src2) at most 16384 bytes" $?

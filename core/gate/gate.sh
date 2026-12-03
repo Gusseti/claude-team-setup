@@ -206,6 +206,8 @@ tests/x
         if ! npm run -s typecheck >"$OUT/$pkg-typecheck.log" 2>&1; then echo "FAIL: $pkg typecheck"; grep "error TS" "$OUT/$pkg-typecheck.log" | head -15; fail=1; fi
       fi
       if [ "$pkg" != "server" ]; then
+        # learn R260: type files an older build left behind name pages that are gone since. The build writes them again.
+        [ -L .next ] || rm -rf .next/types .next/dev/types
         if ! npx tsc --noEmit >"$OUT/$pkg-tsc.log" 2>&1; then echo "FAIL: $pkg tsc"; grep "error TS" "$OUT/$pkg-tsc.log" | head -15; fail=1; fi
         if ! npx next build --webpack >"$OUT/$pkg-build.log" 2>&1; then echo "FAIL: $pkg next build"; tail -25 "$OUT/$pkg-build.log"; fail=1; fi
       fi

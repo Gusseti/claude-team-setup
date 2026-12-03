@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The gate drops stale generated types** (learn R260): the build step deletes `.next/types` before the type check.
 - **An unproven result keeps the issue open** (learn B558-1): a `not run` expected result holds the close, unless the issue itself defers it and the close comment says who owes it.
 - **A new render formats like the others** (learn B553-1): the builder self-check asks a new render of a field to use the formatter of its other renders.
 - **A fix in one quantity input checks the others** (learn B549-1): the builder self-check greps every quantity, pack and count input, not only that folder.
