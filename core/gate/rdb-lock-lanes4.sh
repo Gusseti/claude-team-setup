@@ -322,12 +322,14 @@ done
 OUT=""
 TEEO=""; TEEE=""
 if [ "$IS_JEST" -eq 1 ]; then
-  OUT="$LOCK/output"; : > "$OUT"
+  # learn R262: one file per stream. Appended into one file, the line jest prints on stderr could sit behind an
+  # unfinished stdout line, and a green run was refused as if no test had run.
+  OUT="$LOCK/output"; : > "$OUT"; : > "$OUT.err"
   # Two named pipes feed two tee processes started here (not by the workload), so they can be awaited after the run.
   mkfifo "$LOCK/o.fifo" "$LOCK/e.fifo" || { echo "rdb-lock: cannot create output pipes in $LOCK" >&2; exit 2; }
   tee -a "$OUT" < "$LOCK/o.fifo" &
   TEEO=$!
-  tee -a "$OUT" >&2 < "$LOCK/e.fifo" &
+  tee -a "$OUT.err" >&2 < "$LOCK/e.fifo" &
   TEEE=$!
 fi
 
@@ -359,11 +361,13 @@ for n in $(seq 1 60); do
 done
 # Jest guard: a run that exits 0 must have printed a "Tests:" line, and not with every test skipped.
 if [ -n "$OUT" ] && [ "$rc" -eq 0 ] && [ -z "${SIGNALLED:-}" ]; then
-  tests_line() { tr -d '\r' < "$OUT" 2>/dev/null | sed -E $'s/\033\[[0-9;?]*[ -/]*[@-~]//g; s/\033\][^\a\033]*(\a|\033\\\\)//g' | grep -E '^[[:space:]]*Tests:' | tail -n 1; }
+  tests_line() { for f in "$OUT" "$OUT.err"; do tr -d '\r' < "$f" 2>/dev/null; echo; done | sed -E $'s/\033\[[0-9;?]*[ -/]*[@-~]//g; s/\033\][^\a\033]*(\a|\033\\\\)//g' | grep -a -E '^[[:space:]]*Tests:' | tail -n 1; }
   tl=$(tests_line)
   for n in 1 2 3 4 5 6 7 8 9 10; do [ -n "$tl" ] && break; sleep 0.5; tl=$(tests_line); done   # fallback only; the tee copies were awaited above
   if [ -z "$tl" ]; then
-    echo "rdb-lock: no Tests: line, suites may have been skipped or the command never ran" >&2
+    keep="${TMPDIR:-/tmp}/rdb-lock-no-tests-$$.log"   # the capture goes with the lock folder: keep a copy to read
+    { cat "$OUT"; echo; echo "--- stderr"; cat "$OUT.err"; } > "$keep" 2>/dev/null
+    echo "rdb-lock: no Tests: line, suites may have been skipped or the command never ran (what it read: $keep)" >&2
     rc=3
   elif [[ "$tl" == *" skipped"* && "$tl" != *" passed"* && "$tl" != *" failed"* ]] && [ "${RDB_ALLOW_SKIPPED:-0}" != "1" ]; then
     echo "rdb-lock: all tests were skipped ($(echo $tl)); real-DB suites skip when TEST_DATABASE_URL is unusable. Set RDB_ALLOW_SKIPPED=1 to allow." >&2

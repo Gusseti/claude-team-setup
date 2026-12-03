@@ -788,6 +788,16 @@ out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" T
 [ "$rc" = 0 ] && echo "$out" | grep -q '^url=mysql://root@127.0.0.1:38611/t$' && echo "$out" | grep -q '^rdb-lock: no test lane answers (lane A MySQL :38611 is down too)'; ok "rdb-lock: lane A stays the fallback when no other lane answers, and says no lane is up (learn R178)" $?
 rm -rf "$T/locks2"
 
+# learn R262: the Tests: line jest prints on stderr counts also when stdout holds an unfinished line
+r262() { env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38671:38672 38673:38674 38675:38676 38677:38678" RDB_LOCK_ROOT="$T/locks7" RDB_LOCK_WAIT_MIN=0 RDB_JEST_GUARD=1 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" bash -c "$1" 2>&1; }
+mkdir -p "$T/locks7"
+out="$(r262 'printf unfinished; sleep 1; echo "Tests:       1 passed, 1 total" >&2')"; rc=$?
+[ "$rc" = 0 ]; ok "rdb-lock reads the Tests: line of stderr behind an unfinished stdout line (learn R262)" $?
+out="$(r262 'echo no-summary-here; echo on-stderr >&2')"; rc=$?
+kept="$(echo "$out" | sed -n 's/.*what it read: \(.*\))$/\1/p')"
+[ "$rc" = 3 ] && [ -f "$kept" ] && grep -q no-summary-here "$kept" && grep -q on-stderr "$kept"; ok "rdb-lock without a Tests: line exits 3 and keeps what it read (learn R262)" $?
+[ -n "$kept" ] && rm -f "$kept"; rm -rf "$T/locks7"
+
 # 8n lanes on demand (owner 2026-11-27, lanes-idle.sh): a run that finds every lane down starts the first free lane and
 # records its use; the idle stop leaves a locked or recently used lane alone and stops an idle one under its lock.
 # The idle fake lives 90 s: on Windows a probe of a closed port takes about 2.5 s, so the three stop-idle calls below
