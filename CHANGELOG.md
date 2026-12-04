@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A named view is checked before filing** (learn B632-1): the Premise greps each view an expected result names, and a false premise is PARTIAL.
 - **Two brief rules from live checks** (learn B634-1, B630-1): a role refused a page is checked as refused, and a new input to an old route is run over two lists or users when the row it writes is shared.
 - **A capped receipt says when nothing was compared** (learn B633): the related-tests line of an exit 3 guard no longer reads as a narrowed set that was checked.
 - **Expected outputs are not typed by hand** (learn B626-1): a literal in an expected result comes from the formatter that produces it.
