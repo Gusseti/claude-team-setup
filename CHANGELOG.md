@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A count baseline is a shared file** (learn B642-1): the launch check and the brief name it.
 - **Symbol tests name test files only** (learn B640-2), and a named test or snapshot is checked before filing (learn B640-1).
 - **A named view is checked before filing** (learn B632-1): the Premise greps each view an expected result names, and a false premise is PARTIAL.
 - **Two brief rules from live checks** (learn B634-1, B630-1): a role refused a page is checked as refused, and a new input to an old route is run over two lists or users when the row it writes is shared.
