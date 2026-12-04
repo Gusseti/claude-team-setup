@@ -487,6 +487,9 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry
 printf '%s\n' 'echo "related set of 900 is over the limit 300"; exit 3' > "$T/relover.sh"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relover.sh" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- CAPPED (exit 3): related tests, capped at 300 (guard on this head, 0 test files ran): related set of 900 is over the limit 300$'; ok "check-receipt passes a guard that is over the cap (exit 3) and states why" $?
+printf '%s\n' 'echo "related set of 490 is over the limit 300: narrowed to the 138 test(s) that import a changed file" >&2; echo "all 138 ran"' > "$T/relnar.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relnar.sh" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300, 490 related narrowed to 138 (guard on this head, 0 test files ran): all 138 ran$'; ok "check-receipt names the cap and both counts when the guard narrowed the set itself" $?
 echo "earlier line" > "$T/cr-err.log"
 ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relover.sh" bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'true' >/dev/null 2>>"$T/cr-err.log" )
 grep -q '^earlier line$' "$T/cr-err.log" && grep -q 'related set of 900 is over the limit 300' "$T/cr-err.log"; ok "check-receipt keeps a log file that its stderr is appended to (no tee /dev/stderr)" $?

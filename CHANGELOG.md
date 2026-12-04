@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **One rule for shared recorded files** (learn B618-1): a second batch may run beside the first and waits for its merge.
+- **A narrowed related-tests run shows on the receipt** (learn B620-1): the line names the cap, the full count and the narrowed count.
 - **A missing check is searched for first** (learn B617-2): the learn step looks for an existing test or check before it asks for a new one.
 - **Exempt reasons are proven** (learn B617-1): the builder self-check also greps the claim in an exempt reason of a registry or allow-list.
 - **Contradicting written rules are shown** (learn B619-1): before a parked line is ticked as a written rule, the docs and comments are searched for statements that say the opposite.

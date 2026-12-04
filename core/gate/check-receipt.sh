@@ -48,6 +48,8 @@
 # Cap (learn R162): the guard gets TEAM_RELATED_TESTS_CAP (default 300) in its environment. Over the cap it checks only
 # the tests that import the changed file directly plus the tests of its own area, and its last line starts with
 # "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
+# A guard that prints "related set of <n> is over the limit <cap>: narrowed to the <m> ..." on any line gets "capped
+# at <cap>, <n> related narrowed to <m>" on the receipt line too (learn B620-1).
 # A guard that exits 3 could not compare within the cap: the receipt passes and states why on its line
 # ("CAPPED (exit 3)" plus the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
 # Symbol tests (BIG 2): one more line from symbol-tests.mjs on the same run list; mode TEAM_SYMBOL_TESTS_MODE (see below).
@@ -254,6 +256,9 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
   rlabel="related tests"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
+  # A guard that narrows by itself and passes says so in an earlier line, not in its last one (learn B620-1).
+  rnar="$(printf '%s\n' "$rout" | sed -n 's/^.*related set of \([0-9][0-9]*\) is over the limit [0-9][0-9]*: narrowed to the \([0-9][0-9]*\) .*$/\1 related narrowed to \2/p' | head -1)"
+  [ -n "$rnar" ] && rlabel="related tests, capped at $rcap, $rnar"
   lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
 fi
 # Symbol tests (weekly review 2026-11-30, BIG 2; learn B484, B488): symbol-tests.mjs lists the test files that name a
