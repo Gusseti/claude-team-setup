@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A missing check is searched for first** (learn B617-2): the learn step looks for an existing test or check before it asks for a new one.
 - **Exempt reasons are proven** (learn B617-1): the builder self-check also greps the claim in an exempt reason of a registry or allow-list.
 - **Contradicting written rules are shown** (learn B619-1): before a parked line is ticked as a written rule, the docs and comments are searched for statements that say the opposite.
 - **Expected results stay with an owner** (learn B609-1, B613-1): a split result is written into the issue that will prove it, a "keeps existing cases" mark is checked against those cases, and the sync check says when a base commit forces a pull before a merge.
