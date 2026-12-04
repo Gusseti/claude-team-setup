@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Exempt reasons are proven** (learn B617-1): the builder self-check also greps the claim in an exempt reason of a registry or allow-list.
 - **Contradicting written rules are shown** (learn B619-1): before a parked line is ticked as a written rule, the docs and comments are searched for statements that say the opposite.
 - **Expected results stay with an owner** (learn B609-1, B613-1): a split result is written into the issue that will prove it, a "keeps existing cases" mark is checked against those cases, and the sync check says when a base commit forces a pull before a merge.
 - **A guard that finds a live bug no longer stops the batch** (learn B610-1, B610-2): briefs say what to do with it, and the find-tests hint names `--roots` for source folders outside the test folder.
