@@ -978,6 +978,8 @@ out="$(cd "$T/sy" && FAKE_PR_HEAD="$(G rev-parse HEAD)" PATH="$T/bin:$PATH" TEAM
 [ "$rc" = 1 ] && grep -q '^NOT-RUN tests/guard.test.ts (names: MAX_BATCH_QTY)$' "$T/sy.cap" && grep -q 'narrowed to the rarest names under the cap of 1, 1 name(s) left to the full gate$' "$T/sy.cap"; r1=$?
 ( cd "$T/sy" && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --cap 0 ) > "$T/sy.cap0" 2>&1; rc0=$?
 [ "$r1" = 0 ] && [ "$rc0" = 3 ] && grep -q '^capped: every changed name is in more than 0 test files' "$T/sy.cap0"; ok "symbol-tests over the cap checks the rarest names and says narrowed; capped only when no name fits (learn B484)" $?
+( cd "$T/sy" && printf 'export const h = () => claimBatch(1);\n' > tests/_helper.ts && printf '{"MAX_BATCH_QTY":1}\n' > tests/palette.baseline.json && G add tests/_helper.ts tests/palette.baseline.json && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --ran-list "$T/sy.ran" ) > "$T/sy.help" 2>&1
+grep -q '^NOT-RUN tests/guard.test.ts ' "$T/sy.help" && ! grep -q '_helper\|baseline\.json' "$T/sy.help"; ok "symbol-tests lists test files only, not a helper or a JSON baseline (learn B640-2)" $?
 # BIG 1: learn-ledger.mjs gap lists a finished batch without a ledger row; row refuses a second row for an id.
 mkdir -p "$T/ll"; printf '| date | id |\n| 2026-11-30 | B5 | m |\n' > "$T/ll/learning-ledger.md"
 printf '%s 08:00Z B5 done: x\n%s 08:10Z B6 done: y\n%s 08:20Z R7 blocked: z\n2020-01-01 08:00Z B1 done: old\n' "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" > "$T/ll/dispatch-ledger.md"

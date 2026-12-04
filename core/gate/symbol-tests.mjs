@@ -20,7 +20,8 @@ import { execFileSync } from 'node:child_process';
 
 const git = (args, opts = {}) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], ...opts });
 const tryGit = (args) => { try { return git(args); } catch { return null; } };
-export const isTest = (f) => /(^|\/)(tests?|__tests__)\//.test(f) || /\.(test|spec|pw)\./.test(f);
+// Only what a runner picks up: a helper or a JSON baseline under tests/ is not a suite that did not run (learn B640-2).
+export const isTest = (f) => (/\.(test|spec|pw)\./.test(f) || /(^|\/)__tests__\//.test(f)) && CODE.test(f);
 const CODE = /\.(m|c)?[jt]sx?$/;
 const COMMON = new Set(['index', 'setup', 'render', 'handler', 'default', 'module', 'exports', 'require', 'constructor', 'return', 'async', 'await', 'function', 'const', 'string', 'number', 'boolean', 'object', 'Promise', 'Error', 'Array', 'expect', 'describe', 'value', 'result', 'response', 'request', 'error', 'options', 'params', 'props', 'state', 'config', 'console', 'process', 'undefined', 'typeof', 'switch', 'while', 'catch', 'finally', 'throw', 'export', 'import', 'static', 'public', 'private', 'protected', 'readonly', 'extends', 'implements', 'interface', 'unknown', 'never']);
 const DECL = [
