@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Lint before filing fails loudly**: the filing step runs the issue lint with `TEAM_ISSUE_LINT=block`, since warn mode exits 0.
 - **One rule for shared recorded files** (learn B618-1): a second batch may run beside the first and waits for its merge.
 - **A narrowed related-tests run shows on the receipt** (learn B620-1): the line names the cap, the full count and the narrowed count.
 - **A missing check is searched for first** (learn B617-2): the learn step looks for an existing test or check before it asks for a new one.
