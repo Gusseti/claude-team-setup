@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Expected results stay with an owner** (learn B609-1, B613-1): a split result is written into the issue that will prove it, a "keeps existing cases" mark is checked against those cases, and the sync check says when a base commit forces a pull before a merge.
 - **A guard that finds a live bug no longer stops the batch** (learn B610-1, B610-2): briefs say what to do with it, and the find-tests hint names `--roots` for source folders outside the test folder.
 - **Owner answers reach a running batch** (learn B602-1, B602-2): the Master sends them with `mode: "auto"` instead of leaving them queued, and checks before a launch that numeric expected results can hold.
 - **List queries are timed cold too** (learn B579-1): the builder self-check also times a changed list query without `ANALYZE`, as it runs right after a bulk load.
