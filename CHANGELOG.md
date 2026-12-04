@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Expected outputs are not typed by hand** (learn B626-1): a literal in an expected result comes from the formatter that produces it.
 - **Lint before filing fails loudly**: the filing step runs the issue lint with `TEAM_ISSUE_LINT=block`, since warn mode exits 0.
 - **One rule for shared recorded files** (learn B618-1): a second batch may run beside the first and waits for its merge.
 - **A narrowed related-tests run shows on the receipt** (learn B620-1): the line names the cap, the full count and the narrowed count.
