@@ -484,9 +484,9 @@ out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo heavy.sh; sleep 1; exit 3' 'echo
 [ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 3): `echo heavy.sh; sleep 1; exit 3`' && echo "$out" | grep -q '^- PASS: `echo fine`'; ok "check-receipt in parallel: a failed command still fails the call and posts nothing" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 1): related tests'; ok "check-receipt fails by default (block mode) when a related test did not run" $?
-printf '%s\n' 'echo "related set of 900 is over the limit 300"; exit 3' > "$T/relover.sh"
+printf '%s\n' 'echo "related set of 900 is over the limit 300: narrowed to the 304 test(s) that import a changed file"; echo "related set of 900 is over the limit 300"; exit 3' > "$T/relover.sh"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relover.sh" cr --dry-run 7 'true')"; rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '^- CAPPED (exit 3): related tests, capped at 300 (guard on this head, 0 test files ran): related set of 900 is over the limit 300$'; ok "check-receipt passes a guard that is over the cap (exit 3) and states why" $?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- CAPPED (exit 3): related tests, capped at 300, none compared (guard on this head, 0 test files ran): related set of 900 is over the limit 300$'; ok "check-receipt passes a guard that is over the cap (exit 3), states why and says none was compared" $?
 printf '%s\n' 'echo "related set of 490 is over the limit 300: narrowed to the 138 test(s) that import a changed file" >&2; echo "all 138 ran"' > "$T/relnar.sh"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relnar.sh" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300, 490 related narrowed to 138 (guard on this head, 0 test files ran): all 138 ran$'; ok "check-receipt names the cap and both counts when the guard narrowed the set itself" $?

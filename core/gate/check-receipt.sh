@@ -51,7 +51,7 @@
 # A guard that prints "related set of <n> is over the limit <cap>: narrowed to the <m> ..." on any line gets "capped
 # at <cap>, <n> related narrowed to <m>" on the receipt line too (learn B620-1).
 # A guard that exits 3 could not compare within the cap: the receipt passes and states why on its line
-# ("CAPPED (exit 3)" plus the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
+# ("CAPPED (exit 3)", "none compared" and the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
 # Symbol tests (BIG 2): one more line from symbol-tests.mjs on the same run list; mode TEAM_SYMBOL_TESTS_MODE (see below).
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
 # "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
@@ -259,6 +259,8 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   # A guard that narrows by itself and passes says so in an earlier line, not in its last one (learn B620-1).
   rnar="$(printf '%s\n' "$rout" | sed -n 's/^.*related set of \([0-9][0-9]*\) is over the limit [0-9][0-9]*: narrowed to the \([0-9][0-9]*\) .*$/\1 related narrowed to \2/p' | head -1)"
   [ -n "$rnar" ] && rlabel="related tests, capped at $rcap, $rnar"
+  # Exit 3 compared nothing, whatever the guard narrowed to before it gave up (learn B633).
+  [ "$rrc" = 3 ] && rlabel="related tests, capped at $rcap, none compared"
   lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
 fi
 # Symbol tests (weekly review 2026-11-30, BIG 2; learn B484, B488): symbol-tests.mjs lists the test files that name a

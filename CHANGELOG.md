@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A capped receipt says when nothing was compared** (learn B633): the related-tests line of an exit 3 guard no longer reads as a narrowed set that was checked.
 - **Expected outputs are not typed by hand** (learn B626-1): a literal in an expected result comes from the formatter that produces it.
 - **Lint before filing fails loudly**: the filing step runs the issue lint with `TEAM_ISSUE_LINT=block`, since warn mode exits 0.
 - **One rule for shared recorded files** (learn B618-1): a second batch may run beside the first and waits for its merge.
