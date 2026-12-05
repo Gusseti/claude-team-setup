@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A project switch is part of the result-cache key** (learn B654), and the receipt names the cap in use.
 - **Live checks** (learn B646-1, B646-2): a page-wide element is checked on every page it sits on, and a switch ends at its start value.
 - **"Only this path" needs the writer list** (learn B647-1), and an unmarked test that passes without the change is PARTIAL (learn B647-2).
 - **A count baseline is a shared file** (learn B642-1): the launch check and the brief name it.

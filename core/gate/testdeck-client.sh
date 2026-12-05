@@ -244,15 +244,19 @@ _td_esc_nl() {
 
 # td_cache_key <jt.sh args...>: the result-cache key for a jt.sh run in $PWD: its arguments, cwd, HEAD, the
 # environment variables that change what a run does (TEST_*, CUSTOM_*, REAL_DB_*, RDB_*, CI, NODE_*, JEST_*;
-# sorted), and a hash of `git diff HEAD` plus every untracked file of the repo (names and contents), both from the
+# sorted), every variable a file of the repo reads as process.env.NAME (a project's own switch changes a run too,
+# learn B654; PATH and SystemRoot are left out), and a hash of `git diff HEAD` plus every untracked file of the repo (names and contents), both from the
 # top level: suites in tests/ import server/src. JT_WORKERS is left out: the worker count changes timing, not
 # results. Fails outside a git work tree or when a git call fails (a failed call must not hash as a clean tree).
 td_cache_key() {
-  local head top files envs sum
+  local head top files names envs sum
   head=$(git rev-parse HEAD 2>/dev/null) || return 1
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
   files=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null) || return 1
-  envs=$(env | grep -E '^(TEST_[A-Za-z0-9_]*|CUSTOM_[A-Za-z0-9_]*|REAL_DB_[A-Za-z0-9_]*|RDB_[A-Za-z0-9_]*|CI|NODE_[A-Za-z0-9_]*|JEST_[A-Za-z0-9_]*)=' | LC_ALL=C sort)
+  # git grep exits 1 for no match; any other failure must not drop the names from the key.
+  names=$(git -C "$top" grep --untracked -IohE "process\.env(\.|\[[\"'])[A-Za-z_][A-Za-z0-9_]*" 2>/dev/null) || [ $? = 1 ] || return 1
+  names=$(printf '%s\n' "$names" | sed -E 's/^process\.env(\.|\[.)//' | grep -vxE 'PATH|SystemRoot' | LC_ALL=C sort -u | paste -sd'|' -)
+  envs=$(env | grep -E "^(TEST_[A-Za-z0-9_]*|CUSTOM_[A-Za-z0-9_]*|REAL_DB_[A-Za-z0-9_]*|RDB_[A-Za-z0-9_]*|CI|NODE_[A-Za-z0-9_]*|JEST_[A-Za-z0-9_]*${names:+|$names})=" | LC_ALL=C sort)
   sum=$(set -o pipefail; {
     printf '%s\n' "$*" "$PWD" "$head" "$envs"
     git -C "$top" diff HEAD --binary 2>/dev/null || exit 1

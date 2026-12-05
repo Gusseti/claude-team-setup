@@ -249,6 +249,8 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
   echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD --ran-list <$nran files>" >&2
   rcap="${TEAM_RELATED_TESTS_CAP:-300}"
+  # The label names the limit in use, so a value that is no positive whole number counts as 300 (learn B654).
+  [[ $rcap =~ ^[1-9][0-9]*$ ]] || { echo "check-receipt: TEAM_RELATED_TESTS_CAP=$rcap is not a positive integer; using 300" >&2; rcap=300; }
   # Captured first, then copied to stderr: tee /dev/stderr reopens stderr and empties a log file it is redirected to.
   rout="$(TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1)"; rrc=$?
   printf '%s\n' "$rout" >&2

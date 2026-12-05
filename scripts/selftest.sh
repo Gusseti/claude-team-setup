@@ -460,6 +460,8 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_REL
 printf '%s\n' 'echo "capped: 1483 related files over $TEAM_RELATED_TESTS_CAP, checked direct importers and own area"' > "$T/relcap.sh"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CAP=lots TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"
+echo "$out" | grep -q '^- PASS: related tests, capped at 300 (' && ! echo "$out" | grep -q 'lots'; ok "check-receipt counts a cap that is no positive integer as 300 (learn B654)" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 # learn R263: the project's core-paths line is part of the receipt and never blocks it
@@ -715,6 +717,11 @@ case "${OSTYPE:-}" in msys*|cygwin*)
 esac
 out="$(cd "$T/jtrun" && JT_FILES_FROM=list.txt node -e 'const p=require("path");require(process.argv[1])(["a.test.js","c.test.js","sub/b.test.js"].map(f=>p.resolve(f))).then(r=>console.log(r.filtered.map(f=>p.basename(f)).join(",")))' "$CLAUDE_HOME/gate/jt-filter.js")"
 [ "$out" = "a.test.js,b.test.js" ]; ok "jt-filter keeps the listed files of the paths the runner found" $?
+
+# learn B654: a switch the repo's own files read is part of the result-cache key
+mkdir -p "$T/ck" && ( cd "$T/ck" && git init -q . && printf '%s\n' 'const a = process.env.WIDE_SWITCH, b = process.env["OTHER_SWITCH"];' > jest.config.js && git add jest.config.js && git -c user.name=t -c user.email=t commit -qm x )
+ck() { ( cd "$T/ck" && . "$CLAUDE_HOME/gate/testdeck-client.sh" && { [ -z "${1:-}" ] || export "$1"; } && td_cache_key a.test.js ); }
+k0="$(ck)"; [ -n "$k0" ] && [ "$(ck)" = "$k0" ] && [ "$(ck WIDE_SWITCH=1)" != "$k0" ] && [ "$(ck OTHER_SWITCH=1)" != "$k0" ] && [ "$(ck UNREAD_SWITCH=1)" = "$k0" ]; ok "the result-cache key holds the env switches the repo reads (learn B654)" $?
 
 # 8j jt.sh with TESTDECK_NO_CACHE=1 (learn G44, R96): an identical run in progress is joined, a stored result is not read
 # (a stand-in broker on its own port: the queue grants at once, the cache routes answer like the real ones)
