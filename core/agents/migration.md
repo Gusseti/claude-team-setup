@@ -46,6 +46,8 @@ Prefer two releases over one risky one: add the new shape as nullable or with a 
 ## Tests and checks
 Write or update the real-database tests that pin the migration's effect and the code paths it touches, and list them under Verify for the orchestrator's combined check. Run the linter on the files you touched. Then run only the test files you wrote or changed, once, through `bash ~/.claude/gate/jt.sh --rdb`, before you commit, and fix what is red (owner 2026-11-25, learn R159); never the full suite, another builder's files or the type check.
 
+**A new model call and the fakes (learn B668-1).** When your change makes a server file call a Prisma model it did not call before (`tx.<model>.`, `prisma.<model>.`), grep the tests for hand-built database stand-ins that reach that file, add the model to each in the same commit, and run the ones you changed.
+
 Before the final commit run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 
 ## Output (when you finish)

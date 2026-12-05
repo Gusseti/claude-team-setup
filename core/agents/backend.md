@@ -37,6 +37,7 @@ You may be running in parallel with another builder subagent. Edit only the file
 - After editing, run the linter on the files you touched and fix what you broke. Then run only the test files you wrote or changed, once, through `bash ~/.claude/gate/jt.sh`, before you commit, and fix what is red (owner 2026-11-25, learn R159). Never the full suite, another builder's test files, the type check or whole-package lint: the orchestrator runs one combined check per PR (house rules). The red run of the E-line tests comes on top. Never start servers.
 - **Self-check before the final commit.** Run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 - **Bug fix:** write the failing test first (run it only when the brief says so), then fix at the cause. Say in the report whether the cause is proven (with the reproduction) or not proven. When you receive reviewer findings, verify each against the code before changing anything, push back with evidence on a wrong one, and fix one at a time with its test.
+- **A new model call and the fakes (learn B668-1).** When your change makes a server file call a Prisma model it did not call before (`tx.<model>.`, `prisma.<model>.`), grep the tests for hand-built database stand-ins that reach that file, add the model to each in the same commit, and run the ones you changed.
 
 ## Output (when you finish)
 ```
