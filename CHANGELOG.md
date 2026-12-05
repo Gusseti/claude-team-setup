@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **"All" and "only" sentences are grepped** (learn B660-1) before the review is asked.
 - **Copied "as today" lines** (learn B662-1) get the regression-guard mark before the launch.
 - **Metrics find a pointer-launched batch** (learn B656-2) by its thread title.
 - **UI lines and screenshots** (learn B655-1, B655-3): a shared form names the behaviour each panel keeps, and a screenshot wanted in the PR is attached to it.
