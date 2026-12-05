@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Copied "as today" lines** (learn B662-1) get the regression-guard mark before the launch.
 - **Metrics find a pointer-launched batch** (learn B656-2) by its thread title.
 - **UI lines and screenshots** (learn B655-1, B655-3): a shared form names the behaviour each panel keeps, and a screenshot wanted in the PR is attached to it.
 - **"Red before" is checked before filing** (learn B653-3): a line that already works gets the regression-guard mark.
