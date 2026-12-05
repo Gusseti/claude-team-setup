@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **UI lines and screenshots** (learn B655-1, B655-3): a shared form names the behaviour each panel keeps, and a screenshot wanted in the PR is attached to it.
 - **"Red before" is checked before filing** (learn B653-3): a line that already works gets the regression-guard mark.
 - **A project switch is part of the result-cache key** (learn B654), and the receipt names the cap in use.
 - **Live checks** (learn B646-1, B646-2): a page-wide element is checked on every page it sits on, and a switch ends at its start value.
