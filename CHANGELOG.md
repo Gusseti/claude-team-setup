@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **No dialog that holds the Master** (learn B672-1): while a batch runs, a question that blocks none ends the turn as plain text.
 - **Stand-ins follow new model calls** (learn B668-1) in the backend and migration agents.
 - **Read-only planners return their text, and "the one writer" is grepped** (learn B665-1, B665-2).
 - **Every copied line that already holds is marked** (learn B657-1), invariant and race lines included.
