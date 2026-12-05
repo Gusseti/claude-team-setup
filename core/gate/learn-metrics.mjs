@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Token, time and waste metrics for one batch thread, read from Claude Code transcripts.
 // Usage: node ~/.claude/gate/learn-metrics.mjs B177   (or S5)
-// Finds the session whose first user message is the batch brief, then sums the
-// main session and its subagents. Delegated tasks (delegate_task, Terra) run in
+// Finds the session whose first user message is the batch brief, else the one whose
+// thread title names the batch, then sums the main session and its subagents. Delegated tasks (delegate_task, Terra) run in
 // other sessions and are not counted.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,20 +17,28 @@ if (!repo) { console.error('TEAM_REPO is not set in team-setup.env'); process.ex
 const dir = path.join(os.homedir(), '.claude/projects', repo.replace(/[^A-Za-z0-9]/g, '-'));
 // The id ends at any character that cannot continue it: "Master batch B480. The" matched no session with a trailing
 // space (learn B480-1), and B48 must not match B480.
-const needle = new RegExp(`Master ${{ B: 'batch', S: 'sweep', R: 'reproduce batch' }[id[0]]} ${id}(?![0-9A-Za-z])`);
+const kind = { B: 'batch', S: 'sweep', R: 'reproduce batch' }[id[0]];
+const needle = new RegExp(`Master ${kind} ${id}(?![0-9A-Za-z])`);
+// A brief launched as a pointer to its file names no batch; the thread title does (learn B656-2). Quoted title lines
+// inside a message are escaped JSON, so only a real title line matches.
+const titled = new RegExp(`"customTitle":"${kind} ${id}(?![0-9A-Za-z])`, 'i');
 
 function lines(f) {
   return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 }
-function firstUserText(f) {
+function head(f) {
   const fd = fs.openSync(f, 'r'); const buf = Buffer.alloc(200000); const n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
-  for (const l of buf.toString('utf8', 0, n).split('\n')) {
+  return buf.toString('utf8', 0, n);
+}
+function firstUserText(f) {
+  for (const l of head(f).split('\n')) {
     try { const e = JSON.parse(l); if (e.type === 'user') { const c = e.message?.content; return typeof c === 'string' ? c : (c || []).map(x => x.text || '').join(' '); } } catch { /* partial line */ }
   }
   return '';
 }
 
-const main = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)).find(f => needle.test(firstUserText(f)));
+const sessions = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f));
+const main = sessions.find(f => needle.test(firstUserText(f))) || sessions.find(f => titled.test(head(f)));
 if (!main) { console.log(JSON.stringify({ id, error: 'session not found' })); process.exit(0); }
 const subDir = path.join(main.replace(/\.jsonl$/, ''), 'subagents');
 const files = [main, ...(fs.existsSync(subDir) ? fs.readdirSync(subDir).filter(f => f.endsWith('.jsonl')).map(f => path.join(subDir, f)) : [])];

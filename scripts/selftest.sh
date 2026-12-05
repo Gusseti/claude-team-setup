@@ -291,6 +291,10 @@ printf '{"type":"user","timestamp":"2026-11-02T09:00:00Z","message":{"content":"
 printf '{"type":"user","timestamp":"2026-11-02T10:00:00Z","message":{"content":"Master batch B7. The brief"}}\n{"type":"user","timestamp":"2026-11-02T10:20:00Z","message":{"content":"x"}}\n' > "$T/lm/home/.claude/projects/-lm-proj/b7.jsonl"
 out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B7)"
 echo "$out" | grep -q '"minutes":20,'; ok "learn-metrics finds a batch whose brief puts a period after the id, and not the batch with a longer id (learn B480-1)" $?
+# learn B656-2: a brief launched as a pointer names no batch, the thread title does; B8 never takes the title of B80
+for s in "80 09:50" "8 09:15"; do set -- $s; printf '{"type":"custom-title","customTitle":"Batch B%s cleanup"}\n{"type":"user","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Read and follow your brief: x.md"}}\n{"type":"user","timestamp":"2026-11-02T%s:00Z","message":{"content":"x"}}\n' "$1" "$2" > "$T/lm/home/.claude/projects/-lm-proj/t$1.jsonl"; done
+out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B8)"
+echo "$out" | grep -q '"minutes":15,'; ok "learn-metrics finds a batch by its thread title when the first message is a pointer (learn B656-2)" $?
 # 8b1 diff-guard.mjs (owner decisions 2026-11-29): test weakening and shortcuts on the added lines of a branch. Each
 # guard has a fixture diff that must fail and one that must pass; a line that existed on the base is never flagged.
 dg_repo() {  # dg_repo <dir>: a repository with branch main (the base) and a test file, a snapshot and a source file
