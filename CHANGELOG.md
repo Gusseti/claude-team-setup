@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A changed answer shape reaches the reading batch early** (learn B675-1).
 - **A new select key runs the suites that filter reads by it** (learn B673-1).
 - **No dialog that holds the Master** (learn B672-1): while a batch runs, a question that blocks none ends the turn as plain text.
 - **Stand-ins follow new model calls** (learn B668-1) in the backend and migration agents.
