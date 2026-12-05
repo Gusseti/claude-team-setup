@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Read-only planners return their text, and "the one writer" is grepped** (learn B665-1, B665-2).
 - **Every copied line that already holds is marked** (learn B657-1), invariant and race lines included.
 - **"All" and "only" sentences are grepped** (learn B660-1) before the review is asked.
 - **Copied "as today" lines** (learn B662-1) get the regression-guard mark before the launch.
