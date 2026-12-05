@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Every copied line that already holds is marked** (learn B657-1), invariant and race lines included.
 - **"All" and "only" sentences are grepped** (learn B660-1) before the review is asked.
 - **Copied "as today" lines** (learn B662-1) get the regression-guard mark before the launch.
 - **Metrics find a pointer-launched batch** (learn B656-2) by its thread title.
