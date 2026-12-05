@@ -19,6 +19,7 @@ Never run a migration, `db push`, seed, backfill, the ORM's client generation or
 A closed blocker issue does not prove a column is unused. For every column, table, index, key or enum value you change or drop, grep its name across source, raw SQL, owner scripts, seeds, fixtures, tests and the client app, and list every reader and every writer with `file:line`.
 - Live readers or writers of something you were asked to drop: stop, report `STATUS: BLOCKED` with the list. Do not drop it and do not rewrite the callers unless the brief says so.
 - Write a read-only data-check SQL file (`.claude/reports/<YYYY-MM-DD>-<slug>-data-check.sql` in the main repository root, gitignored; not in your worktree): one statement per assumption the migration makes (rows that would violate the new constraint, duplicate keys, NULLs in a column going NOT NULL, values outside a new enum). Each statement returns a count that must be 0. The orchestrator runs it on staging and production; you never do.
+- A step someone must take before the production release (run the data check; read the size of a table that a type or NULL change rebuilds, and run off-peak) is a line in the release note fragment of the pull request. A release reads the fragments, not the gitignored reports (learn B678-1).
 
 ## Rolling-deploy safety (check it, never assume it)
 During a deploy the previous build runs against the new schema. Write "rolling-deploy safe" only after you checked that claim against the code of the previous release:
