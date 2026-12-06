@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Owner answers 2026-12-06: personal-data E lines decided before launch, owner questions only in the Owner line** (learn B710-1, B712-2).
 - **One OWNER-ASK line per batch a decisions-issue box holds** (learn B705-1).
 - **`learn-ledger.mjs gap` reads REPORT and SETTLED lines** (learn B688-2).
 - **Owner answers 2026-12-06: no secret in child-process errors, blocking findings checkable, review-fix behaviour changes named** (learn B683-2, B702-1; `reviewer.md` blocking line).
