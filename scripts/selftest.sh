@@ -762,6 +762,14 @@ mkdir -p "$T/ck" && ( cd "$T/ck" && git init -q . && printf '%s\n' 'const a = pr
 ck() { ( cd "$T/ck" && . "$CLAUDE_HOME/gate/testdeck-client.sh" && { [ -z "${1:-}" ] || export "$1"; } && td_cache_key a.test.js ); }
 k0="$(ck)"; [ -n "$k0" ] && [ "$(ck)" = "$k0" ] && [ "$(ck WIDE_SWITCH=1)" != "$k0" ] && [ "$(ck OTHER_SWITCH=1)" != "$k0" ] && [ "$(ck UNREAD_SWITCH=1)" = "$k0" ]; ok "the result-cache key holds the env switches the repo reads (learn B654)" $?
 
+# learn G37: named ignored paths and extra variable patterns are part of the key, off until set
+ckx() { ( cd "$T/ck" && . "$CLAUDE_HOME/gate/testdeck-client.sh" && export "$@" && td_cache_key a.test.js ); }
+( cd "$T/ck" && printf 'gen/\n' > .gitignore && mkdir -p gen && printf 'one\n' > gen/g.txt )
+k1="$(ckx X=1)"; k2="$(ckx SEED_A=7)"; k3="$(ckx SEED_A=7 TEAM_JT_CACHE_ENV='SEED_[A-Z]+')"; k4="$(ckx X=1 TEAM_JT_CACHE_ENV='SEED_[A-Z]+')"
+[ "$k1" = "$k2" ] && [ "$k3" != "$k4" ]; ok "the result-cache key holds the extra variable patterns of TEAM_JT_CACHE_ENV and ignores them when unset (learn G37)" $?
+p1="$(ckx X=1)"; p2="$(ckx TEAM_JT_CACHE_PATHS=gen)"; ( cd "$T/ck" && printf 'two\n' > gen/g.txt ); p3="$(ckx X=1)"; p4="$(ckx TEAM_JT_CACHE_PATHS=gen)"; p5="$(ckx TEAM_JT_CACHE_PATHS=nope)"
+[ "$p1" = "$p3" ] && [ "$p2" != "$p4" ] && [ "$p4" != "$p5" ] && [ "$p2" != "$p1" ]; ok "the result-cache key hashes the files of TEAM_JT_CACHE_PATHS although git ignores them, and only then (learn G37)" $?
+
 # 8j jt.sh with TESTDECK_NO_CACHE=1 (learn G44, R96): an identical run in progress is joined, a stored result is not read
 # (a stand-in broker on its own port: the queue grants at once, the cache routes answer like the real ones)
 cat > "$T/broker.js" <<'EOF'
