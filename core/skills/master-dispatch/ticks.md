@@ -28,7 +28,7 @@ Claim labels, at close-out (learn B364): read the claim label on every issue the
 
 ## Owner questions (owner rule 2026-12-06)
 
-- Every question or approval only the owner can give goes, in the same turn, on the project's decisions issue (`TEAM_OWNER_DECISIONS_ISSUE` in `.claude/team-setup.env`; none set: ask in chat) as an unticked box under "Open": the issue or PR, the options with what each means, and a recommendation only when evidence supports one. A longer one goes in a comment. The chat points to the issue.
+- Every question or approval only the owner can give goes, in the same turn, on the project's decisions issue (`TEAM_OWNER_DECISIONS_ISSUE` in `.claude/team-setup.env`; none set: ask in chat) as an unticked box under "Open": the issue or PR, the options with what each means, and a recommendation only when evidence supports one. A longer one goes in a comment. The chat points to the issue. A question the Master already knows a batch will need is asked this way before that batch launches (owner 2026-12-06, learn B688-1).
 - A question that blocks a running batch is also asked with `AskUserQuestion` (one per decision, at most 4 per call, urgent first).
 - A box that holds batches, running or not yet launched, gets one `OWNER-ASK B<n>` line per held batch in `dispatch-ledger.md` in the same turn, and one `OWNER-ANSWER B<n>` line each when the answer comes (learn R168, B705-1). A line with no batch id leaves the owner-wait cell of the learning ledger at 0 (B704 to B709).
 - A question from another thread, the setup thread included, reaches the Master as its report and goes on the same issue.

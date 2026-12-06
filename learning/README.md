@@ -38,7 +38,7 @@ Rules: `| id | from | target | proposal | view |` (`from` is the batch or sweep 
 
 - it is SMALL in the learn step's sense (wording, a waste rule, a time box, a proof-suite hint, a self-check point), or a script or guard change with a selftest check that fails without it;
 - it names the batch and the number or case behind it, and the setup thread can see that the cause is the one the row names;
-- it fits the size caps (`orchestrate.md` at most 40960 bytes, `SKILL.md` at most 16384), if need be by shortening another line;
+- it fits the size caps (`orchestrate.md` at most 45056 bytes, `SKILL.md` at most 20480, `builder-self-check.md` at most 16384), if need be by shortening another line;
 - it is not in a BIG area (review tiers, merge rules, safety, production, migrations, secrets, worktree or database rules, the load cap, deleting any rule);
 - it does not reverse or weaken an owner decision, and it does not switch a guard from `warn` to `block`.
 

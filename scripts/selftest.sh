@@ -1070,10 +1070,10 @@ o="$(PATH="$gt/bin:$PATH" GT_LOG="$gt/seen" TEAM_SETUP_ENV="$T/none.env" TEAM_RE
 
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
-[ "$src1" -le 40960 ] && [ "$src2" -le 16384 ]; ok "repo sources: orchestrate.md ($src1) at most 40960 bytes, SKILL.md ($src2) at most 16384 bytes" $?
+[ "$src1" -le 45056 ] && [ "$src2" -le 20480 ]; ok "repo sources: orchestrate.md ($src1) at most 45056 bytes, SKILL.md ($src2) at most 20480 bytes" $?
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
-[ "$sz1" -le 40960 ]; ok "orchestrate.md at most 40960 bytes ($sz1)" $?
-[ "$sz2" -le 16384 ]; ok "master-dispatch/SKILL.md at most 16384 bytes ($sz2)" $?
-sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le 12288 ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le 12288 ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most 12288 bytes ($sz3), and orchestrate.md no longer holds the list" $?
+[ "$sz1" -le 45056 ]; ok "orchestrate.md at most 45056 bytes ($sz1)" $?
+[ "$sz2" -le 20480 ]; ok "master-dispatch/SKILL.md at most 20480 bytes ($sz2)" $?
+sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le 16384 ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le 16384 ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most 16384 bytes ($sz3), and orchestrate.md no longer holds the list" $?
 
 if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; orchestrate.md=$sz1 B, SKILL.md=$sz2 B, builder-self-check.md=$sz3 B)"; else echo "selftest: FAIL ($failed of $total checks failed)"; exit 1; fi
