@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A correction to a running batch gets its own premise grep** (learn B694-1).
 - **A correction after launch gives shared work to one batch, the other waits** (learn B692-1).
 - **Owner questions are logged on a decisions issue** (R264, new project key `TEAM_OWNER_DECISIONS_ISSUE`).
 - **Posted expected results continue the numbering** of their issue (learn B679).
