@@ -9,8 +9,9 @@
 #   gate.sh status                            live progress of a running gate (lanes, suites done, failures so far)
 #   gate.sh classify                          print the tier and why, run nothing
 #   gate.sh browser                           every browser spec, when the project has scripts/browser-check.mjs (--all)
+#   gate.sh wide                              the project's wide suites once per release, when TEAM_GATE_WIDE_CMD is set (learn B650-1)
 #   gate.sh all                               DEFAULT for a batch: build lane in parallel with full-jest 1/2 then 2/2,
-#                                             then `browser`; one combined summary, exit 0 only when everything passed.
+#                                             then `browser`, then `wide`; one combined summary, exit 0 only when everything passed.
 #                                             Run it with run_in_background from the orchestrator (no agent needed).
 #
 # Lanes A and B can run at the same time (8 cores). Each prints a compact result: PASS or FAIL + failing items.
@@ -100,7 +101,7 @@ classify() {
 
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): every running mode takes the whole PC. It waits until the
 # jt.sh/heavy.sh slots drain, blocks new ones until it exits, and does so before the rdb lane lock (same lock order).
-case "${1:-}" in jest|full-jest|build|scoped-jest|auto|browser|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
+case "${1:-}" in jest|full-jest|build|scoped-jest|auto|browser|wide|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
 # Jest workers of a gate run: its budget, but never more than the free RAM carries when jest starts (#3462 E2).
 gate_workers() {
   local w="$1" r; r="$(slot_ram_workers)"
@@ -228,6 +229,21 @@ tests/x
   classify)
     need_wt; classify; echo "TIER: $TIER"; echo "REASON: $TIER_WHY"; echo "PKGS: $PKGS"
     ;;
+  wide)
+    # Wide suites once per release (owner 2026-12-06, learn B650-1): the machine key TEAM_GATE_WIDE_CMD is a command the
+    # project runs from the gate worktree's tests folder with lane A's database and Redis in the environment
+    # (TEST_DATABASE_URL, TEST_REDIS_URL, REAL_DB_REQUIRED=1), for example `STOCK_RACE_WIDE=1 npx jest --ci wide-`. `all`
+    # runs it last, after the build lane and the browser specs; no key, no phase. GATE_WIDE_TIMEOUT (default 2700 s).
+    [ -n "${TEAM_GATE_WIDE_CMD:-}" ] || { echo "skip wide suites (TEAM_GATE_WIDE_CMD is not set)"; exit 0; }
+    if [ -z "${GATE_LANE_HELD:-}" ]; then GATE_LANE_HELD=1 RDB_FORCE_LANE=A exec bash "$(dirname "${BASH_SOURCE[0]}")/rdb-lock.sh" bash "${BASH_SOURCE[0]}" "$@"; fi
+    need_wt; cd "$WT/tests" || exit 2
+    if ! (echo > /dev/tcp/127.0.0.1/$TEAM_RDB_A_MYSQL) 2>/dev/null; then echo "FAIL: local test MySQL is not running on 127.0.0.1:$TEAM_RDB_A_MYSQL ($TEAM_RDB_START_DB)"; exit 1; fi
+    if ! team_redis_ok "$TEAM_RDB_A_REDIS"; then echo "FAIL: local test Redis does not answer PING on 127.0.0.1:$TEAM_RDB_A_REDIS ($TEAM_RDB_START_REDIS)"; exit 1; fi
+    export TEST_DATABASE_URL="mysql://root@127.0.0.1:$TEAM_RDB_A_MYSQL/rdbtest_main?allowPublicKeyRetrieval=true" TEST_REDIS_URL="redis://127.0.0.1:$TEAM_RDB_A_REDIS" REAL_DB_REQUIRED=1 APP_ENV=staging
+    warm_template || exit 1
+    if timeout --kill-after=60 "${GATE_WIDE_TIMEOUT:-2700}" bash -c "$TEAM_GATE_WIDE_CMD" >"$OUT/wide.log" 2>&1; then echo "PASS: wide suites"
+    else echo "FAIL: wide suites (log: $OUT/wide.log)"; tail -n 25 "$OUT/wide.log"; exit 1; fi
+    ;;
   warm)
     # Only the template warm-up, on lane A with the gate's database (after a migration merge: run prepare first so the gate
     # worktree holds the new migrations). One normal test slot through rdb-lock.sh, not the whole PC.
@@ -330,8 +346,10 @@ tests/x
     wait "$bpid"
     brc=$(cat "$OUT/lane-build.rc" 2>/dev/null || echo 1)
     bw=0; bash "$0" browser >"$OUT/lane-browser.txt" 2>&1 || bw=1   # learn R256: after the build lane has ended
+    ww=0; bash "$0" wide >"$OUT/lane-wide.txt" 2>&1 || ww=1   # learn B650-1: the project's wide suites, once per release
     echo "== build";    tail -n 25 "$OUT/lane-build.txt"
     echo "== browser";  tail -n 30 "$OUT/lane-browser.txt"
+    echo "== wide";     tail -n 30 "$OUT/lane-wide.txt"
     echo "== jest (full)"; grep -a -E "^(PASS|FAIL)|^(Tests|Test Suites):|^FAIL " "$OUT/lane-jest1.txt" | sort -u | head -20
     echo "== jest 2/2"; grep -a -E "^(PASS|FAIL)|^(Tests|Test Suites):|^FAIL " "$OUT/lane-jest2.txt" | sort -u | head -20
     if [ $j1 -ne 0 ] || [ $j2 -ne 0 ]; then
@@ -341,7 +359,7 @@ tests/x
       echo "Known flake: rate-limit/api-v1-edge-and-parser-select under load: rerun it alone before blaming a branch."
     fi
     secs=$(( $(date +%s) - start ))
-    if [ $j1 -eq 0 ] && [ $j2 -eq 0 ] && [ "$brc" = "0" ] && [ $bw -eq 0 ]; then echo "GATE PASS (${secs}s)"; else echo "GATE FAIL (${secs}s)"; exit 1; fi
+    if [ $j1 -eq 0 ] && [ $j2 -eq 0 ] && [ "$brc" = "0" ] && [ $bw -eq 0 ] && [ $ww -eq 0 ]; then echo "GATE PASS (${secs}s)"; else echo "GATE FAIL (${secs}s)"; exit 1; fi
     ;;
-  *) echo "usage: gate.sh prepare <branch>... | all | jest | build | full-jest <n>/<total> | warm | browser"; exit 2 ;;
+  *) echo "usage: gate.sh prepare <branch>... | all | jest | build | full-jest <n>/<total> | warm | browser | wide"; exit 2 ;;
 esac

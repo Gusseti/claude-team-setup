@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`gate.sh all` runs the project's wide suites last** (owner 2026-12-06, learn B650-1): machine key `TEAM_GATE_WIDE_CMD`; no key, no phase.
 - **The receipt runs the red-first check** (owner 2026-12-06, learn B653-1): a WARN line for a test file with no failing run before its source change; `TEAM_RED_FIRST_MODE` warn, block or off.
 - **The receipt runs the diff guard before any command** (owner 2026-12-06, learn B562-1): a PR-body gap no longer costs a full run.
 - **`check-receipt.sh --with-related`** (owner 2026-12-06, learn R261): the files the related-tests guard names as not in the run are added to the call as commands; three optional machine keys say how to run them.

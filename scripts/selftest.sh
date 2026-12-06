@@ -1087,7 +1087,10 @@ o2="$(STUB_RC=1 gbr)"; r2=$?
 [ "$r1" = 0 ] && echo "$o1" | grep -q '^PASS: browser specs' && echo "$o1" | grep -q 'kept.txt' && [ "$log1" = "args --all clean" ]; ok "gate.sh browser restores modified tracked files and runs the script with --all (learn R256)" $?
 [ "$r2" = 1 ] && echo "$o2" | grep -q '^FAIL: browser specs' && echo "$o2" | grep -q '^args --all'; ok "gate.sh browser fails on a non-zero exit and prints the log (learn R256)" $?
 g="$CLAUDE_HOME/gate/gate.sh"; al="$(sed -n '/^  all)/,/^    ;;/p' "$g")"
-[ "$(echo "$al" | grep -n 'wait "$bpid"' | cut -d: -f1)" -lt "$(echo "$al" | grep -n 'bash "$0" browser' | cut -d: -f1)" ] && echo "$al" | grep -q '\[ $bw -eq 0 \]; then echo "GATE PASS'; ok "gate.sh all runs the browser specs after the build lane and needs them for GATE PASS (learn R256)" $?
+[ "$(echo "$al" | grep -n 'wait "$bpid"' | cut -d: -f1)" -lt "$(echo "$al" | grep -n 'bash "$0" browser' | cut -d: -f1)" ] && echo "$al" | grep -q '\[ $bw -eq 0 \] && \[ $ww -eq 0 \]; then echo "GATE PASS'; ok "gate.sh all runs the browser specs after the build lane and needs them for GATE PASS (learn R256)" $?
+[ "$(echo "$al" | grep -n 'bash "$0" browser' | cut -d: -f1)" -lt "$(echo "$al" | grep -n 'bash "$0" wide' | cut -d: -f1)" ]; ok "gate.sh all runs the wide suites after the browser specs and needs them for GATE PASS (learn B650-1)" $?
+ow="$(cd "$T" && TEAM_SETUP_ENV="$T/none.env" TEAM_REPO="$T/gb" TEAM_WORKTREES_DIR="$T/gb/wts" TEAM_GATE_WORKTREE=g TEAM_RDB_LANES=x TEAM_TMP_DIR="$T/gb/tmp" GATE_EXCL_HELD=1 bash "$CLAUDE_HOME/gate/gate.sh" wide 2>&1)"; rcw=$?
+[ "$rcw" = 0 ] && echo "$ow" | grep -q '^skip wide suites'; ok "gate.sh wide skips a project that names no wide command (learn B650-1)" $?
 
 # learn R260: gate.sh build drops the generated type folders before the type check, never through a linked .next
 gt="$T/gt"; mkdir -p "$gt/bin" "$gt/tmp" "$gt/elsewhere/types" "$gt/wts/g"
