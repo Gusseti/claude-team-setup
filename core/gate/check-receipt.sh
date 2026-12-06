@@ -321,6 +321,9 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   # Exit 3 compared nothing, whatever the guard narrowed to before it gave up (learn B633).
   [ "$rrc" = 3 ] && rlabel="related tests, capped at $rcap, none compared"
   lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
+  # The guard line that names the route walkers it ran goes under the related line, so a reader sees which ran (learn B718, #4059).
+  rwalk="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep '^check-related-tests: route walkers' | head -3)"
+  [ -n "$rwalk" ] && while IFS= read -r wl; do lines="$lines- INFO: ${wl:0:200}"$'\n'; done <<< "$rwalk"
 fi
 # Symbol tests (weekly review 2026-11-30, BIG 2; learn B484, B488): symbol-tests.mjs lists the test files that name a
 # symbol the diff declares or changes (a rule constant, a function, a shared test helper, a changed file's name) and did

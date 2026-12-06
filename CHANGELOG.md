@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The receipt names the route walkers the related-tests guard ran** (learn B718, #4059 E1): the guard line that starts `check-related-tests: route walkers` is printed as an INFO line under the related-tests line.
 - **The jt.sh result-cache key can hash named ignored paths and extra variable patterns** (owner 2026-12-06, learn G37): machine keys `TEAM_JT_CACHE_PATHS` and `TEAM_JT_CACHE_ENV`, off until set.
 - **`gate.sh all` runs the project's wide suites last** (owner 2026-12-06, learn B650-1): machine key `TEAM_GATE_WIDE_CMD`; no key, no phase.
 - **The receipt runs the red-first check** (owner 2026-12-06, learn B653-1): a WARN line for a test file with no failing run before its source change; `TEAM_RED_FIRST_MODE` warn, block or off.

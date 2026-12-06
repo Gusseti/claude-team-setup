@@ -474,6 +474,9 @@ EOF
 jtline="echo 'jt: pass, full log $T/crrun/jest.log (run folder with result.json)'"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 "$jtline")"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 1 test files ran): related 1, ran 1$'; ok "check-receipt adds the related-tests line from the guard, fed with the files jt.sh ran" $?
+printf '%s\n' 'echo "check-related-tests: route walkers run (2 of 2: a.walker, b.walker)"' 'echo "related 1, ran 0"' > "$T/relwalk.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwalk.sh" cr --dry-run 7 'true')"
+echo "$out" | grep -A1 '^- PASS: related tests (guard on this head, 0 test files ran): related 1, ran 0$' | grep -q '^- INFO: check-related-tests: route walkers run (2 of 2: a.walker, b.walker)$'; ok "check-receipt prints the guard's route-walkers line under the related line (learn B718, #4059)" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=warn cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 1): related tests (guard on this head, 0 test files ran)'; ok "check-receipt warns, in warn mode, when a related test did not run" $?
 printf '%s\n' 'echo "capped: 1483 related files over $TEAM_RELATED_TESTS_CAP, checked direct importers and own area"' > "$T/relcap.sh"
