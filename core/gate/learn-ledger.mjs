@@ -9,7 +9,7 @@
 //     appends ONE 13-cell row. A `|` inside a value becomes `/`. Refuses (exit 1) when the id already has a row, and exits 2
 //     when the metrics cannot be read. Prints the row.
 //   node learn-ledger.mjs gap [--days <n>]
-//     Lists the ids of batches, sweeps and reproduce batches that dispatch-ledger.md marks done or blocked in the last
+//     Lists the ids of batches, sweeps and reproduce batches that dispatch-ledger.md marks done, blocked, REPORT or SETTLED in the last
 //     n days (default 7) and that have no row yet, one per line. Exit 1 when one is missing, 0 when none is.
 // Both files are in TEAM_REPORTS_DIR (default <TEAM_REPO>/.claude/reports); LEARN_REPORTS_DIR overrides it.
 import fs from 'node:fs';
@@ -37,13 +37,14 @@ export function ownerWait(text, id) {
   return [min, n];
 }
 
-/** The ids marked done or blocked in dispatch-ledger text since `since` (ms) that have no row in the ledger text. */
+/** The ids marked done or blocked (`B<n> done`, `REPORT B<n>`, `SETTLED B<n>`) in dispatch-ledger text since `since` (ms) that have no row in the ledger text. */
 export function gap(dispatchText, ledgerText, since) {
   const out = [];
   for (const l of dispatchText.split('\n')) {
-    const m = /^(\d{4}-\d\d-\d\d)[T ]\S*\s+([BSR]\d+)\s+(?:done|blocked)\b/i.exec(l);
-    if (!m || Date.parse(`${m[1]}T00:00:00Z`) < since || out.includes(m[2])) continue;
-    if (!hasRow(ledgerText, m[2])) out.push(m[2]);
+    const m = /^(\d{4}-\d\d-\d\d)[T ]\S*\s+(?:(?:REPORT|SETTLED)\s+([BSR]\d+)\b|([BSR]\d+)\s+(?:done|blocked)\b)/i.exec(l);
+    const id = m && (m[2] || m[3]);
+    if (!m || Date.parse(`${m[1]}T00:00:00Z`) < since || out.includes(id)) continue;
+    if (!hasRow(ledgerText, id)) out.push(id);
   }
   return out;
 }

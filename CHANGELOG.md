@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`learn-ledger.mjs gap` reads REPORT and SETTLED lines** (learn B688-2).
 - **Owner answers 2026-12-06: no secret in child-process errors, blocking findings checkable, review-fix behaviour changes named** (learn B683-2, B702-1; `reviewer.md` blocking line).
 - **A correction to a running batch gets its own premise grep** (learn B694-1).
 - **A correction after launch gives shared work to one batch, the other waits** (learn B692-1).
