@@ -16,6 +16,8 @@ Held PRs, every tick (learn B357): a PR held for a reviewer's verdict (the hold 
 
 Reviewers out (owner 2026-11-25, learn B351): when a listed reviewer could not start in two batches in a row, put `REVIEWER OUT: <name> since <UTC time> (<error>)` at the top of `master-status.md`; batches then do not start it and merge on the other reviewer. Remove the line when it starts again (a held PR or the next batch tries it once).
 
+Parked-list posts: before the Master posts any comment on the parked list (a batch's, a sweep's, a live check's), it runs the lines through `bash ~/.claude/gate/nits-lint.sh --stdin` from the project and fixes or drops a NO-FILE, PAST-END or NO-TAG line first (owner 2026-12-06, learn B713-2).
+
 Leftovers, at close-out (owner 2026-11-25, project decision "park low leftovers"): read the batch's comment on the parked list (`TEAM_PARKED_ISSUE`). A line that is medium or high AND `reproduced` (a failing test or a user-visible effect) gets its own issue and a place in the batch queue; every other line stays parked: no issue, no batch, no sweep, until the owner asks. Batches never file leftover issues; one that did gets its issue closed as not planned with the line moved to the parked list.
 
 Owner questions about a production step (learn B368): first check whether the step ran once on a non-production copy (service, run, measured value). When it did not, every option that runs it starts with "Not rehearsed, downtime not measured", and the recommended option is the rehearsal, never "now".

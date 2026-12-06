@@ -9,7 +9,7 @@
 #
 # Run it from inside the project repository, after a fetch. For every unticked checkbox line that is not `moved to #<n>`
 # it prints one line per problem:
-#   NO-TAG    the line has no [reason: other-batch | risky | big] tag (orchestrate.md, "Fix nits in scope first")
+#   NO-TAG    the line has no [reason: other-batch | risky | big | open] tag (orchestrate.md, "Fix nits in scope first")
 #   BIG-SIZE  --stdin only: a [reason: big] tag states no fix size, or at most 30 lines. Write
 #             [reason: big: <n> lines] (over 30) or [reason: big: <n> files] (2 or more); a smaller fix is made in the
 #             PR (learn R248). With --pr or --base, a big line on a file the PR changes needs the line count: <n> files
@@ -65,7 +65,7 @@ while IFS= read -r line; do
   case "$line" in *'moved to #'*) continue ;; esac
   open=$((open+1))
   item="${line#*- \[ \] }"; short="${item:0:110}"
-  printf '%s\n' "$item" | grep -qE '\[reason: *(other-batch|risky|big)[^]]*\]' || { echo "NO-TAG    $short"; bad=1; }
+  printf '%s\n' "$item" | grep -qE '\[reason: *(other-batch|risky|big|open)[^]]*\]' || { echo "NO-TAG    $short"; bad=1; }
   if printf '%s\n' "$item" | grep -qE '\[reason: *risky'; then
     rtag="$(printf '%s\n' "$item" | grep -oE '\[reason: *risky[^]]*\]' | head -1)"
     if ! printf '%s\n' "$rtag" | grep -qiE 'stock|auth|tenant|migration'; then echo "RISKY     $short"; bad=1

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Fourth hand-over reason `open`, and the Master lints its parked-list posts** (learn B713-1, B713-2).
 - **Owner answers 2026-12-06: personal-data E lines decided before launch, owner questions only in the Owner line** (learn B710-1, B712-2).
 - **One OWNER-ASK line per batch a decisions-issue box holds** (learn B705-1).
 - **`learn-ledger.mjs gap` reads REPORT and SETTLED lines** (learn B688-2).

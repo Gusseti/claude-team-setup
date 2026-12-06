@@ -391,6 +391,7 @@ nl() { ( cd "$R" && unset TEAM_SETUP_ENV && NITS_LINT_REF=HEAD bash "$CLAUDE_HOM
 out="$(printf '%s\n' '- [ ] `README.md:3` - fine [reason: big: 60 lines]' '- [ ] README.md:999999 - past the end [reason: risky: auth]' '- [ ] `nope/missing.ts:4` - gone [reason: other-batch]' '- [ ] README.md:5 - no tag' '- [x] README.md:1 - ticked' '- [ ] old - moved to #12' '- [ ] no path at all [reason: big: 60 lines]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^NO-TAG ')" = 1 ] && [ "$(echo "$out" | grep -c '^NO-FILE ')" = 1 ] && [ "$(echo "$out" | grep -c '^PAST-END ')" = 1 ]; ok "nits-lint flags a missing tag, a missing file and a line past the end, and nothing else" $?
 printf '%s\n' '- [ ] `README.md:3` - fine [reason: big: 60 lines]' | nl >/dev/null; ok "nits-lint exits 0 on clean open lines" $?
+printf '%s\n' '- [ ] `README.md:3` - a low live-check line, no open PR touches it [reason: open]' | nl >/dev/null; ok "nits-lint accepts the open reason tag (learn B713-1)" $?
 out="$(printf '%s\n' '- [ ] `README.md:3` - x [reason: risky: auth]' '- [ ] `install.sh:3` - x [reason: risky]' '- [ ] `install.sh:3` - x [reason: risky: stock]' | nl)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^RISKY ')" = 2 ] && ! echo "$out" | grep -q 'stock'; ok "nits-lint lists a bare risky tag and a risky tag on a Markdown line (learn R171)" $?
 # 8b2 nits-lint.sh --pr / --base (learn R192, #3335): a line on a file the PR changes goes back to the batch
