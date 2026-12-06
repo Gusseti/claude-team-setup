@@ -448,6 +448,18 @@ out="$(TEAM_DIFF_GUARDS=block crd 'touch ran.txt')"; rc=$?
 out="$(TEAM_DIFF_GUARDS=warn crd)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): diff guards'; ok "check-receipt with TEAM_DIFF_GUARDS=warn reports a diff guard finding and still passes" $?
 rm -rf "$T/crd"
+# learn B653-1: the receipt runs the red-first check on the test files of the branch
+crrg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crr" "$@"; }
+mkdir -p "$T/crr/tests"; crrg init -q -b main; printf 'export const a = 1;\n' > "$T/crr/a.ts"; crrg add a.ts; crrg commit -q -m base; crrg update-ref refs/remotes/origin/main HEAD
+printf 'export const a = 2;\n' > "$T/crr/a.ts"; printf 'it("a", () => 1);\n' > "$T/crr/tests/a.test.ts"; crrg add -A; crrg commit -q -m "source and test together"; crrh="$(crrg rev-parse HEAD)"
+crr() { ( cd "$T/crr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main FAKE_PR_HEAD="$crrh" FAKE_GH_OUT="$T/crr.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'true' 2>/dev/null ); }
+out="$(crr)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): red-first check: no failing run before the source change of tests/a.test.ts'; ok "check-receipt warns when a test file has no failing run before its source change (learn B653-1)" $?
+out="$(TEAM_RED_FIRST_MODE=block crr)"; rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 1): red-first check'; ok "check-receipt TEAM_RED_FIRST_MODE=block fails the receipt on NO-RED (learn B653-1)" $?
+out="$(TEAM_RED_FIRST_MODE=off crr)"; rc=$?
+[ "$rc" = 0 ] && ! echo "$out" | grep -q 'red-first'; ok "check-receipt TEAM_RED_FIRST_MODE=off adds no red-first line (learn B653-1)" $?
+rm -rf "$T/crr"
 FAKE_PR_HEAD="0000000000000000000000000000000000000000" cr 7 'touch ran.txt' >/dev/null; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/cr/ran.txt" ] && [ ! -e "$T/cr.posted" ]; ok "check-receipt refuses, and runs nothing, when HEAD is not the PR head" $?
 echo two > "$T/cr/a.txt"; FAKE_PR_HEAD="$crh" cr 7 'touch ran.txt' >/dev/null; rc=$?

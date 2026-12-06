@@ -61,6 +61,8 @@
 # --with-related (owner 2026-12-06, learn R261): adds the related test files the guard names as not in the run to this call as
 # extra commands; see the block after `cmds=("$@")` below for the three optional machine keys TEAM_RELATED_RUN_CMD,
 # TEAM_RELATED_RUN_DIR and TEAM_RELATED_RDB_PATTERN. Needs TEAM_RELATED_TESTS_CMD.
+# Red-first (owner 2026-12-06, learn B653-1): after the commands pass, `jt-runlog.mjs check` runs over the test files the branch adds or
+# changes and adds one line; NO-RED is a WARN by default (TEAM_RED_FIRST_MODE: warn, block or off; see the block below).
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
@@ -270,6 +272,24 @@ if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
 fi
 if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
+# Red-first line (owner 2026-12-06, learn B653-1; learn R182): `jt-runlog.mjs check` over the test files the branch adds or
+# changes. A file with no failing run logged before the source change of its commit (NO-RED) is reported; the written
+# step in orchestrate.md was easy to skip. Machine key TEAM_RED_FIRST_MODE: `warn` (the default: a WARN line, the receipt
+# passes; the check is per file and a mixed commit can give a false NO-RED), `block` or `off`. Not on a delta check.
+fmode="${TEAM_RED_FIRST_MODE:-warn}"
+if [ "$fmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
+  fbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"
+  mapfile -t ftests < <([ -n "$fbase" ] && git diff --name-only --diff-filter=AM "$fbase" HEAD 2>/dev/null | grep -E '\.(test|spec|pw)\.')
+  if [ "${#ftests[@]}" -gt 0 ]; then
+    fj="$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs"; command -v cygpath >/dev/null 2>&1 && fj="$(cygpath -w "$fj")"
+    fout="$(node "$fj" check "${ftests[@]}" 2>&1)"; frc=$?
+    printf '%s\n' "$fout" >&2
+    fnored="$(printf '%s\n' "$fout" | sed -n 's/^NO-RED  *\([^:]*\):.*$/\1/p' | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+    if [ "$frc" = 0 ]; then fres="PASS"; elif [ "$fmode" = block ]; then fres="FAIL (exit $frc)"; failed=1; else fres="WARN (exit $frc)"; fi
+    if [ "$frc" = 0 ]; then lines="$lines- $fres: red-first check (${#ftests[@]} test files)"$'\n'
+    else lines="$lines- $fres: red-first check: no failing run before the source change of ${fnored:-a test file}"$'\n'; fi
+  fi
+fi
 # ran_files: the test files of every jt.sh run the commands made, from the result.json of each run.
 ran_files() {
   printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do

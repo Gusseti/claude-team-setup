@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The receipt runs the red-first check** (owner 2026-12-06, learn B653-1): a WARN line for a test file with no failing run before its source change; `TEAM_RED_FIRST_MODE` warn, block or off.
 - **The receipt runs the diff guard before any command** (owner 2026-12-06, learn B562-1): a PR-body gap no longer costs a full run.
 - **`check-receipt.sh --with-related`** (owner 2026-12-06, learn R261): the files the related-tests guard names as not in the run are added to the call as commands; three optional machine keys say how to run them.
 - **issue-lint warns on a path or identifier the branch does not have** (owner 2026-12-06, learn B554-2): `NO-PATH` and `NO-SYMBOL`, warn mode, skipped on a line that says new or create.
