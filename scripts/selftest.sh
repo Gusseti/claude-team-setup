@@ -622,6 +622,11 @@ out="$(printf '%s' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc1=$?
 out2="$(printf '%sPremise: git grep bound origin/main -> 0 hits\n' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc2=$?
 out3="$(printf '%sPremise:\n' "$ilp" | TEAM_ISSUE_LINT=block il --stdin)"; rc3=$?
 [ "$rc1" = 1 ] && [ "$out" = NO-PREMISE ] && [ "$rc2" = 0 ] && [ -z "$out2" ] && [ "$rc3" = 1 ] && [ "$out3" = NO-PREMISE ]; ok "issue-lint --stdin asks a body that cites an older line for its Premise line (learn R240)" $?
+# learn B554-2: a backticked path or identifier that is not on the integration branch is named
+mkdir -p "$T/ilgit/src" && ( cd "$T/ilgit" && git init -q . && printf 'export const FooBarBaz = 1;\n' > src/a.ts && git add -A && git -c user.email=t@t -c user.name=t commit -q -m c )
+ilg=$'## Goal\nx\n## Expected results\nE1. `src/a.ts:3` and `src/gone.ts` and `FooBarBaz` and `GoneThingHere` -> ok\nE2. creates `src/fresh.ts` and `BrandNewThing` -> ok\n'
+out="$(cd "$T/ilgit" && printf '%s' "$ilg" | ISSUE_LINT_REF=HEAD PATH="$T/il/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_ISSUE_LINT=block bash "$CLAUDE_HOME/gate/issue-lint.sh" --stdin 2>/dev/null)"; rc=$?
+[ "$rc" = 1 ] && [ "$out" = $'NO-PATH src/gone.ts\nNO-SYMBOL GoneThingHere' ]; ok "issue-lint names a backticked path and identifier that are not on the branch, and skips a line that creates them (learn B554-2)" $?
 out="$(il 1 2 3)"; rc=$?
 [ "$rc" = 0 ] && [ "$out" = $'PASS #1\nWARN #2: NO-GOAL, NO-RESULTS\nWAIVED #3: epic, the sub-issues carry the work' ] && [ "$(wc -l < "$T/il/rep/issue-lint.log" | tr -d ' ')" = 3 ]; ok "issue-lint in warn mode: PASS, WARN and WAIVED, exit 0, one log line each" $?
 TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/null; rc2=$?; il 404 >/dev/null; rc3=$?

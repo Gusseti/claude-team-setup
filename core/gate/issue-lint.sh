@@ -21,6 +21,11 @@
 #   TEMPLATE    a placeholder of --template is still in the body
 #   NO-PREMISE  --stdin only: the body cites a parked line, a nit, a weekly review or a learn row, and has no line
 #               "Premise: <command on origin/<integration branch>> -> <what it showed>" (learn R240)
+#   NO-PATH     a backticked file path of the body (with or without :line) is not in the tree of origin/<integration branch>
+#   NO-SYMBOL   a backticked identifier (camelCase, snake_case, Name.member, name()) of 8 or more characters is found
+#               nowhere on that branch (git grep -w). Both skip a line that says new, create, add, rename or introduce
+#               (the file or name may be what the issue builds) and run only inside a git repository that has the ref
+#               (ISSUE_LINT_REF overrides it); at most 12 tokens are checked and 6 problems printed (owner 2026-12-06, learn B554-2)
 # Mode: the machine key TEAM_ISSUE_LINT (or the environment): `warn` (the default: problems are printed, exit 0),
 # `block` (exit 1 on a problem) or `off`. Every answer is one line (`PASS`, `WAIVED`, `WARN` or `REFUSE`) in
 # issue-lint.log in the reports folder; --stdin is not logged.
@@ -84,6 +89,44 @@ lint_body() {
   return "$bad"
 }
 
+# ref_problems: one body on stdin; prints NO-PATH or NO-SYMBOL lines (learn B554-2). Read-only, never an error.
+ref_problems() {
+  local ref="${ISSUE_LINT_REF:-origin/$TEAM_INTEGRATION_BRANCH}" tree="" tok p part sym checked=0 shown=0 line
+  local pathre='^[][A-Za-z0-9_.@()-]+(/[][A-Za-z0-9_.@()-]+)+\.[A-Za-z0-9]{1,6}(:[0-9]+(-[0-9]+)?)?$'
+  local symre='^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?(\(\))?$'
+  git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || return 0
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    printf '%s\n' "$line" | grep -qiE '\b(new|creates?|created|adds?|added|renames?|renamed|introduc(e|es|ed))\b' && continue
+    while IFS= read -r tok; do
+      if [ "$checked" -ge 12 ] || [ "$shown" -ge 6 ]; then return 0; fi
+      tok="${tok#\`}"; tok="${tok%\`}"
+      if [[ "$tok" =~ $pathre ]]; then
+        p="${tok%%:*}"; checked=$((checked + 1))
+        [ -n "$tree" ] || tree="$(git ls-tree -r --name-only "$ref" 2>/dev/null)"
+        printf '%s\n' "$tree" | grep -qxF -- "$p" || { echo "NO-PATH $p"; shown=$((shown + 1)); }
+      elif [[ "$tok" =~ $symre ]]; then
+        sym="${tok%()}"; [ "${#sym}" -ge 8 ] || continue
+        [[ "$sym" =~ [a-z][A-Z] || "$sym" =~ [A-Za-z]_[A-Za-z] ]] || continue
+        checked=$((checked + 1))
+        for part in ${sym//./ }; do
+          [ "${#part}" -ge 4 ] || continue
+          git grep -qwF -e "$part" "$ref" -- . >/dev/null 2>&1 || { echo "NO-SYMBOL $sym"; shown=$((shown + 1)); break; }
+        done
+      fi
+    done < <(printf '%s\n' "$line" | grep -oE '`[^`]+`')
+  done
+  return 0
+}
+# add_ref_problems: appends the ref_problems of $body to $out and sets rc=1 (not for a waived issue)
+add_ref_problems() {
+  case "$out" in WAIVED*) return 0 ;; esac
+  local extra; extra="$(printf '%s\n' "$body" | ref_problems)"
+  [ -n "$extra" ] || return 0
+  out="${out:+$out
+}$extra"; rc=1
+}
+
 if [ "${1:-}" = "--stdin" ]; then
   body="$(cat)"
   out="$(printf '%s\n' "$body" | lint_body)"; rc=$?
@@ -95,6 +138,7 @@ if [ "${1:-}" = "--stdin" ]; then
 }NO-PREMISE"; rc=1
     fi ;;
   esac
+  add_ref_problems
   [ -n "$out" ] && printf '%s\n' "$out"
   [ "$rc" = 0 ] && exit 0
   echo "issue-lint: fix the lines above before the issue is filed (the sections: issue-lint.sh --template)" >&2
@@ -113,6 +157,7 @@ for n in "$@"; do
   body="$(gh issue view "$n" --repo "$TEAM_GH_REPO" --json body --jq .body)" \
     || { echo "issue-lint: could not read issue $n of $TEAM_GH_REPO" >&2; exit 2; }
   out="$(printf '%s\n' "$body" | lint_body)"; rc=$?
+  add_ref_problems
   one="$(printf '%s' "$out" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
   if [ "$rc" = 0 ]; then
     case "$out" in WAIVED*) note "WAIVED #$n: ${out#WAIVED }" ;; *) note "PASS #$n" ;; esac
