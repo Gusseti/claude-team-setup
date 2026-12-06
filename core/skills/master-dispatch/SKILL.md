@@ -9,7 +9,7 @@ The Master Thread is the user's console. For big work it never builds and never 
 
 **Project values.** What this skill leaves open comes from the project's `.claude/team-setup.env` (`TEAM_*` keys): the nits issue is `TEAM_NITS_ISSUE`, the parked list `TEAM_PARKED_ISSUE`, the claim label `TEAM_CLAIM_LABEL`, the repository `TEAM_GH_REPO`; `staging` is `TEAM_INTEGRATION_BRANCH`.
 
-**Project rules.** Read `.claude/team/orchestrate.md` in the project if it exists: its rules add to this skill and, where they conflict, win. Without it the generic rules here apply. A project that has `.claude/team-setup.env` but no `.claude/team/` folder (or the reverse) is half set up: stop and report it.
+**Project rules.** Read `.claude/team/orchestrate.md` in the project if it exists: its rules add to this skill and, where they conflict, win. A project that has `.claude/team-setup.env` but no `.claude/team/` folder (or the reverse) is half set up: stop and report it.
 
 ## Thread or inline
 
@@ -19,7 +19,7 @@ The Master Thread is the user's console. For big work it never builds and never 
 
 ## Load cap (owner rule 2026-11-20)
 
-At most 6 threads at once: 4 `Batch` threads and 2 `Sweep` threads (owner 2026-11-20: "6 threads at all times"; keep all 6 busy when ready work exists). Pick batch issues newest first by this order: staging reds, then `type: bug` newest first, then other issues. Launch nothing while 4 batch threads run; a fifth batch waits in "Next up". Exception: a staging-red fix batch starts at once, one thread above the cap; nothing else goes above it (owner 2026-11-29). Two running batches must not touch the same area (same service folder, page or test folder); queue the second if they would. Children of one epic are one batch, or the later siblings wait for it (learn B189: #2807 and #2808 ran beside B188 in src/services).
+At most 6 threads at once: 4 `Batch` threads and 2 `Sweep` threads (owner 2026-11-20: "6 threads at all times"; keep all 6 busy when ready work exists). Pick batch issues newest first by this order: staging reds, then `type: bug` newest first, then other issues. Launch nothing while 4 batch threads run; a fifth batch waits in "Next up". Exception: a staging-red fix batch starts at once, one thread above the cap; nothing else goes above it (owner 2026-11-29). Two running batches must not touch the same area (same service folder, page or test folder); queue the second if they would. Children of one epic are one batch, or the later siblings wait for it (learn B189).
 
 ## Severity and model
 

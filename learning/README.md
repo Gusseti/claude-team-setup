@@ -55,6 +55,8 @@ Any other row is a weekly row: the setup thread writes `Weekly: <the question, w
 7. Tell the Master the tested commit and what changes for batches. The Master installs it at the next quiet moment (no batch or sweep thread running, no test-queue slot held, no run waiting): `bash install.sh --apply`, then `bash install.sh --check` prints `0 file(s) differ`. The installer refuses while a slot is held or a freeze is on; never `--force` without the owner's word.
 
 The owner sees every applied row afterwards: the commit, the CHANGELOG line and the weekly review, which lists the rows applied since the week before. An applied row the owner does not want is reverted by a commit `learn(<id>): revert ...` and moves to the "Rejected" section of `learning/applied.md` with the date and the reason, as does a weekly row the owner rejects.
+
+Compaction of 2026-12-06 (owner order, Master): the commit that shortened `orchestrate.md`, `SKILL.md` and `builder-self-check.md` cut the story after the id of nine learn tags (S19, B278, B525, B508, B513, B518, B516, B532 and B189), so `git log -S '(learn <id>)'` dates those tags to the compaction commit. Their real age is the commit that first added the id (search `git log -S '<id>'`).
 ## The weekly review
 
 The weekly review (`learn.md`, "Weekly review") reads both lists: the open SETUP rows, the open PROJECT rules and the guard issues filed since the week before. It lists the rows applied since the week before and what is still open, oldest first, and puts every `Weekly:` row and question to the owner, each with its recommended answer, next to at most three BIG choices. The owner's answers go to the setup thread, which applies or rejects those rows.
