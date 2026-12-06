@@ -440,9 +440,11 @@ rm -f "$T/cr.posted"; out="$(FAKE_PR_HEAD="$crh" cr 7 'true' 'exit 3')"; rc=$?
 crdg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crd" "$@"; }
 mkdir -p "$T/crd"; crdg init -q -b main; printf 'export const a = 1;\n' > "$T/crd/a.ts"; crdg add a.ts; crdg commit -q -m base; crdg update-ref refs/remotes/origin/main HEAD
 printf 'export const a = b as unknown as number;\n' > "$T/crd/a.ts"; crdg commit -q -am shortcut; crdh="$(crdg rev-parse HEAD)"
-crd() { ( cd "$T/crd" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main FAKE_PR_HEAD="$crdh" FAKE_GH_OUT="$T/crd.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 'true' 2>/dev/null ); }
+crd() { ( cd "$T/crd" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main FAKE_PR_HEAD="$crdh" FAKE_GH_OUT="$T/crd.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" --dry-run 7 "${1:-true}" 2>/dev/null ); }
 out="$(TEAM_DIFF_GUARDS=block crd)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 1): diff guards (test weakening, shortcuts): diff-guard: FAIL, 1 finding' && echo "$out" | grep -q '^  - SHORTCUT a.ts:1: `as unknown as`'; ok "check-receipt fails the receipt on a diff guard finding and lists it" $?
+out="$(TEAM_DIFF_GUARDS=block crd 'touch ran.txt')"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/crd/ran.txt" ] && echo "$out" | grep -q '^- FAIL (exit 1): diff guards'; ok "check-receipt runs the diff guard before any command: a finding ends the call with no command run (learn B562-1)" $?
 out="$(TEAM_DIFF_GUARDS=warn crd)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- WARN (exit 1): diff guards'; ok "check-receipt with TEAM_DIFF_GUARDS=warn reports a diff guard finding and still passes" $?
 rm -rf "$T/crd"

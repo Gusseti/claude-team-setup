@@ -35,7 +35,7 @@
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
 # hooks/merge-guard.js looks for that line. A failed command posts nothing. A check that changes a tracked file or
 # moves HEAD gets no receipt either.
-# Diff guards (owner decisions 2026-11-29): after the commands pass, diff-guard.mjs reads the diff of HEAD against
+# Diff guards (owner decisions 2026-11-29; since owner 2026-12-06 they run BEFORE any command, learn B562-1: a finding in block mode ends the call with no command run): diff-guard.mjs reads the diff of HEAD against
 # origin/<TEAM_INTEGRATION_BRANCH> and the PR body (test weakening and shortcuts on added lines; see its head) and adds
 # one line. Machine key TEAM_DIFF_GUARDS: block (the default: a finding fails the receipt), warn (a WARN line) or off.
 # Related tests (learn R148, B365): when the machine key TEAM_RELATED_TESTS_CMD names the project's related-tests guard
@@ -80,6 +80,29 @@ if dirty; then echo "check-receipt: refused: tracked files are modified; commit 
 prhead="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json headRefOid -q .headRefOid)" || { echo "check-receipt: refused: could not read PR #$pr of $TEAM_GH_REPO" >&2; exit 2; }
 if [ "$prhead" != "$head" ]; then
   echo "check-receipt: refused: HEAD ${head:0:9} is not the head of PR #$pr (${prhead:0:9}); push or pull first" >&2; exit 2
+fi
+
+# Diff guard first (owner 2026-12-06, learn B562-1): it reads only the diff and the PR body, so a gap in the PR body (a raised
+# test timeout the body does not name, a shortcut with no reason) ends the call before any command runs; it used to fail
+# only after the full jest run (B562: 4 reruns, B672 and B680 too). Its line is added to the receipt after the commands.
+dmode="${TEAM_DIFF_GUARDS:-block}"; dgline=""; dgextra=""
+if [ "$dmode" != off ]; then
+  dgb="$(mktemp)"
+  if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$dgb" 2>/dev/null; then
+    dg="$(dirname "${BASH_SOURCE[0]}")/diff-guard.mjs"; dgf="$dgb"
+    command -v cygpath >/dev/null 2>&1 && { dg="$(cygpath -w "$dg")"; dgf="$(cygpath -w "$dgb")"; }
+    dout="$(node "$dg" --body-file "$dgf" 2>&1)"; drc=$?
+  else dout="diff-guard: could not read the body of PR #$pr"; drc=2; fi
+  rm -f "$dgb"
+  printf '%s\n' "$dout" >&2
+  dsum="$(printf '%s\n' "$dout" | grep -v '^[[:space:]]*$' | tail -1)"
+  dfail=""
+  if [ "$drc" = 0 ]; then dres="PASS"; elif [ "$dmode" = warn ]; then dres="WARN (exit $drc)"; else dres="FAIL (exit $drc)"; dfail=1; fi
+  dgline="- $dres: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
+  [ "$drc" = 0 ] || dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
+  if [ -n "$dfail" ]; then
+    printf 'Check: FAIL (head %s), nothing posted (the diff guard failed before any command ran)\n%s%s' "$head" "$dgline" "$dgextra"; exit 1
+  fi
 fi
 
 run="$(mktemp -d)"
@@ -246,21 +269,7 @@ done
 if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
 fi
-dmode="${TEAM_DIFF_GUARDS:-block}"
-if [ "$dmode" != off ] && [ -z "$failed" ]; then
-  dgb="$(mktemp)"
-  if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$dgb" 2>/dev/null; then
-    dg="$(dirname "${BASH_SOURCE[0]}")/diff-guard.mjs"; dgf="$dgb"
-    command -v cygpath >/dev/null 2>&1 && { dg="$(cygpath -w "$dg")"; dgf="$(cygpath -w "$dgb")"; }
-    dout="$(node "$dg" --body-file "$dgf" 2>&1)"; drc=$?
-  else dout="diff-guard: could not read the body of PR #$pr"; drc=2; fi
-  rm -f "$dgb"
-  printf '%s\n' "$dout" >&2
-  dsum="$(printf '%s\n' "$dout" | grep -v '^[[:space:]]*$' | tail -1)"
-  if [ "$drc" = 0 ]; then res="PASS"; elif [ "$dmode" = warn ]; then res="WARN (exit $drc)"; else res="FAIL (exit $drc)"; failed=1; fi
-  lines="$lines- $res: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
-  [ "$drc" = 0 ] || lines="$lines$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
-fi
+if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
 # ran_files: the test files of every jt.sh run the commands made, from the result.json of each run.
 ran_files() {
   printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
