@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
@@ -58,15 +58,18 @@
 # full check runs once, on the head that merges.
 # No totals (learn R169): a jt.sh command that exits 0 but prints no jest "Tests:" line with at least 1 test is a
 # FAIL ("no jest totals"): B393 got a PASS receipt whose test line held only "jt: --maxWorkers=1".
+# --with-related (owner 2026-12-06, learn R261): adds the related test files the guard names as not in the run to this call as
+# extra commands; see the block after `cmds=("$@")` below for the three optional machine keys TEAM_RELATED_RUN_CMD,
+# TEAM_RELATED_RUN_DIR and TEAM_RELATED_RDB_PATTERN. Needs TEAM_RELATED_TESTS_CMD.
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-dry=""; delta=""; serial=""
-while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""; withrel=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -157,6 +160,31 @@ rdb_quiet() {
       process.exit(q ? 0 : 1) } catch (e) { process.exit(1) } })' "${TEAM_RDB_SPLIT_RAM_GB:-8}"
 }
 cmds=("$@")
+# --with-related (owner 2026-12-06, learn R261): the related-tests guard is run first with an empty run list, and the test
+# files it names as "not in the run" are added to this call as extra commands (one `--files-from` run, and a second one
+# with --rdb for the files that match TEAM_RELATED_RDB_PATTERN). TEAM_RELATED_RUN_DIR is the folder the run starts in
+# (default the top of the worktree; a path the guard prints under it loses that prefix), TEAM_RELATED_RUN_CMD the
+# command that takes `--files-from <file>` (default jt.sh of this folder). A capped guard (exit 3) lists nothing.
+if [ -n "$withrel" ]; then
+  [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
+  gd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
+  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$wl" 2>&1)"
+  wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
+  printf '%s\n' "$wout" | sed 's/\x1b\[[0-9;]*m//g' \
+    | awk -v pre="$wpre" '/^RELATED TESTS .*not in the run/ { on = 1; next } on && /^  [^ ]/ { sub(/^  /, ""); sub(/  \(.*$/, ""); if (pre != "" && index($0, pre) == 1) $0 = substr($0, length(pre) + 1); print; next } { on = 0 }' \
+    | sort -u > "$run/related.txt"
+  if [ -n "${TEAM_RELATED_RDB_PATTERN:-}" ]; then
+    grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" > "$run/related-rdb.txt"; grep -vE "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" > "$run/related-plain.txt"
+  else cp "$run/related.txt" "$run/related-plain.txt"; : > "$run/related-rdb.txt"; fi
+  wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gd/jt.sh\"}"; nrel=0
+  for wk in plain rdb; do
+    wf="$run/related-$wk.txt"; wn="$(grep -c . "$wf")"; [ "$wn" -gt 0 ] || continue
+    wflag=""; [ "$wk" = rdb ] && wflag=" --rdb"
+    cmds+=("cd \"$wdir\" && $wrun$wflag --files-from \"$wf\""); nrel=$((nrel + wn))
+  done
+  echo "check-receipt: --with-related: $nrel related test file(s) not in the call added as commands" >&2
+fi
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
 # --rdb), then the real-DB set (every jt.sh --rdb command), which starts only when the whole first phase passed.
 cheap=(); rdb=()

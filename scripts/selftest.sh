@@ -467,6 +467,21 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CAP=lots TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"
 echo "$out" | grep -q '^- PASS: related tests, capped at 300 (' && ! echo "$out" | grep -q 'lots'; ok "check-receipt counts a cap that is no positive integer as 300 (learn B654)" $?
+# learn R261: --with-related adds the files the guard names as not in the run
+mkdir -p "$T/cr/tests"
+cat > "$T/relwith.sh" <<'EOF'
+while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done
+if grep -q "a.test.ts" "$list"; then echo "check-related-tests: all 2 related test file(s) were run"; exit 0; fi
+echo "related set: 2"; printf 'RELATED TESTS not in the run (2 of 2):\n  tests/a.test.ts  (reads x as text)\n  tests/b.real.test.ts\nTip: add them\n' >&2; exit 1
+EOF
+cat > "$T/relrun.sh" <<'EOF'
+while [ "$#" -gt 0 ]; do case "$1" in --files-from) f="$2" ;; --rdb) r=rdb ;; esac; shift; done
+echo "Tests: ${r:-plain} $(tr '\n' ' ' < "$f")1 total"
+EOF
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith.sh" TEAM_RELATED_RUN_CMD="bash $T/relrun.sh" TEAM_RELATED_RUN_DIR=tests TEAM_RELATED_RDB_PATTERN='\.real\.' TEAM_RELATED_TESTS_MODE=warn cr --with-related --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb b.real.test.ts 1 total'; ok "check-receipt --with-related adds the related files the guard lists, real-DB ones with --rdb, under the run folder (learn R261)" $?
+FAKE_PR_HEAD="$crh" cr --with-related --dry-run 7 'true' >/dev/null; rc=$?
+[ "$rc" = 2 ]; ok "check-receipt --with-related is refused without TEAM_RELATED_TESTS_CMD (learn R261)" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 # learn R263: the project's core-paths line is part of the receipt and never blocks it

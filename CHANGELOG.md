@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`check-receipt.sh --with-related`** (owner 2026-12-06, learn R261): the files the related-tests guard names as not in the run are added to the call as commands; three optional machine keys say how to run them.
 - **issue-lint warns on a path or identifier the branch does not have** (owner 2026-12-06, learn B554-2): `NO-PATH` and `NO-SYMBOL`, warn mode, skipped on a line that says new or create.
 - **Weekly review answers 2026-12-06 (#4082, #4011)** (learn B557, B579-2, B587-1, B589-1, B589-2, B591-1, B594-1, B594-2, B596-1, B630-2, B635-1, B639-1, B639-2, B645-1, B648-2, B649-1, B652-2, B656-1, B659-1, B662-2, B673-2, B681-2, B688-1, B553-2, B556, B554-1, B580-1): caps raised to 45056 (`orchestrate.md`), 20480 (`SKILL.md`) and 16384 (`builder-self-check.md`); the rules above land in `briefs.md`, `ticks.md`, `nit-triage.md`, `SKILL.md`, `orchestrate.md`, the house rules, `reviewer.md` and the self-check; eleven rows closed with no change. Script rows (R261, B562-1, B653-1, B650-1, G37, B554-2) stay open with the owner's yes.
 - **Compaction of the three capped rule files** (owner order 2026-12-06): 943 bytes of incident stories behind learn tags, one implied sentence and four restatements of house rules (now pointers) cut from `orchestrate.md`, `SKILL.md` and `builder-self-check.md`; every rule stays.
