@@ -111,6 +111,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |
 | `TEAM_PARKED_ISSUE` | project | the parked list: leftovers that are not medium-or-higher AND reproduced go here as one line each, with no issue or batch until the owner asks (no script reads it) | none (the nits issue is used) |
+| `TEAM_OWNER_DECISIONS_ISSUE` | project | the decisions issue: every question only the owner can answer is logged there (no script reads it; the Master reads the project file) | none (asked in chat) |
 | `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | none: required by `backlog.sh`, `console.sh`, `issue-ledger.sh` (a wrong label would show claimed issues as free) |
 | `TEAM_CLAIM_LABEL_CLOUD` | project | the same for cloud agents (the Master leaves those issues alone) | none: required by `backlog.sh`, `console.sh` |
 | `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |

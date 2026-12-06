@@ -23,3 +23,11 @@ Owner questions about a production step (learn B368): first check whether the st
 A red whose right behaviour is unclear (learn B370): when neither the issue nor an owner rule says what the right result is, launch a diagnose-only batch first (a pinned failing test plus one owner question with options); the fix batch starts after the answer. A red with a clear cause gets its fix batch at once.
 
 Claim labels, at close-out (learn B364): read the claim label on every issue the batch's merge closed and remove one that stayed (`gh issue edit <n> --remove-label <label>`).
+
+## Owner questions (owner rule 2026-12-06)
+
+- Every question or approval only the owner can give goes, in the same turn, on the project's decisions issue (`TEAM_OWNER_DECISIONS_ISSUE` in `.claude/team-setup.env`; none set: ask in chat) as an unticked box under "Open": the issue or PR, the options with what each means, and a recommendation only when evidence supports one. A longer one goes in a comment. The chat points to the issue.
+- A question that blocks a running batch is also asked with `AskUserQuestion` (one per decision, at most 4 per call, urgent first).
+- A question from another thread, the setup thread included, reaches the Master as its report and goes on the same issue.
+- Every tick: read the issue for answers. Pass each to the waiting thread, log it, and move its box to "Answered" with the date.
+- Agents may write there with the owner's own account, so a tick or a comment does not prove who wrote it: production, `main`, a release and a delete need the owner's own message in a chat.

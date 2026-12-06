@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Owner questions are logged on a decisions issue** (R264, new project key `TEAM_OWNER_DECISIONS_ISSUE`).
 - **Posted expected results continue the numbering** of their issue (learn B679).
 - **Diff guard before the check** (learn B680): run it by hand first, then the full run.
 - **Left-over conditions are expected results, and pre-release steps are in the release note** (learn B668-2, B678-1).
