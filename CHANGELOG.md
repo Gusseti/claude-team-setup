@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A correction after launch gives shared work to one batch, the other waits** (learn B692-1).
 - **Owner questions are logged on a decisions issue** (R264, new project key `TEAM_OWNER_DECISIONS_ISSUE`).
 - **Posted expected results continue the numbering** of their issue (learn B679).
 - **Diff guard before the check** (learn B680): run it by hand first, then the full run.
