@@ -662,3 +662,17 @@ Rule changes applied on 2026-11-24 (owner: apply the pending proposals; they are
 | R3-2 | R3 | A leak-fix brief runs the field grep across all read models before the batch launches. | 2026-11-30 | Setup thread: covered by R224 (the fix greps the leaked field through every read model of the same audience and lists each hit); R3-1 (a reachable mark per grep hit) was folded into R223 instead. |
 | B507-1 | B507 | A scope cut that changes production-data reads or deletes needs an owner question before the Master logs it as a decision. | 2026-11-30 | Setup thread: the cut in question (decision 285) only deferred the removal of a read path that is safe to keep; it started no production action, and the production export and delete each still need their own owner OK. The overnight decision rule (decision 271) covers it. |
 | B514-1 | B514 | The brief generator checks each "Not yours" line against merged PRs at brief time. | 2026-11-30 | Setup thread: the stale line named a batch that had already merged, so it only kept B514 off files that were free; it did no harm. The real risk, a batch that starts later in the same folder (B517), cannot be seen at brief time, and the merge guard stale-head check (R222) plus the merge of the base before the final commit (builder self-check 12) cover it. |
+
+## Applied on 2026-12-07 (owner order: "I want to do all the fixes" of the token report)
+
+| # | From | What | Commit |
+|---|---|---|---|
+| T1 | token report 1 | master-dispatch "Master restart": handoff file once a day or at about 200K tokens, routine ticks on Opus 5.5, model changed only at a restart, `TEAM_MASTER_THREAD` is the one place for the Master id (scheduled tasks and the batch template read it). | see the commit of 2026-12-07 "Token-cost run" |
+| T2 | token report 2 | learn points go to `learn-queue.md`; the setup work runs once a week after the Monday review in a fresh thread; weekly review reads the queue and judges each change by cost per merged PR and escapes per PR and review path (learn.md step 2b). GUARD filing per batch unchanged. | same |
+| T3 | token report 3 | Reviewer risk gate: path R (critical area, one Opus reviewer) or path S (orchestrator reads its own diff, `No-review (head <sha>): self (no critical area)`); the PR body names the path. Overlay aligned in the project PR #4092. | same |
+| T4 | token report 4 | House rule "Waiting for a command": one wait at most 270 s, repeated; `test-queue-wrap.js` backgrounds every heavy command. No 1-hour subagent TTL (+$110 a week). | same |
+| T5 | token report 5 | `reviewer.md`: no `skills:` preload, no `memory: project` (1,166 of the newest 3,000 subagent runs carried it; 69 read a memory file, 144 file reads, 18 of them MEMORY.md), no Agent tool and no nested verifiers; `Write` stays for its report; reads hunks, not whole files. | same |
+| T6 | token report 6 | Re-review reads only the fix diff, at most 2 rounds, no third round; the owner may still order more. | same |
+| T8c | token report 8 | `orchestrate.md` 40705 to 16871 bytes; step rules moved word for word into `core/orchestrate/*.md` (installed as `~/.claude/orchestrate/`). | same |
+| T9 | token report 9 | Orchestrator-only text out of the house rules (queue details, nits posting) into `orchestrate/build.md`. Caveman hook and ponytail cannot be switched off alone: owner box on #4011. | same |
+| T10 | token report 10 | Agent `learn` (Haiku, five tools, `omitClaudeMd`); `autoCompactWindow: 100000` on the five Haiku agents (supported per agent from 2.1.296). | same |

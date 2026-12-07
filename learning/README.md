@@ -26,7 +26,7 @@ Rules: `| id | from | target | proposal | view |` (`from` is the batch or sweep 
 
 ## What the learn step does with a proposal
 
-- **SETUP:** append ONE line to the queue `learn-queue.md` in `TEAM_REPORTS_DIR` (owner rule 2026-12-07; shape `| date | <batch id>-<n> | target | proposal | view |`). The learn step never applies it and the Master sends nothing to the setup thread: the weekly setup run (below) turns each queue line into a row of `learning/proposals-open.md` with that id.
+- **SETUP:** append ONE line to the queue `learn-queue.md` in `TEAM_REPORTS_DIR` (owner rule 2026-12-07; one bullet `- <date> <batch id>-<n> <target>: <proposal> (view: <view>)`). The learn step never applies it and the Master sends nothing to the setup thread: the weekly setup run (below) turns each queue line into a row of `learning/proposals-open.md` with that id.
 - **PROJECT guard:** return a `GUARD: #<bug> - <test or check> in <area>` line. The learn agent never touches issues. The Master files each one as a normal low-priority issue in the project's tracker without asking: label `TEAM_LEARN_LABEL` (project key, default `learn`), and it searches for an open issue with the same title first.
 - **PROJECT rule change:** append a row to `learn-proposals-open.md` in `TEAM_REPORTS_DIR`. It waits for the owner.
 
