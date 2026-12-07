@@ -120,6 +120,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
 | `TEAM_LEARN_LABEL` | project | label of the low-priority issues the Master files for learn guards | `learn` |
 | `TEAM_SETUP_REPO` | machine | checkout of this repository: the learn step appends SETUP proposals to its `learning/proposals-open.md` | none: SETUP proposals then go to `setup-proposals-open.md` in `TEAM_REPORTS_DIR` |
+| `TEAM_MASTER_THREAD` | machine | id of the Master thread, the one place to change it at a restart: scheduled tasks read it at run time and the batch template takes its report address from it (no script reads it) | none: the Master falls back to `currentThreadId` of `t3_thread_list` |
 | `TEAM_SETUP_THREAD` | machine | id of the thread that works in this repository: the Master sends it the ids of new SETUP proposals, and it applies the sure ones (no script reads it) | none: every SETUP proposal waits for the weekly review |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 

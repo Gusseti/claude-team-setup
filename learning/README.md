@@ -26,13 +26,13 @@ Rules: `| id | from | target | proposal | view |` (`from` is the batch or sweep 
 
 ## What the learn step does with a proposal
 
-- **SETUP:** append a row to `learning/proposals-open.md` (or the local fallback). The learn step never applies it; the Master sends the new row ids to the setup thread (below).
+- **SETUP:** append ONE line to the queue `learn-queue.md` in `TEAM_REPORTS_DIR` (owner rule 2026-12-07; shape `| date | <batch id>-<n> | target | proposal | view |`). The learn step never applies it and the Master sends nothing to the setup thread: the weekly setup run (below) turns each queue line into a row of `learning/proposals-open.md` with that id.
 - **PROJECT guard:** return a `GUARD: #<bug> - <test or check> in <area>` line. The learn agent never touches issues. The Master files each one as a normal low-priority issue in the project's tracker without asking: label `TEAM_LEARN_LABEL` (project key, default `learn`), and it searches for an open issue with the same title first.
 - **PROJECT rule change:** append a row to `learn-proposals-open.md` in `TEAM_REPORTS_DIR`. It waits for the owner.
 
 ## Applying a SETUP proposal (automatic for a sure row; owner rule 2026-11-24)
 
-**Who.** The setup thread: the thread that works in this repository. Its thread id is the machine key `TEAM_SETUP_THREAD`. After each learn step the Master sends it the ids of the new SETUP rows (one line, mode `queue`). Without the key nobody applies a row: every open row waits for the weekly review.
+**Who, and when (owner rule 2026-12-07).** The setup run: once a week, after the Monday review, in a fresh thread that starts from a handoff file (the last `<date>-setup-handoff*.md` in the reports folder is the template); its thread id is the machine key `TEAM_SETUP_THREAD`. It works the queue `learn-queue.md` (appends each line as a row, then applies the sure ones) and the owner's answers on the weekly rows. Only a setup fault that blocks every batch is sent to the setup thread at once. Each weekly change is judged afterwards by cost per merged PR and escapes per PR, split by review path (`learn.md`, weekly review step 2b); a change that raised either for 2 weeks gets a revert row.
 
 **Sure or weekly.** A row is sure, and is applied without asking, when all of this holds:
 

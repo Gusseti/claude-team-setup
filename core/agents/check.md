@@ -3,6 +3,7 @@ name: check
 description: Runs the project's typecheck, lint, build and fast tests and returns ONLY a compact pass/fail with the failing lines (file:line + message). Use as the verify phase after builders finish, or to confirm a fix. Read-only: it never fixes, never edits files, never touches a database.
 tools: Read, Grep, Glob, Bash
 model: claude-haiku-5-5
+autoCompactWindow: 100000
 effort: medium
 maxTurns: 20
 color: green

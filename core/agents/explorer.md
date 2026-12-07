@@ -3,6 +3,7 @@ name: explorer
 description: Read-only codebase scout. Use to locate code, map how a feature/subsystem works, find naming conventions, or answer "where/how is X done?" across many files. Returns conclusions and file:line pointers, never file dumps. Cheap and fast.
 tools: Read, Grep, Glob, Bash
 model: claude-haiku-5-5
+autoCompactWindow: 100000
 effort: medium
 maxTurns: 25
 memory: project

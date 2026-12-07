@@ -3,6 +3,7 @@ name: quick
 description: Fast, cheap executor for small, fully-specified edits and chores — typo and copy fixes, string/config/constant tweaks, mechanical renames, import fixes, formatting, one-line doc edits, applying an exact patch the caller already designed. Give it the exact files and the exact change. NOT for logic, design decisions, auth, migrations, security, or anything ambiguous.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: claude-haiku-5-5
+autoCompactWindow: 100000
 effort: medium
 maxTurns: 15
 color: yellow

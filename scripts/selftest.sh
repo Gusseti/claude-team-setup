@@ -663,7 +663,7 @@ out="$(il 1 2 3)"; rc=$?
 [ "$rc" = 0 ] && [ "$out" = $'PASS #1\nWARN #2: NO-GOAL, NO-RESULTS\nWAIVED #3: epic, the sub-issues carry the work' ] && [ "$(wc -l < "$T/il/rep/issue-lint.log" | tr -d ' ')" = 3 ]; ok "issue-lint in warn mode: PASS, WARN and WAIVED, exit 0, one log line each" $?
 TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/null; rc2=$?; il 404 >/dev/null; rc3=$?
 [ "$rc1" = 1 ] && [ "$rc2" = 0 ] && [ "$rc3" = 2 ]; ok "issue-lint: block mode exits 1, off exits 0, an unreadable issue exits 2" $?
-grep -q '^  - code-review-and-quality$' "$CLAUDE_HOME/agents/reviewer.md" && [ -f "$CLAUDE_HOME/skills/code-review-and-quality/references/shared/security-checklist.md" ]; ok "the reviewer preloads the review skill, and the skill is installed with its checklists" $?
+! grep -qE '^(  - code-review-and-quality|memory: project|skills:)' "$CLAUDE_HOME/agents/reviewer.md" && ! grep -E '^tools:' "$CLAUDE_HOME/agents/reviewer.md" | grep -q 'Agent' && grep -E '^tools:' "$CLAUDE_HOME/agents/reviewer.md" | grep -q 'Write' && [ -f "$CLAUDE_HOME/skills/code-review-and-quality/references/shared/security-checklist.md" ]; ok "the reviewer has no preloaded skill, no memory and no Agent tool (owner 2026-12-07), keeps Write for its report, and the skill is installed with its checklists" $?
 
 # 8h jt.sh (learn R23): a name filter that matches no test is a red run (a stand-in npx, no test runner)
 mkdir -p "$T/jtbin" "$T/jtrun"
@@ -1124,4 +1124,6 @@ sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE
 [ "$sz2" -le 20480 ]; ok "master-dispatch/SKILL.md at most 20480 bytes ($sz2)" $?
 sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le 16384 ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le 16384 ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most 16384 bytes ($sz3), and orchestrate.md no longer holds the list" $?
 
+ob=1; for f in reviews lanes ui tracker git-pr build check finish; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its eight on-demand files and they are installed (owner 2026-12-07)" $?
+grep -q 'run_in_background' "$CLAUDE_HOME/hooks/test-queue-wrap.js" && grep -q 'timeout 270' "$CLAUDE_HOME/CLAUDE.team.md" && ! grep -q 'at most 600000' "$CLAUDE_HOME/CLAUDE.team.md"; ok "the waiting rule caps one wait at 270 s and the test hook backgrounds heavy commands (owner 2026-12-07)" $?
 if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; orchestrate.md=$sz1 B, SKILL.md=$sz2 B, builder-self-check.md=$sz3 B)"; else echo "selftest: FAIL ($failed of $total checks failed)"; exit 1; fi

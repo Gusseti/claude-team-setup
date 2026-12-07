@@ -89,6 +89,7 @@ items() {
   echo "claude|core/rules/RTK.md|RTK.md"
   echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
   echo "claude|core/rules/builder-self-check.md|builder-self-check.md"
+  for f in core/orchestrate/*.md; do [ -f "$f" ] && echo "claude|$f|orchestrate/${f##*/}"; done
 }
 # linked_elsewhere <dir>: true when <dir> is a symbolic link or an NTFS junction (its real place differs from its path)
 linked_elsewhere() {

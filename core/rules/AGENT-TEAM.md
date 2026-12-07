@@ -6,7 +6,7 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 |---|---|
 | Each agent's role, method and report format | `~/.claude/agents/<name>.md` |
 | Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.md` (auto-loaded into every subagent) |
-| How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`) |
+| How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews and nits, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
 | What every builder checks on its own diff before the final commit | `~/.claude/builder-self-check.md` |
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
@@ -26,10 +26,10 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 | `backend` | claude-sonnet-5-5 | 80 | server logic; schema changes go to `migration` |
 | `migration` | claude-sonnet-5-5 (Opus override when destructive) | 80 | schema changes, backfill scripts, census and data-check SQL; writes migrations, never runs them |
 | `tester` | claude-sonnet-5-5 | 80 | tests only |
-| `reviewer` | claude-opus-5-5 | 60 | reviews every PR (owner rule 2026-11-20: one PR per batch, Opus plus Terra when Terra has quota), `memory: project`, only agent with `Agent` (spawns up to 5 Sonnet verifiers) |
+| `reviewer` | claude-opus-5-5 | 60 | reviews every PR whose diff touches a critical area (owner rules 2026-11-20 and 2026-12-07: one PR per batch, Opus plus Terra when Terra has quota; any other PR is read by its orchestrator, path S), no memory, no `Agent` tool, no preloaded skill |
 | `pr-reviewer` | gpt-6.1-terra (via T3 `delegate_task`, loads `reviewer.md`) | 60 | second review of every PR when Terra has quota; skipped while `~/.claude/gate/terra-status.txt` says out |
 
-`memory: project` gives explorer and reviewer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
+`memory: project` gives explorer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
 
 ## Commands (`~/.claude/commands/`)
 - `/orchestrate <task>`: the lead. Runs in the main session (subagents lack `AskUserQuestion`, `Workflow`, `EnterPlanMode`).
@@ -44,11 +44,11 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
 
 ## Settings worth knowing
-- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in `~/.claude/settings.json` caps nesting at 2 layers (lead -> agent -> reviewer's verifiers).
+- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in `~/.claude/settings.json` caps nesting at 2 layers (lead -> agent -> one more layer).
 - Agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) are deliberately not used: higher cost, no nesting, no `/resume`.
 
 ## Skills in use
 - `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used by `frontend`; `docs/design.md` stays the design source of truth.
 - `github-issues` (github/awesome-copilot): issue creation and labels.
-- `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Preloaded into `reviewer` through the `skills:` line of its agent file; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
+- `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `reviewer.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
 - Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Skills and method").

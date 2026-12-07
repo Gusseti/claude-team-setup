@@ -3,6 +3,7 @@ name: documenter
 description: Writes and updates docs — READMEs, API docs, runbooks, changelogs, docstrings, and docs/design.md. Use after a feature lands to keep documentation current. Concise, accurate, no fluff.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: claude-haiku-5-5
+autoCompactWindow: 100000
 effort: medium
 maxTurns: 25
 color: green
