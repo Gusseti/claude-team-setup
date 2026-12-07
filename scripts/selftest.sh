@@ -1018,6 +1018,16 @@ mkdir -p "$T/rl/src" "$T/rl/tests"
   echo g > tests/c.test.js; G add -A; G commit -q -m guard
   node "$J" check tests/a.test.js tests/b.test.js tests/c.test.js ) > "$T/rl.out" 2>/dev/null; rc=$?
 [ "$rc" = 1 ] && grep -q '^RED-FIRST  tests/a.test.js: failing run at ' "$T/rl.out" && grep -q '^NO-RED     tests/b.test.js: .*(src/b.js)$' "$T/rl.out" && grep -q '^TEST-ONLY  tests/c.test.js' "$T/rl.out" && grep -q 'jt-runlog.mjs" record "$_jt_rc"' "$CLAUDE_HOME/gate/jt.sh"; ok "jt-runlog: a red run before the fix passes, a red run after it does not, a test-only commit is skipped; jt.sh records each run (learn R182)" $?
+# Run timing (setup P4, owner 2026-12-07): jt.sh puts the phases of a run (ms) into the run log as "tm", and
+# `jt-runlog.mjs stats` sums them per kind of run.
+mkdir -p "$T/tm"
+( cd "$T/tm" && G init -q -b main && echo t > a.test.js && G add -A && G commit -q -m base
+  jtm='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"testResults":[{"name":"a.test.js","status":"passed","assertionResults":[],"startTime":1000,"endTime":3000}]}'
+  PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" JT_RUNLOG_BASE=main FAKE_JSON="$jtm" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js >/dev/null 2>&1
+  tail -n 1 "$(git rev-parse --absolute-git-dir)/jt-runs.log" > "$T/tm.line"
+  node "$CLAUDE_HOME/gate/jt-runlog.mjs" stats > "$T/tm.stats" 2>/dev/null )
+node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const t=r.tm||{}; process.exit(["total","slot","run","span","busy","pre","n"].every(k=>typeof t[k]==="number") && t.span===2000 && t.busy===2000 && t.n===1 ? 0 : 1)' "$T/tm.line"; ok "jt.sh logs the timing of a run (total, slot, run, pre, span, busy, n) in jt-runs.log" $?
+grep -q '^cheap 1-3 files  *1 ' "$T/tm.stats" && grep -q '^runs with timing: 1;' "$T/tm.stats"; ok "jt-runlog stats prints one row per kind of run" $?
 # BIG 2 (learn B484): symbol-tests.mjs names a test that asserts a changed rule constant by name and did not run; the
 # function a hunk sits in counts; a spec file's own names do not; the receipt adds a WARN line by default.
 mkdir -p "$T/sy/src" "$T/sy/tests"

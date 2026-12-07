@@ -28,7 +28,12 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   # deployed services on another).
   _jt_ne="$(node "$(dirname "${BASH_SOURCE[0]}")/node-engines.mjs" 2>/dev/null)"; [ -n "$_jt_ne" ] && echo "jt: $_jt_ne" >&2
   _jt_out="$(mktemp)"
+  # Run timing (setup P4, owner 2026-12-07): the phases of this run go to a side file that jt-runlog.mjs record puts into
+  # the run log as "tm" (ms): total, slot (queue wait), lane (real-DB lane wait), pre (npx and jest start-up before the
+  # first suite), span (first suite start to last suite end), busy (sum of the suite times), run (wall time of jest), w, n.
+  JT_TIMING_FILE="$(mktemp)"; export JT_TIMING_FILE; _jt_t0=$(date +%s%3N)
   JT_TOTALS_WRAP=1 bash "${BASH_SOURCE[0]}" "$@" | tee "$_jt_out"; _jt_rc=${PIPESTATUS[0]}
+  echo "total=$(( $(date +%s%3N) - _jt_t0 ))" >> "$JT_TIMING_FILE"
   case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac
   if [ "$_jt_rc" -eq 0 ] && [ -z "$_jt_list" ] && ! sed 's/\x1b\[[0-9;]*m//g' "$_jt_out" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
     echo "jt: the run printed no jest totals with at least 1 test, so it counts as failed (learn R169)"; _jt_rc=1
@@ -36,8 +41,12 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   # learn R182: one line per run in the worktree's git folder, so `jt-runlog.mjs check` can show that an E-line test
   # failed before the source change of its commit.
   [ -n "$_jt_list" ] || node "$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs" record "$_jt_rc" "$@" >/dev/null 2>&1
-  rm -f "$_jt_out"; exit "$_jt_rc"
+  rm -f "$_jt_out" "$JT_TIMING_FILE"; exit "$_jt_rc"
 fi
+# _jt_tm <name> <value>: one timing fact for the run log (a no-op when no outer jt.sh made the side file).
+_jt_tm() { [ -n "${JT_TIMING_FILE:-}" ] && echo "$1=$2" >> "$JT_TIMING_FILE"; return 0; }
+# The nested jt.sh of the --rdb path: the time since its parent gave up the slot is the wait for a real-DB lane.
+[ -n "${JT_LANE_T0:-}" ] && { _jt_tm lane $(( $(date +%s%3N) - JT_LANE_T0 )); unset JT_LANE_T0; }
 JT_LIST=""; _jt_prev=""
 for _a in "$@"; do
   case "$_a" in --files-from=*) JT_LIST="${_a#--files-from=}";; esac
@@ -112,6 +121,7 @@ _jt_hit() {
   local head=${1%%$'\n'*} st code age
   read -r st code age <<<"$head"
   [ "$head" != "$1" ] && printf '%s\n' "${1#*$'\n'}"
+  _jt_tm cache "$2"
   if [ "$2" = cached ]; then
     if [ "$age" -lt 60 ]; then age="${age}s"; elif [ "$age" -lt 3600 ]; then age="$((age / 60))m"
     else age="$((age / 3600))h$((age % 3600 / 60))m"; fi
@@ -207,10 +217,13 @@ if [ -z "$JT_NESTED" ]; then
     *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
   esac
 fi
+_jt_ts=$(date +%s%3N)
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
+[ -z "$JT_NESTED" ] && _jt_tm slot $(( $(date +%s%3N) - _jt_ts ))
 if [ "${1:-}" = "--rdb" ]; then
   shift
   while :; do
+    export JT_LANE_T0=$(date +%s%3N)
     RDB_JEST_GUARD=1 bash "$(dirname "${BASH_SOURCE[0]}")/rdb-lock.sh" bash "${BASH_SOURCE[0]}" "$@"
     JT_RC=$?
     _jt_requeue "$JT_RC" || break
@@ -368,10 +381,23 @@ _jt_run() {
 
 while :; do
 [ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON"
+_jt_tr=$(date +%s%3N)
 _jt_run "$JSON" "$LOG" --json --outputFile="$JSONP" "$@"
 CODE=$?
+_jt_tr_end=$(date +%s%3N)
 [ -n "${TD_TICKET:-}" ] && _jt_requeue "$CODE" || break
 done
+# Run timing (setup P4): jest's own clock gives the start-up before the first suite and the time the suites took.
+_jt_tm run $(( _jt_tr_end - _jt_tr )); _jt_tm w "${JT_WORKERS:-0}"
+[ -s "$JSON" ] && _jt_tm_json=$(JT_JSON="$JSONP" JT_T0="$_jt_tr" node -e '
+try {
+  const r = JSON.parse(require("fs").readFileSync(process.env.JT_JSON, "utf8")), t = r.testResults || [];
+  const st = t.filter((x) => x.startTime && x.endTime);
+  if (st.length) {
+    const a = Math.min(...st.map((x) => x.startTime)), b = Math.max(...st.map((x) => x.endTime));
+    console.log("pre=" + (a - Number(process.env.JT_T0)) + "\nspan=" + (b - a) + "\nbusy=" + st.reduce((s, x) => s + (x.endTime - x.startTime), 0) + "\nn=" + t.length);
+  }
+} catch (e) {}' 2>/dev/null) && [ -n "$_jt_tm_json" ] && { [ -n "${JT_TIMING_FILE:-}" ] && echo "$_jt_tm_json" >> "$JT_TIMING_FILE"; }
 [ "$FULL" -eq 1 ] && cat "$LOG"
 
 if [ ! -s "$JSON" ]; then
