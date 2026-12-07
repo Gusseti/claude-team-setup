@@ -21,6 +21,13 @@
 # `jt.sh --rdb` command), starts only when all of phase 1 passed. Once any command has failed, no further command
 # starts (receipt line "NOT RUN (fail fast ...)"); commands already running end on their own. --serial keeps the
 # given order inside each phase. So name the cheap checks and the real-DB set as separate commands.
+# Both phases at once when quiet (owner order 2026-12-07, setup P4b): when the same quiet test as the split below holds at
+# the start of the call (and the call has both cheap and real-DB commands, no --serial, TEAM_PARALLEL_PHASES not 0), phase 2
+# starts together with phase 1 instead of after it (b624: 167 s cheap, then 274 s real-DB; together about 274 s). The first
+# red in either phase stops the running commands of the other phase (this script's own processes, by process id; their
+# receipt line is "NOT RUN (fail fast: stopped ...)") and starts nothing more; same-phase commands that run end on their
+# own as before. The receipt is posted only when every command passed, with the same lines. A busy machine or a silent
+# broker keeps the two phases in order.
 # Split when quiet (owner decision 234, 2026-11-29, amends the 2026-11-26 rule above): when phase 2 starts and the
 # Testdeck broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
 # TEAM_RDB_SPLIT_RAM_GB (default 8) GB free RAM, the largest `jt.sh --rdb --files-from <file>` command whose file
@@ -128,19 +135,40 @@ trap 'exit 130' INT TERM HUP
 ( while kill -0 $$ 2>/dev/null; do sleep 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
 no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
+# stop_other <index>: a command failed; end the running commands of the other phase (fail fast, both phases at once).
+# Only this call's own commands, by the process id run_one recorded; a command that has not started sees the failed file.
+stop_other() {
+  local j
+  for j in "${!cmds[@]}"; do
+    [ "${phase[$j]:-}" != "${phase[$1]:-}" ] || continue
+    [ -s "$run/$j.pid" ] && [ ! -e "$run/$j.rc" ] || continue
+    : > "$run/$j.stopped"; echo "check-receipt: [$j] stopped (fail fast: [$1] failed): ${cmds[$j]}" >&2
+    kill_tree "$(cat "$run/$j.pid")"
+  done
+}
 # run_one <index> <command>: runs one command, keeps its output and exit code, prints it as one block when it ends.
 # Fail fast (owner 2026-11-27): once a command of the call has failed, a command that has not started yet does not
 # start (its exit code is "skip"); a command already running ends on its own.
 run_one() {
-  local s=$SECONDS rc
+  local s=$SECONDS rc ff
   if [ -e "$run/failed" ]; then
     echo skip > "$run/$1.rc"; echo "check-receipt: [$1] not started (an earlier command failed): $2" >&2; return
   fi
   echo "check-receipt: [$1] started: $2" >&2
   bash -c "$2" > "$run/$1.out" 2>&1 &
-  local cp=$!; echo "$cp" >> "$run/pids"; wait "$cp"; rc=$?
+  local cp=$!; echo "$cp" >> "$run/pids"; echo "$cp" > "$run/$1.pid"
+  # A red of the other phase that came between the check above and the pid record: stop (stop_other saw no pid yet).
+  ff="$(cat "$run/failed" 2>/dev/null)"
+  if [ -n "$ff" ] && [ "$ff" != "${phase[$1]:-}" ]; then : > "$run/$1.stopped"; kill_tree "$cp"; fi
+  wait "$cp"; rc=$?
+  [ -e "$run/$1.stopped" ] && rc=stopped
   echo "$rc" > "$run/$1.rc"
-  case "$rc:$2" in 0:*jt.sh*) no_totals "$run/$1.out" && : > "$run/failed" ;; 0:*) ;; *) : > "$run/failed" ;; esac
+  case "$rc:$2" in
+    stopped:*) ;;
+    0:*jt.sh*) no_totals "$run/$1.out" && { echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1"; } ;;
+    0:*) ;;
+    *) echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1" ;;
+  esac
   # The watchdog removed the run folder (this call was stopped): give up instead of waiting for a lock that cannot be made.
   until mkdir "$run/print.lock" 2>/dev/null; do [ -d "$run" ] || return 1; sleep 0.2; done
   { echo "check-receipt: [$1] ended, exit $rc, $((SECONDS-s)) s: $2"; cat "$run/$1.out"; } >&2
@@ -212,10 +240,14 @@ if [ -n "$withrel" ]; then
 fi
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
 # --rdb), then the real-DB set (every jt.sh --rdb command), which starts only when the whole first phase passed.
-cheap=(); rdb=()
-for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i") ;; *) cheap+=("$i") ;; esac; done
-lanes "${cheap[@]}"
-[ -d "$run" ] || exit 130   # stopped: the watchdog ended the trees and removed the run folder; write no receipt
+cheap=(); rdb=(); declare -A phase=()
+for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
+# Both phases at once (owner order 2026-12-07): decided once, before anything runs; the split below reuses the answer.
+par=""
+if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ] && rdb_quiet; then
+  par=1; echo "check-receipt: quiet machine: the real-DB set starts together with the cheap commands (owner order 2026-12-07)" >&2
+fi
+[ -n "$par" ] || { lanes "${cheap[@]}"; [ -d "$run" ] || exit 130; }   # stopped: the watchdog ended the trees and removed the run folder; write no receipt
 order=("${!cmds[@]}"); declare -A label=() note=(); split=""; smin="${TEAM_RDB_SPLIT_MIN:-60}"
 if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$smin" != 0 ] && [ -z "${RDB_FORCE_LANE:-}" ]; then
   best=""; bn=0; bf=""
@@ -224,28 +256,36 @@ if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$s
     n="$(grep -cvE '^[[:space:]]*(#|$)' "$lf")"; [ "$n" -gt "$bn" ] && { best=$i; bn=$n; bf=$lf; }
   done
   if [ -n "$best" ] && [ "$bn" -ge "$smin" ]; then
-    if rdb_quiet; then
+    if [ -n "$par" ] || rdb_quiet; then
       grep -vE '^[[:space:]]*(#|$)' "$bf" | awk -v a="$run/shard1.txt" -v b="$run/shard2.txt" 'NR % 2 { print > a; next } { print > b }'
       c="${cmds[$best]}"; n2=${#cmds[@]}; lf="${c#*--files-from}"; lf="${lf#[ =]}"; lf="${lf%%[ ;&|]*}"
       cmds[$n2]="${c/"$lf"/"$run/shard2.txt --maxWorkers=4"}"; cmds[$best]="${c/"$lf"/"$run/shard1.txt --maxWorkers=4"}"
       label[$best]="$c"; note[$best]=" (shard 1/2: $(grep -c . "$run/shard1.txt") of $bn files, 4 workers)"
       label[$n2]="$c"; note[$n2]=" (shard 2/2: $(grep -c . "$run/shard2.txt") of $bn files, 4 workers)"
       order=(); for i in "${!cmds[@]}"; do [ "$i" = "$n2" ] && continue; order+=("$i"); [ "$i" = "$best" ] && order+=("$n2"); done
-      split=1; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards of 4 workers on 2 lanes (owner decision 234)" >&2
+      split=1; phase[$n2]=rdb; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards of 4 workers on 2 lanes (owner decision 234)" >&2
     else
       echo "check-receipt: machine busy or test broker silent: the real-DB set runs one after the other" >&2
     fi
   fi
 fi
-if [ -n "$split" ]; then
-  rest=(); for i in "${rdb[@]}"; do [ "$i" = "$best" ] || rest+=("$i"); done
-  ( run_one "$best" "${cmds[$best]}" ) & sp=($!)
-  ( run_one "$n2" "${cmds[$n2]}" ) & sp+=($!)
-  ( for i in "${rest[@]}"; do run_one "$i" "${cmds[$i]}"; done ) & sp+=($!)
-  wait "${sp[@]}"
-else
-  lanes "${rdb[@]}"
-fi
+rdb_phase() {
+  if [ -n "$split" ]; then
+    local rest=() sp
+    for i in "${rdb[@]}"; do [ "$i" = "$best" ] || rest+=("$i"); done
+    ( run_one "$best" "${cmds[$best]}" ) & sp=($!)
+    ( run_one "$n2" "${cmds[$n2]}" ) & sp+=($!)
+    ( for i in "${rest[@]}"; do run_one "$i" "${cmds[$i]}"; done ) & sp+=($!)
+    wait "${sp[@]}"
+  else
+    lanes "${rdb[@]}"
+  fi
+}
+if [ -n "$par" ]; then
+  ( lanes "${cheap[@]}" ) & pp=($!)
+  ( rdb_phase ) & pp+=($!)
+  wait "${pp[@]}"
+else rdb_phase; fi
 [ -d "$run" ] || exit 130
 
 # The receipt keeps the order the caller gave.
@@ -259,7 +299,7 @@ for i in "${order[@]}"; do
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -v '^[[:space:]]*$' | tail -1)"
   allout="$allout$clean"$'\n'
-  if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
+  if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   case "$c" in *jt.sh*)
     if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then
       res="FAIL (no jest totals, learn R169)"; failed=1

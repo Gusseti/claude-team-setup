@@ -429,7 +429,7 @@ EOF
 chmod +x "$T/bin/gh"
 crg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/cr" "$@"; }
 crg init -q; echo one > "$T/cr/a.txt"; crg add a.txt; crg commit -q -m one; crh="$(crg rev-parse HEAD)"
-cr() { ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r FAKE_GH_OUT="$T/cr.posted" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
+cr() { ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r FAKE_GH_OUT="$T/cr.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
 out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo "Tests:       3 passed, 3 total"' 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && echo "$out" | grep -q '^- PASS: `echo .*Tests:       3 passed' && [ ! -e "$T/cr.posted" ]; ok "check-receipt --dry-run prints the receipt and posts nothing" $?
 FAKE_PR_HEAD="$crh" cr 7 'true' >/dev/null; rc=$?
@@ -606,6 +606,28 @@ out="$(crs "$tdb")"; rc1=$?; s1="$(spread)"; l1="$(grep -c 'w=none n=6' "$T/fjt/
 out2="$(crs "")"; rc2=$?; s2="$(spread)"; l2="$(grep -c 'w=none n=6' "$T/fjt/log")"
 [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$s1" -ge 2 ] && [ "$s2" -ge 2 ] && [ "$l1" = 1 ] && [ "$l2" = 1 ] && ! echo "$out$out2" | grep -q shard
 ok "check-receipt keeps the serial real-DB order on a busy machine and when the broker does not answer (owner decision 234)" $?
+# owner order 2026-12-07 (setup P4b): on a quiet machine the real-DB set starts together with the cheap commands; a red in
+# either phase stops the running commands of the other one; a busy machine keeps the two phases in order.
+pq() {  # pq <broker status> <cheap command> <real-DB command>: one call, both phases
+  rm -f "$T/pp.log"
+  FAKE_TD_STATUS="$1" PATH="$T/tdbin:$PATH" TESTDECK_DISABLE= FAKE_PR_HEAD="$crh" cr --dry-run 7 "$2" "$3"
+}
+ppc="echo cheap-start \$(date +%s) >> $T/pp.log; sleep 3; echo cheap-end >> $T/pp.log"
+ppr="echo jt.sh --rdb; echo rdb-start \$(date +%s) >> $T/pp.log; sleep 3; echo rdb-end >> $T/pp.log; echo \"Tests:       1 passed, 1 total\""
+t0=$SECONDS; out="$(pq "$tdq" "$ppc" "$ppr")"; rc=$?; el=$((SECONDS-t0))
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && [ "$(echo "$out" | grep -c '^Check: ')" = 1 ] && [ "$(echo "$out" | grep -v ': symbol tests: ' | grep -c '^- PASS: ')" = 2 ]   && [ "$(awk '/-start/ { print $2 }' "$T/pp.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')" -le 1 ]
+ok "check-receipt starts the real-DB set together with the cheap commands on a quiet machine, with one receipt (setup P4b)" $?
+t0=$SECONDS; out="$(pq "$tdq" "sleep 2; exit 4" "echo jt.sh --rdb; echo rdb-start >> $T/pp.log; sleep 40; echo rdb-end >> $T/pp.log; echo \"Tests:       1 passed, 1 total\"")"; rc=$?; el=$((SECONDS-t0))
+sleep 1
+[ "$rc" = 1 ] && [ "$el" -lt 20 ] && grep -q '^rdb-start$' "$T/pp.log" && ! grep -q 'rdb-end' "$T/pp.log" && echo "$out" | grep -q '^Check: FAIL' && [ ! -e "$T/cr.posted" ]   && echo "$out" | grep -q '^- FAIL (exit 4): `sleep 2; exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast: stopped, a command of the other phase failed): `echo jt.sh --rdb'
+ok "check-receipt: a cheap red stops the running real-DB command and posts no receipt (setup P4b)" $?
+t0=$SECONDS; out="$(pq "$tdq" "sleep 40; echo cheap-end >> $T/pp.log" "echo jt.sh --rdb; sleep 2; exit 5")"; rc=$?; el=$((SECONDS-t0))
+[ "$rc" = 1 ] && [ "$el" -lt 20 ] && ! grep -q 'cheap-end' "$T/pp.log" 2>/dev/null && echo "$out" | grep -q '^- FAIL (exit 5): `echo jt.sh --rdb' && echo "$out" | grep -q '^- NOT RUN (fail fast: stopped, a command of the other phase failed): `sleep 40'
+ok "check-receipt: a real-DB red stops the running cheap command (setup P4b)" $?
+out="$(pq "$tdb" "$ppc" "$ppr")"; rc1=$?; g1="$(awk '/-start/ { print $2 }' "$T/pp.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
+out2="$(TEAM_PARALLEL_PHASES=0 pq "$tdq" "$ppc" "$ppr")"; rc2=$?; g2="$(awk '/-start/ { print $2 }' "$T/pp.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$g1" -ge 3 ] && [ "$g2" -ge 3 ]
+ok "check-receipt keeps the cheap-then-real-DB order on a busy machine and with TEAM_PARALLEL_PHASES=0 (setup P4b)" $?
 
 # 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
 mkdir -p "$T/bl/bin" "$T/bl/tmp"
