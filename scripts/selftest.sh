@@ -853,6 +853,13 @@ out="$(FAKE_LOG=$'PASS a.test.js\nJest has detected the following 1 open handle 
 out="$(JT_EXIT_WAIT=2 FAKE_HANG=120 FAKE_JSON="$jhung" jt a.test.js --runInBand)"
 echo "$out" | grep -q '^jt: jest did not exit after the run .* Full log .*jest\.log$' && ! echo "$out" | grep -q 'open handles reported'; ok "jt.sh names the raw log next to the did-not-exit line" $?
 
+# 8l2 jt.sh (owner 2026-12-10): a run in which a test file hangs is stopped, red, and names the files without a result
+printf 'page/a.test.js\npage/b.test.js\n' > "$T/jtstall.txt"
+SECONDS=0; out="$(JT_STALL_WATCH=1 JT_STALL_SECS=3 JT_STALL_POLL=1 FAKE_LOG='PASS page/a.test.js' FAKE_SLEEP=90 FAKE_JSON="$jhung" jt --files-from "$T/jtstall.txt")"; rc=$?; took=$SECONDS
+[ "$rc" != 0 ] && [ "$took" -lt 60 ] && echo "$out" | grep -q '^jt: STALLED: no test file finished for 3 s' && echo "$out" | grep -q '^jt:   not finished: page/b.test.js$' && ! echo "$out" | grep -q 'not finished: page/a.test.js'; ok "jt.sh stops a run whose test file hangs and names it (${took}s)" $?
+out="$(JT_STALL_WATCH=1 JT_STALL_SECS=3 JT_STALL_POLL=1 FAKE_LOG='starting' FAKE_SLEEP=8 FAKE_JSON="$jhung" jt a.test.js)"; rc=$?
+[ "$rc" = 0 ] && ! echo "$out" | grep -q STALLED; ok "jt.sh leaves a run alone whose first test file is not done yet" $?
+
 # 8m rdb-lock (learn G48): a run that waits names the configured lanes whose servers do not answer (the lane script
 # is called directly, so no queue slot is taken; lane A is held by this shell, the other ports are closed)
 # The fake lane ports are 386xx, below Windows' dynamic range (49152-65535): after a restart Windows reserved
@@ -945,6 +952,10 @@ for n in $(seq 1 50); do [ -s "$T/td10.port" ] && break; sleep 0.2; done
 tport="$(tr -d '\r\n' < "$T/td10.port")"
 jtt() { : > "$T/td10.rec"; ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_PORT="$tport" TESTDECK_REQUESTER="${TDREQ:-selftest}" TEAM_SETUP_ENV="$T/none.env" FAKE_JSON="$jone" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>&1 >/dev/null ); }
 acq() { grep '^/acquire ' "$T/td10.rec" | head -1; }
+seq -f 'x/%g.test.js' 1 100 > "$T/jt100.txt"
+err="$(JT_MIN_WORKERS_WAIT=6 JT_MIN_WORKERS_POLL=1 jtt --files-from "$T/jt100.txt")"
+echo "$err" | grep -q '^jt: 3 worker(s) for 100 suites is too few; asking again' && [ "$(grep -c '^/release .*75' "$T/td10.rec")" -ge 1 ] && echo "$err" | grep -q '^jt: --maxWorkers=3$'; ok "jt.sh: a long run granted too few workers asks again, then takes what it gets" $?
+err="$(jtt a.test.js)"; ! echo "$err" | grep -q 'too few'; ok "jt.sh: a short run takes any worker count" $?
 err="$(jtt a.test.js sub/b.test.js)"; a="$(acq)"
 echo "$a" | grep -q '"label":"a.test.js sub/b.test.js"' && echo "$a" | grep -q '"suites":2' && ! echo "$a" | grep -q '"max_workers"' && ! echo "$a" | grep -q '"rdb"' \
   && echo "$err" | grep -q '^queue: waiting in Testdeck, position 1: needs 4 cores, 2 free$'; ok "testdeck-client sends the label and suite count of a jt.sh run, no worker cap of its own, and prints the broker's wait reason (T5)" $?

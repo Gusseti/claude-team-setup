@@ -11,7 +11,8 @@
 # then jest-style "Tests:" and "Test Suites:" lines. The raw log path is printed for drill-down with grep/sed.
 # Exit code: jest's; 1 also when a green run logged after its tests were done (late-log.sh) or when a name filter
 # (-t) matched no test, or when a file of --files-from did not run. A jest that does not exit after its run is stopped
-# after JT_EXIT_WAIT seconds (default 30) and the run keeps its own result (learn G47).
+# after JT_EXIT_WAIT seconds (default 30) and the run keeps its own result (learn G47). A run in which no test file
+# finished for JT_STALL_SECS seconds (default 900) is stopped, red, and names the files that did not finish.
 # No totals (learn R169): a run that exits 0 but printed no "Tests:" line with at least 1 test exits 1. Twice a run
 # ended that way (once after a Testdeck low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
 # rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
@@ -219,6 +220,19 @@ if [ -z "$JT_NESTED" ]; then
 fi
 _jt_ts=$(date +%s%3N)
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
+# Jest cannot change its worker count once it runs, so a long run granted 2 workers in a short RAM dip kept 2 for 23
+# minutes (owner 2026-12-10; 8 workers: 6). A run of 100 suites or more that got under JT_MIN_WORKERS (4) gives its
+# place back and asks again, for at most JT_MIN_WORKERS_WAIT seconds (300).
+if [ -z "$JT_NESTED" ] && [ "${TD_SUITES:-0}" -ge 100 ] && [ -z "$TD_MAX_WORKERS" ]; then
+  _jt_until=$((SECONDS + ${JT_MIN_WORKERS_WAIT:-300}))
+  while [ -n "${TD_TICKET:-}" ] && [ "${TD_WORKERS:-9}" -lt "${JT_MIN_WORKERS:-4}" ] && [ "$SECONDS" -lt "$_jt_until" ]; do
+    echo "jt: $TD_WORKERS worker(s) for $TD_SUITES suites is too few; asking again in 30 s" >&2
+    td_release 75
+    unset JT_SLOT_HELD
+    sleep "${JT_MIN_WORKERS_POLL:-30}"
+    TD_REQUEUE_OK=1 slot_take
+  done
+fi
 [ -z "$JT_NESTED" ] && _jt_tm slot $(( $(date +%s%3N) - _jt_ts ))
 if [ "${1:-}" = "--rdb" ]; then
   shift
@@ -323,7 +337,7 @@ fi
 # reporter, which prints failing suites only, so ask for the default one; the summary above comes from the JSON
 # result either way. Skipped when the caller picks reporters.
 if [ -n "${TD_TICKET:-}" ]; then
-  case " $* " in *" --reporters"*) ;; *) set -- --reporters=default "$@";; esac
+  case " $* " in *" --reporters"*) ;; *) set -- --reporters=default "$@"; JT_STALL_WATCH=1;; esac
 fi
 # A jest cache folder of our own per worktree, made before every run: in the shared default folder (<temp>/jest) a
 # cache subfolder vanished while runs wrote to it, and runs failed with ENOENT on open or rename (2026-11-30, about 12
@@ -360,8 +374,19 @@ _jt_run() {
   pid=$!
   # The watcher writes nowhere: a process that holds the caller's pipe open would delay every captured run.
   (
-    n=0
+    n=0; done_n=0; last=$SECONDS; seen=$SECONDS
     while kill -0 "$pid" 2>/dev/null; do
+      # A test in an endless loop blocks its worker, so jest's own timeout never fires: one held a lane and 2.8 GB for
+      # two runs of about an hour (owner 2026-12-10). The default reporter prints one PASS or FAIL line per suite. A
+      # run whose first suite is not done yet is left alone: a single long suite prints nothing until it ends.
+      if [ -n "${JT_STALL_WATCH:-}" ] && [ ! -s "$json" ] && [ $((SECONDS - seen)) -ge "${JT_STALL_POLL:-30}" ]; then
+        seen=$SECONDS
+        c=$(grep -acE '^(PASS|FAIL) ' "$log")
+        if [ "$c" != "$done_n" ]; then done_n=$c; last=$SECONDS
+        elif [ "$c" -gt 0 ] && [ $((SECONDS - last)) -ge "${JT_STALL_SECS:-900}" ]; then
+          : > "$json.stalled"; _jt_kill_tree "$pid"; exit 0
+        fi
+      fi
       if [ -s "$json" ]; then
         n=$((n + 2))
         if [ "$n" -gt "${JT_EXIT_WAIT:-30}" ]; then : > "$json.hung"; _jt_kill_tree "$pid"; exit 0; fi
@@ -376,8 +401,10 @@ _jt_run() {
     rm -f "$json.hung"; JT_HUNG=1
     if grep -q '"success":true' "$json"; then rc=0; else rc=1; fi
   fi
+  [ -e "$json.stalled" ] && { JT_STALLED=1; [ "$rc" -eq 0 ] && rc=1; }
   return "$rc"
 }
+JT_STALLED=""
 
 while :; do
 [ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON"
@@ -405,6 +432,16 @@ if [ ! -s "$JSON" ]; then
   # exits the process mid-run) would otherwise give a green run, and check-receipt.sh would post a receipt for it.
   echo "jt: jest wrote no JSON result (exit $CODE), so the run counts as failed. Last 20 log lines:"
   [ "$CODE" -eq 0 ] && CODE=1
+  if [ -n "$JT_STALLED" ]; then
+    echo "jt: STALLED: no test file finished for ${JT_STALL_SECS:-900} s (JT_STALL_SECS), so the run was stopped. A test file hangs, most likely in an endless loop; do not rerun the list, run the file alone:"
+    # The files of the list without a PASS or FAIL line (at most 20); a file whose tests are all skipped prints none either.
+    if [ -n "$JT_LIST" ]; then
+      grep -aE '^(PASS|FAIL) ' "$LOG" | tr '\\' '/' > "$DIR/finished.txt"
+      tr -d '\r' < "$JT_LIST" | grep -vE '^[[:space:]]*(#|$)' | while IFS= read -r _a; do
+        grep -qF "${_a##*tests/}" "$DIR/finished.txt" || echo "jt:   not finished: $_a"
+      done | head -20
+    fi
+  fi
   tail -n 20 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
   echo "jt: full log $LOG"
   _jt_store
