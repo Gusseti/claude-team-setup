@@ -42,6 +42,12 @@
         "hooks": [
           { "type": "command", "command": "node \"$HOME/.claude/hooks/railway-watch.js\"" }
         ]
+      },
+      {
+        "matcher": "Bash|Read|Grep|Glob",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/group-lookups.js\"" }
+        ]
       }
     ],
     "Stop": [

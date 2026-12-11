@@ -5,7 +5,8 @@
 // Hook decides (Testdeck, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
 // ask Testdeck's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
 // call over 5 minutes lets a subagent's prompt cache expire, and the next request re-writes the whole context). The agent
-// waits with the 270-second loop of the house rule "Waiting for a command". Testdeck down: as before.
+// waits as the house rule "Waiting for a command" says: a subagent with the 270-second loop, a main thread by ending
+// its turn (owner 2026-12-11; its cache lives 1 hour). Testdeck down: as before.
 const { spawnSync } = require('child_process');
 const http = require('http');
 
@@ -56,7 +57,8 @@ function status(port) {
 }
 
 // The tool-input fields to change and an optional note for the agent, or null when nothing changes.
-function decide(st, toolInput) {
+// `sub`: the caller is a subagent (its cache lives 5 minutes and nothing wakes it); a main thread ends its turn instead.
+function decide(st, toolInput, sub) {
   if (!st || toolInput.run_in_background) return null;
   const queue = Array.isArray(st.queue) ? st.queue : [];
   const running = Array.isArray(st.running) ? st.running : [];
@@ -65,8 +67,10 @@ function decide(st, toolInput) {
   const slots = st.user_mode ? 1 : Number(process.env.JT_SLOTS) || 2;
   const free = typeof st.free_cores === 'number' ? st.free_cores >= 2 : running.length < slots;
   const blocked = st.paused || st.gate_asking || running.some((r) => r.kind === 'gate');
-  const wait = 'wait with ONE foreground call of at most 270 s, repeated until it ends: timeout 270 bash -c \'until grep -qF "[exited with code" <output file>; do sleep 5; done\'; tail -n 30 <output file>';
-  if (free && !blocked && queue.length === 0) return toolInput.timeout ? null : { input: { run_in_background: true }, note: `This command runs in the background so your prompt cache does not expire; ${wait}.` };
+  const wait = !sub
+    ? 'do other work that does not need it, else end your turn (in T3 Code first call t3_background_wait with its task id); you are woken when it ends, so never poll it'
+    : 'wait with ONE foreground call of at most 270 s, repeated until it ends: timeout 270 bash -c \'until grep -qF "[exited with code" <output file>; do sleep 5; done\'; tail -n 30 <output file>';
+  if (free && !blocked && queue.length === 0) return toolInput.timeout ? null : { input: { run_in_background: true }, note: `This command runs in the background ${sub ? ' so your prompt cache does not expire' : ''}; ${wait}.` };
   return {
     input: { run_in_background: true },
     note: `Queued in Testdeck (position ${queue.length + 1}); this command runs in the background; ${wait}.`,
@@ -81,7 +85,7 @@ process.stdin.on('end', async () => {
   const cmd = input?.tool_input?.command;
   const wrapped = typeof cmd === 'string' ? wrap(cmd) : null;
   const heavy = !!wrapped || (typeof cmd === 'string' && callsGate(cmd));
-  const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input) : null;
+  const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input, !!input.agent_id) : null;
   let out;
   if (wrapped) {
     out = {
@@ -124,6 +128,8 @@ if (require.main === module && process.argv[2] === '--self-test') {
   dt({ running: [{}, {}], queue: [] }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [{ why: 'x' }] }, {}, '{"run_in_background":true}');
   dt({ running: [{}, {}, {}], queue: [], free_cores: 8 }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [], free_cores: 1 }, {}, '{"run_in_background":true}');
   dt({ running: [{}, {}], queue: [] }, { run_in_background: true }, 'null');
+  const note = (sub) => decide({ running: [], queue: [{}] }, {}, sub).note;
+  if (!/timeout 270/.test(note(true)) || /timeout 270/.test(note(false)) || !/end your turn/.test(note(false))) { console.error('FAIL wait note'); process.exitCode = 1; }
   console.log(process.exitCode ? 'self-test FAIL' : 'self-test ok');
   process.exit(process.exitCode || 0);
 }

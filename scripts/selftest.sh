@@ -45,6 +45,7 @@ ok "bash -n and node --check on the installed tree" $bad
 node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file, the check receipt and the latest verdict per reviewer)" $?
 node "$CLAUDE_HOME/gate/jt-projects.selftest.js" >/dev/null 2>&1; ok "jt-projects self-check (owners of the listed test files, none when a file has no named owner)" $?
 node "$CLAUDE_HOME/hooks/secret-print-guard.selftest.js" >/dev/null 2>&1; ok "secret-print-guard self-check (a reader of a secrets file is refused, a substitution or an input redirect is not)" $?
+node "$CLAUDE_HOME/hooks/group-lookups.selftest.js" >/dev/null 2>&1; ok "group-lookups self-check (two single look-ups in a row get the note, grouped ones do not; owner 2026-12-11)" $?
 node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
 
