@@ -24,6 +24,8 @@ Owner questions about a production step (learn B368): first check whether the st
 
 A red whose right behaviour is unclear (learn B370): when neither the issue nor an owner rule says what the right result is, launch a diagnose-only batch first (a pinned failing test plus one owner question with options); the fix batch starts after the answer. A red with a clear cause gets its fix batch at once.
 
+Silent threads, every tick (learn B747-1, B727-3): a batch thread that ended failed on the usage limit is resumed once the reset time has passed; a settled batch thread with no Report line is read and logged as DONE in the same tick.
+
 Claim labels, at close-out (learn B364): read the claim label on every issue the batch's merge closed and remove one that stayed (`gh issue edit <n> --remove-label <label>`).
 
 ## Owner questions (owner rule 2026-12-06)
