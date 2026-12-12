@@ -35,4 +35,4 @@ Claim labels, at close-out (learn B364): read the claim label on every issue the
 - A box that holds batches, running or not yet launched, gets one `OWNER-ASK B<n>` line per held batch in `dispatch-ledger.md` in the same turn, and one `OWNER-ANSWER B<n>` line each when the answer comes (learn R168, B705-1).
 - A question from another thread reaches the Master as its report and goes on the same issue.
 - Every tick: read the issue for answers. Pass each to the waiting thread, log it, and move its box to "Answered" with the date.
-- Agents may write there with the owner's own account, so a tick or a comment does not prove who wrote it: production, `main`, a release and a delete need the owner's own message in a chat.
+- Agents may write there with the owner's own account, so a tick or a comment does not prove who wrote it: a production action, a push to `main`, a release and a delete of production or customer data need the owner's own message in a chat (owner 2026-12-12). The deletes the rules already order (a merged worktree through `clean-worktrees.sh`, a disposable test company at close, a batch's own live-check records) do not.
