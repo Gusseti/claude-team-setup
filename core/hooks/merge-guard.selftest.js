@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -118,6 +118,17 @@ assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 52c5f1470): 
 assert.strictEqual(judgeReviewers(pr(terraNo, 'No-review (head 164e17809): docs only'), WHO).ok, true);
 assert.strictEqual(judge(pr('Ruling (head 164e17809): round 2')).ok, false, 'a ruling does not replace the approving verdict of the first question');
 
+// PR body lines (learn B805-1): a Review path line always, a Reuse line when the diff adds a file that is not .md.
+const BODY = '## What\nx\n\nReview path: S (copy only)\n';
+assert.strictEqual(judgeBody(BODY, []).ok, true);
+assert.strictEqual(judgeBody('**Review path:** R (stock writes)\n- Reuse: date helper -> used formatDay', ['src/a.ts']).ok, true, 'bold and list forms count');
+assert.match(judgeBody('## What\nReviewed the path.', []).reason, /no `Review path:` line/);
+assert.strictEqual(judgeBody('', []).ok, false);
+assert.match(judgeBody(BODY, ['src/new.ts', 'src/b.ts']).reason, /adds 2 file\(s\) \(src\/new\.ts, src\/b\.ts\) and the PR body has no `Reuse:` line/);
+assert.strictEqual(judgeBody(`${BODY}Reuse: a slot helper -> none found\n`, ['src/new.ts']).ok, true);
+assert.strictEqual(judgeBody(BODY, null).ok, true, 'added files that git cannot list are not asked about');
+assert.match(judgeBody(BODY, null).reason, /added files not checked/);
+
 // Which tool calls are merges.
 assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'acme/widgets', expectedHeadSha: HEAD } }), { number: 3036, repo: 'acme/widgets' });
 assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'cd x && gh pr merge 3038 --merge --match-head-commit abc1234' } }), { number: '3038', repo: '' });
@@ -150,6 +161,7 @@ try {
   git('merge', '-q', '--no-edit', 'base');
   const merged = git('rev-parse', 'HEAD');
   assert.strictEqual(sameOwnChange(repo, 'base', reviewed, merged), true, 'a clean merge of the base adds nothing');
+  assert.deepStrictEqual(addedFiles(repo, 'base', merged), [], 'a changed file is not an added file');
   write('a.txt', 'one\nTWO\nthree\nfour\n');
   git('add', '-A'); git('commit', '-q', '-m', 'late fix');
   const late = git('rev-parse', 'HEAD');
@@ -178,6 +190,11 @@ try {
   write('notes.md', 'a note\n');
   git('add', '-A'); git('commit', '-q', '-m', 'doc');
   assert.deepStrictEqual(nonTextSince(repo, 'base', top, git('rev-parse', 'HEAD')), [], 'a .md file after the receipt is text only');
+  assert.deepStrictEqual(addedFiles(repo, 'base', git('rev-parse', 'HEAD')), [], 'an added .md file asks for no Reuse line');
+  write('c.txt', 'new\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'new file');
+  assert.deepStrictEqual(addedFiles(repo, 'base', git('rev-parse', 'HEAD')), ['c.txt'], 'a new file of the PR is an added file');
+  assert.strictEqual(addedFiles(repo, 'base', 'deadbeef00'), null, 'an unknown head gives null');
   assert.deepStrictEqual(nonTextSince(repo, 'base', merged, reviewed), null, 'the receipt commit must be an ancestor of the head');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -220,10 +237,11 @@ try {
     let s = await checkSetup(proj);
     assert.deepStrictEqual([s.names, s.rmode], [[], 'warn'], 'no list: the reviewer question is not asked');
     assert.deepStrictEqual([s.mode, s.relatedBlock], ['block', true], 'the check receipt and the related tests block by default (owner 2026-11-26)');
+    assert.strictEqual(s.bmode, 'block', 'the PR body lines block by default (learn B805-1)');
     fs.writeFileSync(machine, 'TEAM_GH_REPO="mach/two"\nTEAM_REVIEWERS="Opus, Terra"\nTEAM_MERGE_GUARD_REVIEWERS="block"\n');
-    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\nTEAM_REVIEWERS=""\nTEAM_MERGE_GUARD_REVIEWERS="off"\n');
+    fs.writeFileSync(path.join(proj, '.claude', 'team-setup.env'), 'TEAM_GH_REPO="Acme/Widgets"\nTEAM_REVIEWERS=""\nTEAM_MERGE_GUARD_REVIEWERS="off"\nTEAM_MERGE_GUARD_BODY="off"\n');
     s = await checkSetup(proj);
-    assert.deepStrictEqual([s.names, s.rmode], [['Opus', 'Terra'], 'block']);
+    assert.deepStrictEqual([s.names, s.rmode, s.bmode], [['Opus', 'Terra'], 'block', 'block'], 'the project file cannot turn the body question off');
   } finally {
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     fs.rmSync(d, { recursive: true, force: true });

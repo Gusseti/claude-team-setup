@@ -110,6 +110,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_SECRET_PRINT_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/secret-print-guard.js`, which refuses a Bash or PowerShell command that would print a file of the secrets folder into the tool output. | `block` |
 | `TEAM_SECRETS_DIRS` | machine | More secrets folders for that hook, comma-separated path parts (`.claude/secrets/` is always one). | none |
 | `TEAM_REVIEWERS` | machine | comma list of the reviewer names as the review verdict comments write them; with it `hooks/merge-guard.js` asks that the latest verdict of each listed reviewer approves the PR head | none: the question is not asked |
+| `TEAM_MERGE_GUARD_BODY` | machine | what `hooks/merge-guard.js` does when the PR body has no `Review path:` line, or no `Reuse:` line while the diff adds a file that is not a `.md` file: `block`, `warn` or `off` | `block` |
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_NITS_ISSUE` | project | rolling "small problems" issue (the rule files call it "the nits issue"; no script reads it) | none |

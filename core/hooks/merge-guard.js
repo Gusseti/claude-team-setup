@@ -36,6 +36,11 @@
 // MERGE_GUARD_REVIEWERS), `warn` (default), `block` or `off`; logged to the same file with the word "reviewers:".
 // Without TEAM_REVIEWERS the question is not asked.
 //
+// PR body (learn B805-1: 4 of 40 batch PRs had no Reuse line): a merge is refused when the PR body has no `Review path:`
+// line, or no `Reuse:` line while the diff adds a file that is not a .md file (docs and release-note fragments need
+// none). Mode: the machine key TEAM_MERGE_GUARD_BODY (or the environment's MERGE_GUARD_BODY), `block` (default), `warn`
+// or `off`; logged to the same file with the word "body:". Added files that git cannot list are not asked about.
+//
 // Stale head (owner 2026-11-30, learn B505: a PR merged 48 commits behind its base): a merge is refused when a file the PR
 // changes also changed on origin/<base> after the PR's merge base, because its receipt never ran with that change. The
 // batch merges origin/<base> into its branch and runs a delta check (check-receipt.sh --delta). No commit cap: a busy
@@ -164,8 +169,8 @@ function judgeReviewers(pr, names, sameChange = () => false) {
 }
 
 /**
- * { mode, log, rmode, names, relatedBlock } for a directory: `mode` (check receipt, default 'block') and `rmode` (latest
- * verdict per reviewer, default 'warn') are 'warn' | 'block' | 'off', `log` a path or '', `names` the reviewer list,
+ * { mode, log, rmode, bmode, names, relatedBlock } for a directory: `mode` (check receipt, default 'block'), `rmode` (latest
+ * verdict per reviewer, default 'warn') and `bmode` (PR body lines, default 'block') are 'warn' | 'block' | 'off', `log` a path or '', `names` the reviewer list,
  * `relatedBlock` whether a receipt with a related-tests WARN line is refused. The checked-in project file cannot set them.
  */
 async function checkSetup(cwd) {
@@ -173,6 +178,7 @@ async function checkSetup(cwd) {
   let relatedBlock = true;
   let mode = process.env.MERGE_GUARD_CHECK || '';
   let rmode = process.env.MERGE_GUARD_REVIEWERS || '';
+  let bmode = process.env.MERGE_GUARD_BODY || '';
   let names = '';
   let log = '';
   try {
@@ -180,12 +186,13 @@ async function checkSetup(cwd) {
     const team = teamConfig(cwd || process.cwd());
     mode = mode || team('TEAM_MERGE_GUARD_CHECK');
     rmode = rmode || team('TEAM_MERGE_GUARD_REVIEWERS');
+    bmode = bmode || team('TEAM_MERGE_GUARD_BODY');
     names = team('TEAM_REVIEWERS') || '';
     relatedBlock = !['warn', 'off'].includes(team('TEAM_RELATED_TESTS_MODE'));
     const dir = team('TEAM_REPORTS_DIR') || (team('TEAM_REPO') && path.join(team('TEAM_REPO'), '.claude', 'reports'));
     if (dir) log = path.join(dir, 'merge-guard-check.log');
   } catch { /* no config: the default modes, no log, no reviewer list */ }
-  return { mode: pick(mode, 'block'), log, rmode: pick(rmode, 'warn'), names: String(names).split(',').map((s) => s.trim()).filter(Boolean), relatedBlock };
+  return { mode: pick(mode, 'block'), log, rmode: pick(rmode, 'warn'), bmode: pick(bmode, 'block'), names: String(names).split(',').map((s) => s.trim()).filter(Boolean), relatedBlock };
 }
 
 /**
@@ -249,6 +256,30 @@ function nonTextSince(cwd, baseRef, checked, head) {
   }
 }
 
+/** The files the PR adds since its merge base with baseRef, without .md files; null when git cannot tell. */
+function addedFiles(cwd, baseRef, head) {
+  try {
+    const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=A', `${baseRef}...${head}`], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\n').map((s) => s.trim()).filter((f) => f && !/\.md$/i.test(f));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * { ok, reason }: does the PR body carry its `Review path:` line, and a `Reuse:` line when the diff adds a file
+ * (learn B805-1)? `added` is the answer of addedFiles(): null asks only for the Review path line.
+ */
+function judgeBody(body, added) {
+  const has = (word) => new RegExp(`(^|\\n)[ \\t>*_#-]*${word}\\**\\s*:`, 'i').test(String(body || ''));
+  if (!has('Review path')) return { ok: false, reason: 'the PR body has no `Review path:` line. Add `Review path: R (<the area that picked it>)` or `Review path: S (<why none>)` (orchestrate.md, Reviews) to the PR body and merge again.' };
+  if (added && added.length && !has('Reuse')) {
+    const list = added.slice(0, 3).join(', ') + (added.length > 3 ? `, and ${added.length - 3} more` : '');
+    return { ok: false, reason: `the diff adds ${added.length} file(s) (${list}) and the PR body has no \`Reuse:\` line. Add each builder's line \`Reuse: <what you searched for> -> <what you found and used, or none found>\` to the PR body and merge again.` };
+  }
+  return { ok: true, reason: `the PR body has its Review path line${added === null ? '; added files not checked (git could not compare)' : added.length ? ' and a Reuse line for its added files' : ''}` };
+}
+
 /** The files the PR changes since its merge base with baseRef that also changed on baseRef since then; null when git cannot tell. */
 function upstreamOverlap(cwd, baseRef, head) {
   const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -277,7 +308,7 @@ function readPr(number, repo, cwd) {
   const args = ['pr', 'view'];
   if (number) args.push(String(number));
   if (repo) args.push('-R', repo);
-  args.push('--json', 'number,url,state,headRefOid,baseRefName,comments');
+  args.push('--json', 'number,url,state,headRefOid,baseRefName,comments,body');
   return JSON.parse(execFileSync('gh', args, { cwd: cwd || process.cwd(), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
@@ -307,11 +338,11 @@ function nonTextIn(cwd, pr) {
 
 /**
  * The answers that have a warn mode, for a PR: [{ ok, mode, reason, what }] with `what` 'check' (the check receipt) and
- * 'reviewers' (the latest verdict per reviewer, only with a reviewer list). Each is logged as one line; `ok` false with
+ * 'reviewers' (the latest verdict per reviewer, only with a reviewer list), 'body' (the PR body lines) and 'stale'. Each is logged as one line; `ok` false with
  * mode `block` refuses the merge.
  */
 async function checkIn(cwd, pr) {
-  const { mode, log, rmode, names, relatedBlock } = await checkSetup(cwd);
+  const { mode, log, rmode, bmode, names, relatedBlock } = await checkSetup(cwd);
   const same = sameChangeIn(cwd, pr);
   const out = [];
   const add = (what, m, r) => {
@@ -325,14 +356,16 @@ async function checkIn(cwd, pr) {
   if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
   else add('check', mode, judgeCheck(pr, same, relatedBlock, nonTextIn(cwd, pr)));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
-  if (mode !== 'off') {
-    let files = null;
+  // One fetch of the base and the PR head for the two questions below; without it each passes and says so.
+  let fetched = false;
+  if (mode !== 'off' || bmode !== 'off') {
     try {
       execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
-      files = upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid);
-    } catch { /* no fetch: judgeStale passes and says so */ }
-    add('stale', mode, judgeStale(files, pr.baseRefName, pr.headRefOid));
+      fetched = true;
+    } catch { /* no fetch */ }
   }
+  if (bmode !== 'off') add('body', bmode, judgeBody(pr.body, fetched ? addedFiles(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null));
+  if (mode !== 'off') add('stale', mode, judgeStale(fetched ? upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null, pr.baseRefName, pr.headRefOid));
   return out;
 }
 
@@ -396,4 +429,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };
+module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };

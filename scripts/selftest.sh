@@ -42,7 +42,7 @@ bad=0
 for f in $(find "$CLAUDE_HOME" -name '*.sh'); do bash -n "$f" 2>/dev/null || { echo "bash -n: $f"; bad=1; }; done
 for f in $(find "$CLAUDE_HOME" -name '*.js' -o -name '*.mjs'); do node --check "$f" 2>/dev/null || { echo "node --check: $f"; bad=1; }; done
 ok "bash -n and node --check on the installed tree" $bad
-node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file, the check receipt and the latest verdict per reviewer)" $?
+node "$CLAUDE_HOME/hooks/merge-guard.selftest.js" >/dev/null 2>&1; ok "merge-guard self-check (incl. the project file, the check receipt, the latest verdict per reviewer and the PR body lines)" $?
 node "$CLAUDE_HOME/gate/jt-projects.selftest.js" >/dev/null 2>&1; ok "jt-projects self-check (owners of the listed test files, none when a file has no named owner)" $?
 node "$CLAUDE_HOME/hooks/secret-print-guard.selftest.js" >/dev/null 2>&1; ok "secret-print-guard self-check (a reader of a secrets file is refused, a substitution or an input redirect is not)" $?
 node "$CLAUDE_HOME/hooks/worktree-guard.selftest.js" >/dev/null 2>&1; ok "worktree-guard self-check (git worktree remove and a recursive delete under the worktrees folder are refused, clean-worktrees.sh is not; learn S49-3)" $?
