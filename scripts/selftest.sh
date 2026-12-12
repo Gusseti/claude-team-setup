@@ -522,6 +522,11 @@ out="$(cd "$T/crw" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_R
 rm -rf "$T/crw"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
+# learn B739-1: mask-secrets.sh masks the values of a folder of dummy key=value files, and key=value pairs of its input
+mkdir -p "$T/ms"; printf 'user=demo-user\npassword=Dummy-Pass-123\nAPI_KEY="dummykey9876"\nnote=plain\n' > "$T/ms/a.txt"; printf 'dummytoken-abcdef\n' > "$T/ms/b.txt"
+out="$(printf '%s\n' 'login as demo-user with Dummy-Pass-123' 'header x-api-key: dummykey9876' 'bare dummytoken-abcdef end' 'new_token=zzz999 other=1' '{"accessToken": "qqq777", "id": 5}' 'plain line, token count: 3' | MASK_SECRETS_DIR="$T/ms" bash "$CLAUDE_HOME/gate/mask-secrets.sh")"
+[ "$out" = "$(printf '%s\n' 'login as demo-user with ***' 'header x-api-key: ***' 'bare *** end' 'new_token=*** other=1' '{"accessToken": "***", "id": 5}' 'plain line, token count: 3')" ]; ok "mask-secrets masks the secret values of the folder and key=value pairs of the input, and leaves other text (dummy values; learn B739-1)" $?
+out="$(printf 'a\npassword=abc12345\n' | MASK_SECRETS_DIR="$T/no-such-dir" bash "$CLAUDE_HOME/gate/mask-secrets.sh")"; [ "$out" = "$(printf 'a\npassword=***')" ]; ok "mask-secrets masks by key when the secrets folder is missing" $?
 # learn B835-1: the WARN line of the project's untested-changes command is part of the receipt and never blocks it
 out="$(FAKE_PR_HEAD="$crh" TEAM_UNTESTED_CHANGES_CMD="echo 'checked 3 files'; echo 'WARN: 2 changed source file(s) have no test in this PR: a.ts, b.ts'; echo done" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 0): untested changes: 2 changed source file(s) have no test in this PR: a.ts, b.ts$'; ok "check-receipt adds the WARN line of TEAM_UNTESTED_CHANGES_CMD and still passes (learn B835-1)" $?
