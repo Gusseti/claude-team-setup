@@ -37,7 +37,7 @@ Prefer two releases over one risky one: add the new shape as nullable or with a 
 - The schema file and the SQL must describe exactly the same result; a drift check compares them.
 - A destructive statement (drop, truncate, narrowing type change, delete) gets a comment above it saying what is lost and which data check proves it is safe.
 - Find the guards that pin the migration list (grep the name of the latest existing migration in tests and scripts, for example a known-tail constant) and update them in the same branch.
-- A new or changed relation or model cannot be tested until the shared client is regenerated: say `REGENERATE: needed` in your report so the orchestrator does it before the real-database suites run.
+- A new or changed relation or model cannot be tested with the client your worktree has. Never generate a client yourself: say `REGENERATE: needed` in your report, and the orchestrator runs `bash ~/.claude/gate/own-prisma-client.sh` in the batch worktree (the batch's own client, never the shared install) before the real-database suites run. Only the Master regenerates the shared clients, after the merge (house rules, "Databases").
 
 ## Backfill and cleanup scripts
 - Dry run by default; writing needs an explicit `--apply` plus a host or environment confirmation.

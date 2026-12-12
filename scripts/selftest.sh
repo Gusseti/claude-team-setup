@@ -223,6 +223,7 @@ ok "orchestrate, SKILL, house rules and all agents point to the project overlay"
 [ ! -e "$R/core/agents/learn.md" ] && [ ! -e "$R/core/skills/master-dispatch/learn.md" ] && [ ! -e "$R/core/gate/learn-ledger.mjs" ] && [ ! -e "$R/core/gate/learn-metrics.mjs" ] && [ ! -e "$R/project-template/.claude/team/learn.md" ] \
   && ! grep -rqiE 'learn step|learn-queue|learn-ledger|learn-metrics|learning-ledger|nit-ledger|learn-proposals|TEAM_SETUP_THREAD|TEAM_LEARN_LABEL|subagent_type: "learn"' "$R/core" "$R/config" "$R/project-template" "$R/settings" "$R/install.sh" \
   && grep -q '(learn B' "$R/core/commands/orchestrate.md" && grep -q '(learn R' "$R/core/rules/CLAUDE.md"; ok "the learn step is retired: no file, setting or instruction of it is left, and the learned rules keep their tags" $?
+! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' "$R/core/commands" "$R/core/orchestrate" "$R/core/skills" "$R/core/rules" "$R/core/agents" "$R/project-template"; ok "no instruction file names the setup thread, the weekly review or a learn row (prompt audit 2, NM1)" $?
 bash "$R/scripts/check-split-map.sh" >/dev/null; ok "check-split-map: every old rule line has a row in docs/split-map.md" $?
 grep -q 'check-split-map.sh' "$R/scripts/selftest.sh"; ok "selftest runs check-split-map" $?
 

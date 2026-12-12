@@ -1,6 +1,6 @@
 # Orchestrate: Tracker: claim, close the loop, expected results, ledger
 
-Moved out of `~/.claude/commands/orchestrate.md` (owner 2026-12-07, token cost: the command body is loaded into every batch thread). The rules are unchanged; read this file at the step the pointer in `orchestrate.md` names.
+Read this file at the step the pointer in `~/.claude/commands/orchestrate.md` names.
 
 - **Claim before any work; never work an unclaimed issue.** Check first that nobody has it. For a nits-issue item also grep the open PRs for its path (learn B262). The claim label (older `agent: claude` also means claimed) plus GitHub's native issue status In progress (owner rule 2026-11-24; it replaces the label `status: in-progress`, which is no longer added but still counts as claimed on older issues): `bash ~/.claude/gate/issue-status.sh progress <N>...` at the claim, `review <N>...` when the PR is open and under review; comment `Claimed: branch <name>`. `backlog.sh` and `issue-ledger.sh` read the label and the native status. Never touch issues with the cloud claim label (`TEAM_CLAIM_LABEL_CLOUD`). Never assign the owner on an agent claim (`--add-assignee` only for `status: owner-action`/`owner-decision`).
 

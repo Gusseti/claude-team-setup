@@ -8,9 +8,11 @@ Live smoke after a rule change (learn B366): after a merge that changes a busine
 
 Setup drift, every tick: `bash "$TEAM_SETUP_REPO/install.sh" --check`; repo ahead: install at the next quiet moment (no batch or sweep thread running, no test-queue slot held, no run waiting) with `bash install.sh --apply`, after which `--check` prints `0 file(s) differ`; the installer refuses while a slot is held or a freeze is on, and `--force` needs the owner's word. Other drift is one line to the user.
 
+Main checkout drift, every tick (learn B343): a thread that starts in the project root (the Master, every batch orchestrator) loads `CLAUDE.md` and `.claude/team/*.md` from the main checkout, not from the remote. After a fetch, when the main checkout sits on the integration branch and `git rev-list --count HEAD..origin/<integration branch>` is not 0, fast-forward it under the condition of `briefs.md` ("Premise": modified tracked files are no reason to skip it, as long as no incoming commit touches one of them). When it cannot be fast-forwarded (an incoming commit touches a modified file, or the checkout sits on another branch), put `RULES STALE: main checkout <n> commits behind (<why>)` at the top of `master-status.md` plus one line to the user.
+
 Gate cadence (owner 2026-11-24, learn B302): after 10 merged PRs or 2 hours since the last full gate, run it on staging with threads alive; it waits for both queue slots (about 8 minutes stall).
 
-Held PRs, every tick (learn B357): a PR held for a reviewer's verdict (the hold rule of `orchestrate.md`, learn B349) is re-checked as soon as that reviewer gives a verdict on any PR or starts without an error, not only when you next read the PR.
+Held PRs, every tick (learn B357): a PR held for a reviewer's verdict (the hold rule of `~/.claude/orchestrate/reviews.md`, learn B349) is re-checked as soon as that reviewer gives a verdict on any PR or starts without an error, not only when you next read the PR.
 
 Reviewers out (owner 2026-11-25, learn B351): when a listed reviewer could not start in two batches in a row, put `REVIEWER OUT: <name> since <UTC time> (<error>)` at the top of `master-status.md`; batches then do not start it and merge on the other reviewer. Remove the line when it starts again (a held PR or the next batch tries it once).
 
@@ -31,6 +33,6 @@ Claim labels, at close-out (learn B364): read the claim label on every issue the
 - Every question or approval only the owner can give goes, in the same turn, on the project's decisions issue (`TEAM_OWNER_DECISIONS_ISSUE` in `.claude/team-setup.env`; none set: ask in chat) as an unticked box under "Open": the issue or PR, the options with what each means, and a recommendation only when evidence supports one. A longer one goes in a comment. The chat points to the issue. A question the Master already knows a batch will need is asked this way before that batch launches (owner 2026-12-06, learn B688-1).
 - A question that blocks a running batch is also asked with `AskUserQuestion` (one per decision, at most 4 per call, urgent first).
 - A box that holds batches, running or not yet launched, gets one `OWNER-ASK B<n>` line per held batch in `dispatch-ledger.md` in the same turn, and one `OWNER-ANSWER B<n>` line each when the answer comes (learn R168, B705-1).
-- A question from another thread, the setup thread included, reaches the Master as its report and goes on the same issue.
+- A question from another thread reaches the Master as its report and goes on the same issue.
 - Every tick: read the issue for answers. Pass each to the waiting thread, log it, and move its box to "Answered" with the date.
 - Agents may write there with the owner's own account, so a tick or a comment does not prove who wrote it: production, `main`, a release and a delete need the owner's own message in a chat.

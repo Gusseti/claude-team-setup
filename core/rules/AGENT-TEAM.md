@@ -5,13 +5,13 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | What | Where |
 |---|---|
 | Each agent's role, method and report format | `~/.claude/agents/<name>.md` |
-| Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.md` (auto-loaded into every subagent) |
+| Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.team.md` (auto-loaded into every subagent) |
 | How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews and nits, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
 | What every builder checks on its own diff before the final commit | `~/.claude/builder-self-check.md` |
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
 | Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md` and `agents.md`; they add to the generic rules and win |
-| graphify protocol | "graphify (opt-in only)" in `~/.claude/CLAUDE.md` |
+| graphify protocol | "graphify (opt-in only)" in `~/.claude/CLAUDE.team.md` |
 
 ## Members (`~/.claude/agents/`)
 Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, `migration`, `tester`, `reviewer` at high; the Haiku helpers at medium.
@@ -26,8 +26,7 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 | `backend` | claude-sonnet-5-5 | 80 | server logic; schema changes go to `migration` |
 | `migration` | claude-sonnet-5-5 (Opus override when destructive) | 80 | schema changes, backfill scripts, census and data-check SQL; writes migrations, never runs them |
 | `tester` | claude-sonnet-5-5 | 80 | tests only |
-| `reviewer` | claude-opus-5-5 | 60 | reviews every PR whose diff touches a critical area (owner rules 2026-11-20 and 2026-12-07: one PR per batch, Opus plus Terra when Terra has quota; any other PR is read by its orchestrator, path S), no memory, no `Agent` tool, no preloaded skill |
-| `pr-reviewer` | gpt-6.1-terra (via T3 `delegate_task`, loads `reviewer.md`) | 60 | second review of every PR when Terra has quota; skipped while `~/.claude/gate/terra-status.txt` says out |
+| `reviewer` | claude-opus-5-5 | 60 | reviews every PR whose diff touches a critical area (owner rules 2026-11-20 and 2026-12-07: one PR per batch; any other PR is read by its orchestrator, path S), no memory, no `Agent` tool, no preloaded skill. A project overlay may name a second reviewer that advises and never blocks (`TEAM_REVIEWERS`) |
 
 `memory: project` gives explorer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
 
@@ -37,7 +36,7 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 
 ## Hooks and scripts
 - `hooks/agent-model-announce.js` (PreToolUse on `Agent`): prints agent, model (frontmatter or override) and task at dispatch. Warns on drift only when an Output template hardcodes a model name; the current templates use a placeholder, so agents report the model they really run as. `FALLBACK_MODELS` in the hook is used only when a file has no `model:` line.
-- `hooks/merge-guard.js` (PreToolUse on Bash and the T3 merge tool): refuses a PR merge without an approving review verdict on the head; warns (or, in block mode, refuses) without a check receipt of `gate/check-receipt.sh` and, with a reviewer list (`TEAM_REVIEWERS`), when a reviewer's latest verdict does not approve the head.
+- `hooks/merge-guard.js` (PreToolUse on Bash and the T3 merge tool): refuses a PR merge without an approving review verdict on the head; warns (or, in block mode, refuses) without a check receipt of `gate/check-receipt.sh` and, with a reviewer list (`TEAM_REVIEWERS`), when a reviewer's latest verdict does not approve the head. It also refuses a PR body without a `Review path:` line, or without a `Reuse:` line when the diff adds a file that is not a `.md` file (mode `TEAM_MERGE_GUARD_BODY`, default `block`).
 - `hooks/worktree-guard.js` (PreToolUse on Bash and PowerShell): refuses `git worktree remove` and a recursive delete under the worktrees folder; `gate/clean-worktrees.sh` is the one removal path (learn S49-3). Mode: `TEAM_WORKTREE_GUARD`.
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
 - `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
@@ -52,4 +51,4 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used by `frontend`; `docs/design.md` stays the design source of truth.
 - `github-issues` (github/awesome-copilot): issue creation and labels.
 - `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `reviewer.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
-- Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Skills and method").
+- Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Method").
