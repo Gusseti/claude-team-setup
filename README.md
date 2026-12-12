@@ -8,14 +8,14 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 | Folder | Installed to | What |
 |---|---|---|
-| `core/agents/` | `~/.claude/agents/` | 10 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, learn) |
+| `core/agents/` | `~/.claude/agents/` | 9 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) |
 | `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
 | `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment) |
 | `core/rules/` | `~/.claude/CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
-| `learning/` | not installed | the setup's own improvement list: open and applied proposals (see "Learning" below) |
+| `learning/` | not installed | a closed record: the proposals of the learn step, which was retired on 2026-12-12 (see "Learning" below) |
 | `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
 | `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`. Installed like the core skills; a target that is a link is skipped |
@@ -82,7 +82,7 @@ The scripts and hooks read every `TEAM_*` key through `gate/config.sh` (bash) an
 3. the process environment.
 4. the default.
 
-The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_NITS_ISSUE`, `TEAM_PARKED_ISSUE`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_LEARN_LABEL`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
+The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_NITS_ISSUE`, `TEAM_PARKED_ISSUE`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
 
 | Key | Layer | Meaning | Default if unset |
 |---|---|---|---|
@@ -122,10 +122,8 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_GATE_WORKTREE` | machine, else project | persistent worktree of the gate | none: required by `gate.sh` |
 | `TEAM_RDB_LANES` | machine, else project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
-| `TEAM_LEARN_LABEL` | project | label of the low-priority issues the Master files for learn guards | `learn` |
-| `TEAM_SETUP_REPO` | machine | checkout of this repository: the learn step appends SETUP proposals to its `learning/proposals-open.md` | none: SETUP proposals then go to `setup-proposals-open.md` in `TEAM_REPORTS_DIR` |
+| `TEAM_SETUP_REPO` | machine | checkout of this repository: the Master runs its `install.sh --check` on every tick to see whether the installed copies still match it | none: that drift check is skipped |
 | `TEAM_MASTER_THREAD` | machine | id of the Master thread, the one place to change it at a restart: scheduled tasks read it at run time and the batch template takes its report address from it (no script reads it) | none: the Master falls back to `currentThreadId` of `t3_thread_list` |
-| `TEAM_SETUP_THREAD` | machine | id of the thread that works in this repository: the Master sends it the ids of new SETUP proposals, and it applies the sure ones (no script reads it) | none: every SETUP proposal waits for the weekly review |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
 Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
@@ -140,13 +138,12 @@ The rule files in `core/` hold only what is true for any project. What names one
 |---|---|---|
 | `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the second reviewer, merge and check commands, brief additions, stack lessons |
 | `.claude/team/agents.md` | every agent: the section `## All agents` and the section of its own role | project tools, commands an agent must never run, tenant key, harness helpers |
-| `.claude/team/learn.md` | the learn step and the weekly review | the review rule for scoring, the weekly task id and labels |
 
 The agents, commands and skill are prompts and cannot read a config file: they name project values by key ("the nits issue (`TEAM_NITS_ISSUE`)", "the claim label") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
 
-## Learning
+## Learning (retired)
 
-After each finished batch the learn step files proposals in two lists (`learning/README.md` has the full procedure). **SETUP** proposals change this repository (rules, agents, skills, scripts, hooks, installer): they are rows in `learning/proposals-open.md`, found through the machine key `TEAM_SETUP_REPO`, and a sure one is applied by the setup thread without asking, while an unsure one waits for the weekly review (`TEAM_SETUP_THREAD`; owner rule 2026-11-24); an applied one is a commit `learn(<id>): ...`, a CHANGELOG line and an install, and its row moves to `learning/applied.md`. **PROJECT** proposals change the project: a guard (a test or check) becomes a low-priority issue (label `TEAM_LEARN_LABEL`), a rule change waits in the project's local `learn-proposals-open.md`. Run ledgers stay per project in `TEAM_REPORTS_DIR`. The weekly review reads both lists.
+Until 2026-12-12 a learn step ran after every finished batch (a `learn` agent that scored the batch and queued rule proposals) and a weekly review put the unsure ones to the owner. The owner retired both on that day, after one last review. `learning/` is the closed record: `applied.md` lists every proposal that changed this repository with its commit, `proposals-open.md` the rows that were open at the end. The tags in the rule files, such as `(learn B278)` or `(learn R154)`, stay: each names the batch or proposal its rule came from. A rule now changes the way the `CLAUDE.md` of this repository says: edit, run the checks, commit, install.
 
 ## For agents
 

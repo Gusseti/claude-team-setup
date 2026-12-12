@@ -2,6 +2,8 @@
 
 The 0.3.0 split moved project-specific rules out of the generic files into a project overlay (`.claude/team/*.md`) and the project `CLAUDE.md`. This table proves nothing was lost: one row for every non-empty line of the old files (as of commit `1f28faf`, plus the first project's `CLAUDE.md`), with where its text is now. `scripts/check-split-map.sh` fails when an old line has no row.
 
+The learn step was retired on 2026-12-12 (owner decision): `core/skills/master-dispatch/learn.md` and the overlay template `learn.md` no longer exist, and `learning/README.md` is now a short note, so the rows that point there are history.
+
 - **old file / line:** the file and 1-based line number at `1f28faf` (`git show 1f28faf:<old file>`); `project CLAUDE.md` is the project instructions file the first project used before the split.
 - **now:** `core/...:N` is a line in this repository; `overlay .claude/team/...:N` is a line in the project overlay (kept in the project, not here); `project CLAUDE.md:N` is a line of the slimmed project file; `learning/...:N` is a line here. Several places mean the line was split. `dropped` means the text was an exact duplicate of a rule that stays (reason in the note).
 - **note:** `kept` the whole line is unchanged; `moved` unchanged, now in an overlay; `split` its sentences are now in the places listed, some reworded to point at the overlay; other notes say what was reworded.

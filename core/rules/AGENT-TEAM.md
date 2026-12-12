@@ -10,7 +10,7 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | What every builder checks on its own diff before the final commit | `~/.claude/builder-self-check.md` |
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
-| Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md`, `agents.md`, `learn.md`; they add to the generic rules and win |
+| Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md` and `agents.md`; they add to the generic rules and win |
 | graphify protocol | "graphify (opt-in only)" in `~/.claude/CLAUDE.md` |
 
 ## Members (`~/.claude/agents/`)

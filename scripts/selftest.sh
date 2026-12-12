@@ -78,7 +78,7 @@ same_cfg "old machine file alone: every key resolves as before" "C:/old/repo|old
 [ "$(cfg_sh "$T/plain" TEAM_RDB_A_MYSQL TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_CLAIM_LABEL TEAM_RDB_DB_NAME)" = "3308|C:/old/repo/.claude/worktrees|C:/old/repo/.claude/reports||app_test|" ]; ok "old machine file alone: derived values and new defaults" $?
 # no file at all: defaults only
 export TEAM_SETUP_ENV="$TW/missing.env"
-[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE TEAM_LEARN_LABEL TEAM_SETUP_REPO)" = "|staging|app_test||learn||" ]; ok "no file: defaults (no claim label, TEAM_LEARN_LABEL learn, TEAM_SETUP_REPO empty)" $?
+[ "$(cfg_sh "$T/plain" TEAM_CLAIM_LABEL TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_NITS_ISSUE TEAM_SETUP_REPO)" = "|staging|app_test|||" ]; ok "no file: defaults (no claim label, TEAM_SETUP_REPO empty)" $?
 # layers: project beats machine beats environment
 printf 'TEAM_CLAIM_LABEL="mach"\nTEAM_NITS_ISSUE="2"\nTEAM_GH_REPO="mach/repo"\n' > "$T/m.env"
 cat > "$T/proj/.claude/team-setup.env" <<'X'
@@ -210,16 +210,19 @@ out="$(bash "$T/gen/scripts/check-generic.sh")"; rc=$?
 echo clean > "$T/gen/a.txt"; bash "$T/gen/scripts/check-generic.sh" >/dev/null; ok "check-generic passes when the name is gone" $?
 
 # 8e project overlay: templates are copied once, every generic rule file names its overlay, the split map is complete
-ov=0; for f in orchestrate agents learn; do [ -f "$T/newproj/.claude/team/$f.md" ] || { echo "missing overlay template: $f.md"; ov=1; }; done; [ "$ov" = 0 ]; ok "--init-project copies the overlay templates (orchestrate, agents, learn)" $?
+ov=0; for f in orchestrate agents; do [ -f "$T/newproj/.claude/team/$f.md" ] || { echo "missing overlay template: $f.md"; ov=1; }; done; [ "$ov" = 0 ]; ok "--init-project copies the overlay templates (orchestrate, agents)" $?
 echo "# mine" >> "$T/newproj/.claude/team/agents.md"; I --apply --init-project "$T/newproj" | grep -q '^kept .*team/agents.md'; ok "--init-project keeps an existing overlay file" $?
 grep -q '# mine' "$T/newproj/.claude/team/agents.md"; ok "--init-project never overwrites an overlay file" $?
 bad=0
 grep -q '.claude/team/orchestrate.md' "$R/core/commands/orchestrate.md" || bad=1
 grep -q '.claude/team/orchestrate.md' "$R/core/skills/master-dispatch/SKILL.md" || bad=1
-grep -q '.claude/team/learn.md' "$R/core/skills/master-dispatch/learn.md" || bad=1
 grep -q '.claude/team/agents.md' "$R/core/rules/CLAUDE.md" || bad=1
 for a in "$R"/core/agents/*.md; do grep -q '.claude/team/agents.md' "$a" || { echo "no overlay pointer: $a"; bad=1; }; done
-ok "orchestrate, SKILL, learn, house rules and all agents point to the project overlay" $bad
+ok "orchestrate, SKILL, house rules and all agents point to the project overlay" $bad
+# The learn step was retired on 2026-12-12 (owner decision): its files and settings are gone, the learned rules and their tags stay.
+[ ! -e "$R/core/agents/learn.md" ] && [ ! -e "$R/core/skills/master-dispatch/learn.md" ] && [ ! -e "$R/core/gate/learn-ledger.mjs" ] && [ ! -e "$R/core/gate/learn-metrics.mjs" ] && [ ! -e "$R/project-template/.claude/team/learn.md" ] \
+  && ! grep -rqiE 'learn step|learn-queue|learn-ledger|learn-metrics|learning-ledger|nit-ledger|learn-proposals|TEAM_SETUP_THREAD|TEAM_LEARN_LABEL|subagent_type: "learn"' "$R/core" "$R/config" "$R/project-template" "$R/settings" "$R/install.sh" \
+  && grep -q '(learn B' "$R/core/commands/orchestrate.md" && grep -q '(learn R' "$R/core/rules/CLAUDE.md"; ok "the learn step is retired: no file, setting or instruction of it is left, and the learned rules keep their tags" $?
 bash "$R/scripts/check-split-map.sh" >/dev/null; ok "check-split-map: every old rule line has a row in docs/split-map.md" $?
 grep -q 'check-split-map.sh' "$R/scripts/selftest.sh"; ok "selftest runs check-split-map" $?
 
@@ -283,21 +286,6 @@ fi
 mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
 I --check >/dev/null; ok "the install matches the repo again after the link test" $?
 
-# 8a2 learn-metrics.mjs: activeMin leaves out a gap of over 30 minutes (learn R173)
-mkdir -p "$T/lm/home/.claude/projects/-lm-proj" "$T/lm/run"; printf 'TEAM_REPO=/lm/proj\n' > "$T/lm/env"
-for ts in 2026-11-01T10:00:00Z 2026-11-01T10:10:00Z 2026-11-01T12:00:00Z 2026-11-01T12:05:00Z; do
-  printf '{"type":"user","timestamp":"%s","message":{"content":"Master batch B9 brief"}}\n' "$ts"; done > "$T/lm/home/.claude/projects/-lm-proj/s.jsonl"
-out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B9)"
-echo "$out" | grep -q '"minutes":125,"activeMin":15'; ok "learn-metrics gives activeMin without the gaps over 30 minutes (learn R173)" $?
-# learn B480-1: the id may end in a period ("Master batch B7. The"), and B7 never matches the session of B70
-printf '{"type":"user","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Master batch B70 brief"}}\n{"type":"user","timestamp":"2026-11-02T09:50:00Z","message":{"content":"x"}}\n' > "$T/lm/home/.claude/projects/-lm-proj/b70.jsonl"
-printf '{"type":"user","timestamp":"2026-11-02T10:00:00Z","message":{"content":"Master batch B7. The brief"}}\n{"type":"user","timestamp":"2026-11-02T10:20:00Z","message":{"content":"x"}}\n' > "$T/lm/home/.claude/projects/-lm-proj/b7.jsonl"
-out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B7)"
-echo "$out" | grep -q '"minutes":20,'; ok "learn-metrics finds a batch whose brief puts a period after the id, and not the batch with a longer id (learn B480-1)" $?
-# learn B656-2: a brief launched as a pointer names no batch, the thread title does; B8 never takes the title of B80
-for s in "80 09:50" "8 09:15"; do set -- $s; printf '{"type":"custom-title","customTitle":"Batch B%s cleanup"}\n{"type":"user","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Read and follow your brief: x.md"}}\n{"type":"user","timestamp":"2026-11-02T%s:00Z","message":{"content":"x"}}\n' "$1" "$2" > "$T/lm/home/.claude/projects/-lm-proj/t$1.jsonl"; done
-out="$(cd "$T/lm/run" && HOME="$T/lm/home" USERPROFILE="$T/lm/home" TEAM_SETUP_ENV="$T/lm/env" node "$CLAUDE_HOME/gate/learn-metrics.mjs" B8)"
-echo "$out" | grep -q '"minutes":15,'; ok "learn-metrics finds a batch by its thread title when the first message is a pointer (learn B656-2)" $?
 # 8b1 diff-guard.mjs (owner decisions 2026-11-29): test weakening and shortcuts on the added lines of a branch. Each
 # guard has a fixture diff that must fail and one that must pass; a line that existed on the base is never flagged.
 dg_repo() {  # dg_repo <dir>: a repository with branch main (the base) and a test file, a snapshot and a source file
@@ -1111,13 +1099,6 @@ out="$(cd "$T/sy" && FAKE_PR_HEAD="$(G rev-parse HEAD)" PATH="$T/bin:$PATH" TEAM
 [ "$r1" = 0 ] && [ "$rc0" = 3 ] && grep -q '^capped: every changed name is in more than 0 test files' "$T/sy.cap0"; ok "symbol-tests over the cap checks the rarest names and says narrowed; capped only when no name fits (learn B484)" $?
 ( cd "$T/sy" && printf 'export const h = () => claimBatch(1);\n' > tests/_helper.ts && printf '{"MAX_BATCH_QTY":1}\n' > tests/palette.baseline.json && G add tests/_helper.ts tests/palette.baseline.json && node "$CLAUDE_HOME/gate/symbol-tests.mjs" --base origin/main --ran-list "$T/sy.ran" ) > "$T/sy.help" 2>&1
 grep -q '^NOT-RUN tests/guard.test.ts ' "$T/sy.help" && ! grep -q '_helper\|baseline\.json' "$T/sy.help"; ok "symbol-tests lists test files only, not a helper or a JSON baseline (learn B640-2)" $?
-# BIG 1: learn-ledger.mjs gap lists a finished batch without a ledger row; row refuses a second row for an id.
-mkdir -p "$T/ll"; printf '| date | id |\n| 2026-11-30 | B5 | m |\n' > "$T/ll/learning-ledger.md"
-printf '%s 08:00Z B5 done: x\n%s 08:10Z B6 done: y\n%s 08:20Z R7 blocked: z\n%sT08:30:00Z SETTLED B8 PR #1 merged\n%sT08:40:00Z REPORT B9 done (late copy)\n2020-01-01 08:00Z B1 done: old\n' "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" "$(date -u +%F)" > "$T/ll/dispatch-ledger.md"
-g="$(LEARN_REPORTS_DIR="$T/ll" TEAM_SETUP_ENV="$T/none.env" node "$CLAUDE_HOME/gate/learn-ledger.mjs" gap)"; grc=$?
-LEARN_REPORTS_DIR="$T/ll" TEAM_SETUP_ENV="$T/none.env" node "$CLAUDE_HOME/gate/learn-ledger.mjs" row B5 --closed 1/1 --prs 1 --escapes 0 --mistakes none >/dev/null 2>&1; rrc=$?
-[ "$grc" = 1 ] && [ "$g" = "$(printf 'B6\nR7\nB8\nB9')" ] && [ "$rrc" = 1 ] && [ "$(grep -c '| B5 |' "$T/ll/learning-ledger.md")" = 1 ]; ok "learn-ledger gap lists finished batches without a row; row refuses a second row (BIG 1)" $?
-( cd "$CLAUDE_HOME/gate" && node --input-type=module -e "import { buildRow } from './learn-ledger.mjs'; const r = buildRow('S7', { tokensNoCacheRead: 900000, activeMin: 30, minutes: 40, testAndQueueMin: 5, queueWaits: 1, jestRuns: 4, ratchetLaneRuns: 1, byModel: {} }, { closed: '0/1', prs: '1 (a|b)', escapes: 'pending', mistakes: 'none', fixed: '3' }, [0, 0]); process.exit(r.split('|').length - 2 === 13 && r.includes('300 per item fixed (900 / 3)') && r.includes('1 (a/b)') ? 0 : 1);" ); ok "learn-ledger builds a 13-cell row, a sweep per line fixed, a pipe in a value becomes a slash (BIG 1, BIG 3)" $?
 # T7: the file queue counts Testdeck 1.0's mirror folders above 2 (a broker that died leaves its jobs running)
 mkdir -p "$T/sl7/jt-slots/5" "$T/sl7/jt-slots/6"; echo $$ > "$T/sl7/jt-slots/5/pid"; echo $$ > "$T/sl7/jt-slots/6/pid"
 s7() { ( cd "$T" && env TESTDECK_DISABLE=1 TEAM_FAKE_FREE_MB=8000 TEAM_SETUP_ENV="$T/none.env" TMPDIR="$T/sl7" timeout 4 bash -c ". \"\$CLAUDE_HOME/gate/slots.sh\"; $1; echo took" 2>&1 ); }

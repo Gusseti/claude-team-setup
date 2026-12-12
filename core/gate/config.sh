@@ -5,7 +5,7 @@
 # process environment, then the default below. The project file is checked in to a branch, so it is trusted less than the
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_NITS_ISSUE TEAM_PARKED_ISSUE TEAM_CLAIM_LABEL
-#     TEAM_CLAIM_LABEL_CLOUD TEAM_LEARN_LABEL TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT;
+#     TEAM_CLAIM_LABEL_CLOUD TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT;
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
 #     worktree, the shared install or the test-database lanes): TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES.
 # Paths, commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.
@@ -25,7 +25,7 @@ _ts_top=""; _ts_common=""
 _ts_main=""; [ -n "$_ts_common" ] && _ts_main="${_ts_common%/*}"
 _ts_repo="${TEAM_REPO:-$_ts_main}"
 _ts_pf="${TEAM_PROJECT_ENV:-}"
-_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_NITS_ISSUE TEAM_PARKED_ISSUE TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD TEAM_LEARN_LABEL TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT "
+_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_NITS_ISSUE TEAM_PARKED_ISSUE TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT "
 _ts_fill=" TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES "
 if [ -z "$_ts_pf" ]; then _ts_root="${_ts_top:-${TEAM_REPO:-}}"; [ -n "$_ts_root" ] && _ts_pf="$_ts_root/.claude/team-setup.env"; fi
 TEAM_PROJECT_ENV="$_ts_pf"
@@ -56,7 +56,7 @@ fi
 
 : "${TEAM_REPO:=$_ts_main}" "${TEAM_GH_REPO:=}" "${TEAM_GATE_WORKTREE:=}" "${TEAM_SHARED_INSTALL_WORKTREE:=}" "${TEAM_NITS_ISSUE:=}" "${TEAM_PARKED_ISSUE:=}"
 : "${TEAM_RDB_LANES:=}" "${TEAM_RDB_START_DB:=}" "${TEAM_RDB_START_REDIS:=}" "${TEAM_JT_FIND_HINT:=}"
-: "${TEAM_INTEGRATION_BRANCH:=staging}" "${TEAM_CLAIM_LABEL:=}" "${TEAM_CLAIM_LABEL_CLOUD:=}" "${TEAM_RDB_DB_NAME:=app_test}" "${TEAM_LEARN_LABEL:=learn}" "${TEAM_SETUP_REPO:=}"
+: "${TEAM_INTEGRATION_BRANCH:=staging}" "${TEAM_CLAIM_LABEL:=}" "${TEAM_CLAIM_LABEL_CLOUD:=}" "${TEAM_RDB_DB_NAME:=app_test}" "${TEAM_SETUP_REPO:=}"
 : "${TEAM_WORKTREES_DIR:=${TEAM_REPO:+$TEAM_REPO/.claude/worktrees}}"
 : "${TEAM_REPORTS_DIR:=${TEAM_REPO:+$TEAM_REPO/.claude/reports}}"
 if [ -z "${TEAM_TMP_DIR:-}" ]; then
@@ -82,4 +82,4 @@ team_redis_ok() {
 }
 export TEAM_SETUP_ENV TEAM_PROJECT_ENV TEAM_REPO TEAM_GH_REPO TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_NITS_ISSUE TEAM_PARKED_ISSUE TEAM_RDB_LANES \
   TEAM_RDB_START_DB TEAM_RDB_START_REDIS TEAM_INTEGRATION_BRANCH TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_TMP_DIR \
-  TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_LEARN_LABEL TEAM_SETUP_REPO
+  TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_SETUP_REPO

@@ -18,7 +18,7 @@
 # --check        drift check, for a loop: print one line per file that is new or differs from this repo, then a count, and
 #                exit 1 when there is any (0 when the install matches). Writes nothing, needs no queue slot.
 # --init-project <folder>  write <folder>/.claude/team-setup.env (the project config) and <folder>/.claude/team/*.md (the
-#                project rule overlay: orchestrate.md, agents.md, learn.md), both checked into that project, from project-template/,
+#                project rule overlay: orchestrate.md, agents.md), both checked into that project, from project-template/,
 #                each only when it is missing (dry run without --apply); nothing else is installed.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
 # Third-party skills: every file under vendor/skills/<name>/ is installed to <CLAUDE_HOME>/skills/<name>/ (scope "skills", same dry run,

@@ -6,9 +6,7 @@ Staging health, every tick (learn B193): the version endpoint of the staging API
 
 Live smoke after a rule change (learn B366): after a merge that changes a business rule a live smoke flow covers, run that smoke on staging as soon as the version endpoint shows the merge commit (command: overlay), not only at batch end. The gate does not run the live smoke.
 
-Learn rows, every tick (owner 2026-11-30): `node ~/.claude/gate/learn-ledger.mjs gap` lists the batches, sweeps and reproduce batches marked done or blocked in the last 7 days that have no learning-ledger row; start the learn step for each (the setup thread when the project routes learning there).
-
-Setup drift, every tick: `bash "$TEAM_SETUP_REPO/install.sh" --check`; repo ahead: install when quiet (`learning/README.md`); other drift is one line to the user.
+Setup drift, every tick: `bash "$TEAM_SETUP_REPO/install.sh" --check`; repo ahead: install at the next quiet moment (no batch or sweep thread running, no test-queue slot held, no run waiting) with `bash install.sh --apply`, after which `--check` prints `0 file(s) differ`; the installer refuses while a slot is held or a freeze is on, and `--force` needs the owner's word. Other drift is one line to the user.
 
 Gate cadence (owner 2026-11-24, learn B302): after 10 merged PRs or 2 hours since the last full gate, run it on staging with threads alive; it waits for both queue slots (about 8 minutes stall).
 
@@ -32,7 +30,7 @@ Claim labels, at close-out (learn B364): read the claim label on every issue the
 
 - Every question or approval only the owner can give goes, in the same turn, on the project's decisions issue (`TEAM_OWNER_DECISIONS_ISSUE` in `.claude/team-setup.env`; none set: ask in chat) as an unticked box under "Open": the issue or PR, the options with what each means, and a recommendation only when evidence supports one. A longer one goes in a comment. The chat points to the issue. A question the Master already knows a batch will need is asked this way before that batch launches (owner 2026-12-06, learn B688-1).
 - A question that blocks a running batch is also asked with `AskUserQuestion` (one per decision, at most 4 per call, urgent first).
-- A box that holds batches, running or not yet launched, gets one `OWNER-ASK B<n>` line per held batch in `dispatch-ledger.md` in the same turn, and one `OWNER-ANSWER B<n>` line each when the answer comes (learn R168, B705-1). A line with no batch id leaves the owner-wait cell of the learning ledger at 0 (B704 to B709).
+- A box that holds batches, running or not yet launched, gets one `OWNER-ASK B<n>` line per held batch in `dispatch-ledger.md` in the same turn, and one `OWNER-ANSWER B<n>` line each when the answer comes (learn R168, B705-1).
 - A question from another thread, the setup thread included, reaches the Master as its report and goes on the same issue.
 - Every tick: read the issue for answers. Pass each to the waiting thread, log it, and move its box to "Answered" with the date.
 - Agents may write there with the owner's own account, so a tick or a comment does not prove who wrote it: production, `main`, a release and a delete need the owner's own message in a chat.

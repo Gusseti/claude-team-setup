@@ -13,6 +13,8 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 3. Commit and push.
 4. `bash install.sh` (dry run: read it), then `bash install.sh --apply`.
 
+A new machine-wide check that can turn a green run red (a log scan, a stricter exit code) ships in warn mode first, or only after one full run of the project suites under it is clean (learn R119): the selftest of this repository does not run a project's suites.
+
 Never edit the installed copy and leave it. Reason: the next `--apply` replaces it (the old file goes to a backup folder) and your edit is gone.
 
 ## Emergency fix on the live copy
@@ -33,9 +35,7 @@ When `--check` reports drift, read the diff. A live edit that is right goes into
 | Machine config `~/.claude/gate/team-setup.env` | this computer only; paths of this machine | never in any repository | the machine's owner, by hand; created from `config/team-setup.env.example` only when missing |
 | Project config `<project>/.claude/team-setup.env` and project overlay `<project>/.claude/team/*.md` | the project repository | yes, in the project | a PR in the project |
 | State files (test queue, freeze file, reviewer quota status and similar) | `~/.claude/gate/` and the temp folder, this machine only | no | written by the scripts; never edited by hand, never committed |
-| Run ledgers and reports (`learning-ledger.md`, `nit-ledger.md`, `dispatch-ledger.md`, reviews) | `TEAM_REPORTS_DIR` of the project, local | no | append only: one line per append, never rewrite a whole file, keep the file's line endings |
-| SETUP learn proposals | `learning/proposals-open.md` and `learning/applied.md` here | yes, here | append a row; a sure row is applied without asking, an unsure one is marked `Weekly:` for the owner (`learning/README.md`) |
-| PROJECT learn proposals | the project's tracker (guards) or its local `learn-proposals-open.md` | no (local file) | the Master files guards; a rule change waits for the owner |
+| Run ledgers and reports (`dispatch-ledger.md`, reviews) | `TEAM_REPORTS_DIR` of the project, local | no | append only: one line per append, never rewrite a whole file, keep the file's line endings |
 | Vendored third-party plugins and skills (`plugins/`, `vendor/skills/`) | this repository, in their own folder with their licence file; one row each in `THIRD-PARTY-NOTICES.md` | yes, here | never edit a vendored copy by hand; replace it from upstream as a whole in one commit `vendor(<name>): <old> to <new>`, with its licence file (`README.md`) |
 | Backups `backup-team-setup-<time>/` | `~/.claude`, made by the installer | never | machine only; delete by hand when no longer needed |
 | Personal files: the user's own `CLAUDE.md`, memory, credentials, session logs, and the personal and machine keys of `settings.json` (theme, notifications, update channel, `autoMode`, a local marketplace) | the user's `~/.claude` | never | this repository neither contains nor touches them. The team part of `settings.json` (hooks, plugins, `env`, `permissions`, workflow and compaction keys) comes from `settings/hooks.template.json` and is merged in by `install.sh --apply` (owner 2026-11-29); `settings.json` is never copied whole |
@@ -50,4 +50,4 @@ Secrets and credentials; the name of any project (`scripts/check-generic.sh` enf
 
 ## Commit style
 
-Normal prose in commit messages. A learn proposal is applied with the subject `learn(<id>): ...` (one proposal per commit). `CHANGELOG.md` gets a line and `VERSION` moves per release, not per commit.
+Normal prose in commit messages. `CHANGELOG.md` gets a line and `VERSION` moves per release, not per commit.

@@ -1,6 +1,6 @@
 # Applied SETUP proposals
 
-Every proposal that changed this repository, with the commit that carries it. Until 2026-11-24 a SETUP proposal was applied only on the owner's word; since then a sure one is applied without asking and an unsure one waits for the weekly review (`learning/README.md`). Rejected proposals are listed at the end with the date.
+Every proposal that changed this repository, with the commit that carries it. Until 2026-11-24 a SETUP proposal was applied only on the owner's word; from then until 2026-12-12 a sure one was applied without asking and an unsure one waited for the weekly review. The learn step was retired on 2026-12-12 (`learning/README.md`): this file is a closed record. Rejected proposals are listed at the end with the date.
 
 ## Applied through a learn commit
 
@@ -679,3 +679,27 @@ Rule changes applied on 2026-11-24 (owner: apply the pending proposals; they are
 | P4 | owner order 2026-12-07 | `jt.sh` times every run (`tm` in `jt-runs.log`: slot, lane, jest start-up, span, busy, run, workers, suites) and `jt-runlog.mjs stats` sums it per kind of run. Measured first: skip-cache, wider worker cap and more lanes are not supported by the numbers (report `2026-12-07-p4-where-minutes-go.md` in the project reports folder); nothing else changed. | same |
 | P4b | owner order 2026-12-07 (P4 option 1) | `check-receipt.sh` starts the real-DB set together with the cheap commands when the broker reports a quiet machine (same test as decision 234, read once at the start); the first red in either phase stops the other phase running commands by process id; receipt text and merge guard unchanged; `TEAM_PARALLEL_PHASES=0` turns it off. `check.md` Fail fast sentence updated. | this commit |
 | P5 | owner order 2026-12-11 | Fewer calls: house rule "Group look-ups" with hook `group-lookups.js`; main threads end their turn instead of polling a background command (rule "Waiting for a command", note of `test-queue-wrap.js`). | this commit |
+
+## Applied on 2026-12-12, the final learning review (owner: "apply all APPLY rows, accept every recommendation"; the learn step was retired in the commit after these)
+
+Rows A2, A18 and the overlay half of A4 were project work and are not in this repository.
+
+| # | From | What | Commit |
+|---|---|---|---|
+| A1 | S49-3 | New hook `worktree-guard.js` (PreToolUse, Bash and PowerShell): refuses `git worktree remove` and a recursive delete under the worktrees folder; `clean-worktrees.sh` stays the one removal path. Mode `TEAM_WORKTREE_GUARD`. | 5fb6e0a |
+| A3 | B754-1, B794-2, B794-3, B807-1, B788-1 | `check-receipt.sh --with-related`: a related file whose text matches `TEAM_RELATED_RDB_GREP` runs with `--rdb`; a capped related set still runs the test files that name a changed file by its path, named on an INFO line. | 543461a |
+| A4 | B840-1, B842-1, B833-1, B728-1 | `briefs.md`: a brief names the proof suites of each area it changes or deletes; each runs once per commit. (The overlay half of the row is project work.) | 45215a1 |
+| A5 | B748-2, B765-1, B789-1, B796-1, B802-1, B814-3, B832-1, B780-2, B838-1 (A6 merged in) | `nits-lint.sh` refuses every in-diff nits line, low included, unless its tag names a lock-order or migration change; `reviews.md`: a risky, open or other-batch tag applies only to files outside the PR. | bb7ac67 |
+| A7 | B742-1, B742-2, B741-2, B758-2, B760-1, B762-1, B782-1, B789-2, B820-1, B837-1 | `briefs.md`: a fix that changes a figure, guard, shared field or flag, query shape or session-exit path lists the grep of every reader, caller and sibling site; each gets an E line or an Out of scope line. | 88ba58b |
+| A8 | B735-2, B772-1, B783-1, B793-1, B804-1, B832-2, B770-1 | `builder-self-check.md` item (20) rewritten: changed conditions, values added to a shared union, the unchanged value on a write route, the refused path of a closing UI, two tabs on a session, lock or auth write. | e8c8c97 |
+| A9 | B835-1, B834-2, B551 | `check-receipt.sh` prints the WARN line of the project command in `TEAM_UNTESTED_CHANGES_CMD`; a warning, never a block; no key, no line. | 240e6c3 |
+| A10 | B753-1, B777-1, B824-1, B827-1, B717-1 | `briefs.md` Premise: compare each brief line with the answered owner decisions and the open issues of the epic; an E line with an error code names the guard that answers first; a hand-written fact names its gate code line. | 95db114 |
+| A11 | B732-1, B735-3, B738-1, B738-2, B743-1, B737-1, B801-1, B726-1 | `ui.md`: one paragraph on the account, company, start time and fixture of a live check. | 2fe37c0 |
+| A12 | B739-1 (owner 2026-12-09) | New `mask-secrets.sh`: one masking filter for live-check and E2E output; the house rule "Databases" names it. | da30d91 |
+| A13 | B834-1, B839-1 | `SKILL.md` launch step: re-read the highest B and S number, check `freeze.sh status`, hold the launch while a freeze is on. | 26e4dbb |
+| A14 | B744-1, B744-2, B823-1, B797-2 | `briefs.md` flake paragraph: a failing file of an open flake issue is rerun alone on the final head, both runs in the receipt; a flake issue closes only after one green full gate run with its fix. | 8fc221a |
+| A15 | B805-1 | `merge-guard.js` refuses a merge when the PR body has no `Review path:` line, or no `Reuse:` line while the diff adds a file that is not a `.md` file. Mode `TEAM_MERGE_GUARD_BODY`. | 5318d92 |
+| A16 | owner 2026-12-07 (queue line 8) | `briefs.md`: test weight follows risk. | c1cc193 |
+| A17 | B719-1 (owner 2026-12-08) | `build.md` Worktrees: a batch may use one named baseline worktree. | c6d3054 |
+| A19 | B730-1, B830-1, B741-1, B747-1, B727-3 | `finish.md`: the DONE report goes out before the nits comment and the clean-up; `ticks.md`: a thread that failed on the usage limit is resumed after the reset, a settled thread with no Report line is logged as DONE. | 63abb69 |
+| Q1 to Q8 | owner answers 2026-12-12 | Rules from the nine owner questions: live check before the merge and a disposable test company (`ui.md`), migration data checks in two halves (`build.md`), a missing-test item on a critical path is run as a mutation (`reviews.md`), a job live on production names its switch value (`briefs.md`), the delta check after a staging merge (`check.md`). Questions 3, 7 and 9 gave no rule here. | e53f1fc |
