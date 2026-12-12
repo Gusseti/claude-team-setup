@@ -522,6 +522,11 @@ out="$(cd "$T/crw" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_R
 rm -rf "$T/crw"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
+# learn B835-1: the WARN line of the project's untested-changes command is part of the receipt and never blocks it
+out="$(FAKE_PR_HEAD="$crh" TEAM_UNTESTED_CHANGES_CMD="echo 'checked 3 files'; echo 'WARN: 2 changed source file(s) have no test in this PR: a.ts, b.ts'; echo done" cr --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q '^Check: PASS' && echo "$out" | grep -q '^- WARN (exit 0): untested changes: 2 changed source file(s) have no test in this PR: a.ts, b.ts$'; ok "check-receipt adds the WARN line of TEAM_UNTESTED_CHANGES_CMD and still passes (learn B835-1)" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_UNTESTED_CHANGES_CMD="echo 'every changed file has a test'" cr --dry-run 7 'true')"; out2="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'true')"; out3="$(FAKE_PR_HEAD="$crh" TEAM_UNTESTED_CHANGES_CMD="echo 'WARN: x'" cr --delta --dry-run 7 'true')"
+echo "$out" | grep -q '^- PASS: untested changes: every changed file has a test$' && ! echo "$out2$out3" | grep -q 'untested changes'; ok "check-receipt: a clean untested-changes run is a PASS line; no key or a delta check adds no line (learn B835-1)" $?
 # learn R263: the project's core-paths line is part of the receipt and never blocks it
 out="$(FAKE_PR_HEAD="$crh" TEAM_CORE_PATHS_CMD="echo '  a.ts'; echo 'core: TOUCHED 1 file(s): a.ts'" cr --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- INFO: core paths: core: TOUCHED 1 file(s): a.ts$'; ok "check-receipt adds the last line of TEAM_CORE_PATHS_CMD (learn R263)" $?

@@ -71,6 +71,8 @@
 # caps the related set, the test files that name a changed file by its path are added too and named on an INFO line.
 # Red-first (owner 2026-12-06, learn B653-1): after the commands pass, `jt-runlog.mjs check` runs over the test files the branch adds or
 # changes and adds one line; NO-RED is a WARN by default (TEAM_RED_FIRST_MODE: warn, block or off; see the block below).
+# Untested changes (learn B835-1): with the machine key TEAM_UNTESTED_CHANGES_CMD the receipt adds the WARN line of the
+# project's untested-changes command; it never fails the receipt (see the block below).
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
@@ -403,6 +405,20 @@ if [ "$smode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   ssum="$(printf '%s\n' "$sout" | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$syrc" = 0 ]; then res="PASS"; elif [ "$syrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$smode" = block ]; then res="FAIL (exit $syrc)"; failed=1; else res="WARN (exit $syrc)"; fi
   lines="$lines- $res: symbol tests: ${ssum#symbol tests: }"$'\n'
+fi
+# Untested changes (learn B835-1, B834-2; owner 2026-12-12: a warning, never a block): TEAM_UNTESTED_CHANGES_CMD names
+# the project's command that lists changed source with no test in the PR. Its first line that starts with WARN (else
+# its last line) goes on the receipt: PASS when it exits 0 and prints no WARN line, else WARN. Without the key there is
+# no such line. Not on a delta check.
+if [ -n "${TEAM_UNTESTED_CHANGES_CMD:-}" ] && [ -z "$failed" ] && [ -z "$delta" ]; then
+  uout="$(bash -c "$TEAM_UNTESTED_CHANGES_CMD" 2>&1)"; urc=$?
+  printf '%s\n' "$uout" >&2
+  uclean="$(printf '%s\n' "$uout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$')"
+  usum="$(printf '%s\n' "$uclean" | grep -m1 '^WARN')"
+  if [ "$urc" = 0 ] && [ -z "$usum" ]; then res="PASS"; else res="WARN (exit $urc)"; fi
+  [ -n "$usum" ] || usum="$(printf '%s\n' "$uclean" | tail -1)"
+  usum="${usum#WARN}"; usum="${usum#:}"; usum="${usum# }"
+  lines="$lines- $res: untested changes: ${usum:0:200}"$'\n'
 fi
 # Receipt note (learn R263): TEAM_CORE_PATHS_CMD names a project command whose last output line says what the diff
 # touches (for example its core files). The line is information: a failing command adds a WARN line, never a FAIL.
