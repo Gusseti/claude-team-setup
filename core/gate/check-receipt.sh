@@ -66,8 +66,9 @@
 # No totals (learn R169): a jt.sh command that exits 0 but prints no jest "Tests:" line with at least 1 test is a
 # FAIL ("no jest totals"): B393 got a PASS receipt whose test line held only "jt: --maxWorkers=1".
 # --with-related (owner 2026-12-06, learn R261): adds the related test files the guard names as not in the run to this call as
-# extra commands; see the block after `cmds=("$@")` below for the three optional machine keys TEAM_RELATED_RUN_CMD,
-# TEAM_RELATED_RUN_DIR and TEAM_RELATED_RDB_PATTERN. Needs TEAM_RELATED_TESTS_CMD.
+# extra commands; see the block after `cmds=("$@")` below for the four optional machine keys TEAM_RELATED_RUN_CMD,
+# TEAM_RELATED_RUN_DIR, TEAM_RELATED_RDB_PATTERN and TEAM_RELATED_RDB_GREP. Needs TEAM_RELATED_TESTS_CMD. When the guard
+# caps the related set, the test files that name a changed file by its path are added too and named on an INFO line.
 # Red-first (owner 2026-12-06, learn B653-1): after the commands pass, `jt-runlog.mjs check` runs over the test files the branch adds or
 # changes and adds one line; NO-RED is a WARN by default (TEAM_RED_FIRST_MODE: warn, block or off; see the block below).
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
@@ -217,19 +218,39 @@ cmds=("$@")
 # files it names as "not in the run" are added to this call as extra commands (one `--files-from` run, and a second one
 # with --rdb for the files that match TEAM_RELATED_RDB_PATTERN). TEAM_RELATED_RUN_DIR is the folder the run starts in
 # (default the top of the worktree; a path the guard prints under it loses that prefix), TEAM_RELATED_RUN_CMD the
-# command that takes `--files-from <file>` (default jt.sh of this folder). A capped guard (exit 3) lists nothing.
+# command that takes `--files-from <file>` (default jt.sh of this folder). A capped guard (exit 3) lists nothing itself.
 if [ -n "$withrel" ]; then
   [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
   gd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
-  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$wl" 2>&1)"
+  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$wl" 2>&1)"; wrc=$?
   wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
   printf '%s\n' "$wout" | sed 's/\x1b\[[0-9;]*m//g' \
     | awk -v pre="$wpre" '/^RELATED TESTS .*not in the run/ { on = 1; next } on && /^  [^ ]/ { sub(/^  /, ""); sub(/  \(.*$/, ""); if (pre != "" && index($0, pre) == 1) $0 = substr($0, length(pre) + 1); print; next } { on = 0 }' \
     | sort -u > "$run/related.txt"
-  if [ -n "${TEAM_RELATED_RDB_PATTERN:-}" ]; then
-    grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" > "$run/related-rdb.txt"; grep -vE "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" > "$run/related-plain.txt"
-  else cp "$run/related.txt" "$run/related-plain.txt"; : > "$run/related-rdb.txt"; fi
+  # A capped related set (learn B754-1, B794-2): the guard compared a narrowed set or none (exit 3), so the test files
+  # that name a changed file by its path (an import, or a read of the file as text) are found here with one `git grep`
+  # of the changed paths without their extension, and always run; the receipt names them.
+  if [ "$wrc" = 3 ] || printf '%s\n' "$wout" | grep -qiE '^capped|is over the limit'; then
+    wbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"
+    [ -n "$wbase" ] && git diff --name-only --diff-filter=AMR "$wbase" HEAD 2>/dev/null | tr -d '\r' \
+      | grep -vE '\.(test|spec|pw)\.' | grep / | sed -E 's/\.[A-Za-z0-9]+$//' > "$run/stems.txt"
+    if [ -s "$run/stems.txt" ]; then
+      git grep -l -F -f "$run/stems.txt" -- '*.test.*' '*.spec.*' 2>/dev/null | tr -d '\r' \
+        | awk -v pre="$wpre" 'pre == "" { print; next } index($0, pre) == 1 { print substr($0, length(pre) + 1) }' | sort -u > "$run/direct.txt"
+      if [ -s "$run/direct.txt" ]; then
+        sort -u -o "$run/related.txt" "$run/related.txt" "$run/direct.txt"
+        relinfo="- INFO: related tests capped: $(grep -c . "$run/direct.txt") test file(s) that name a changed file by its path were added to the run: $(head -30 "$run/direct.txt" | tr '\n' ' ' | sed 's/ $//; s/ /, /g')$([ "$(grep -c . "$run/direct.txt")" -gt 30 ] && echo ', and more')"$'\n'
+      fi
+    fi
+  fi
+  # Real-DB files: by path (TEAM_RELATED_RDB_PATTERN) or by what the file holds (TEAM_RELATED_RDB_GREP, an extended
+  # regular expression, such as the import of the project's real-database helper or the name of its database URL
+  # variable; learn B794-3, B807-1: a real-DB test whose name did not match the path pattern ran without a database).
+  : > "$run/related-rdb.txt"
+  [ -z "${TEAM_RELATED_RDB_PATTERN:-}" ] || grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" >> "$run/related-rdb.txt"
+  [ -z "${TEAM_RELATED_RDB_GREP:-}" ] || ( cd "$wdir" 2>/dev/null && grep -vxFf "$run/related-rdb.txt" "$run/related.txt" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$TEAM_RELATED_RDB_GREP" 2>/dev/null ) >> "$run/related-rdb.txt"
+  grep -vxFf "$run/related-rdb.txt" "$run/related.txt" > "$run/related-plain.txt"
   wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gd/jt.sh\"}"; nrel=0
   for wk in plain rdb; do
     wf="$run/related-$wk.txt"; wn="$(grep -c . "$wf")"; [ "$wn" -gt 0 ] || continue
@@ -312,6 +333,7 @@ if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
 fi
 if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
+[ -z "$failed" ] && lines="$lines${relinfo:-}"
 # Red-first line (owner 2026-12-06, learn B653-1; learn R182): `jt-runlog.mjs check` over the test files the branch adds or
 # changes. A file with no failing run logged before the source change of its commit (NO-RED) is reported; the written
 # step in orchestrate.md was easy to skip. Machine key TEAM_RED_FIRST_MODE: `warn` (the default: a WARN line, the receipt

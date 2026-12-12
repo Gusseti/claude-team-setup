@@ -502,6 +502,22 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith.sh" TEAM_RELA
 [ "$rc" = 0 ] && echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb b.real.test.ts 1 total'; ok "check-receipt --with-related adds the related files the guard lists, real-DB ones with --rdb, under the run folder (learn R261)" $?
 FAKE_PR_HEAD="$crh" cr --with-related --dry-run 7 'true' >/dev/null; rc=$?
 [ "$rc" = 2 ]; ok "check-receipt --with-related is refused without TEAM_RELATED_TESTS_CMD (learn R261)" $?
+# learn B794-3, B807-1: a related file that holds the real-database marker runs with --rdb although its path matches no pattern
+printf 'import { db } from "../support/real-db";\n' > "$T/cr/tests/c.test.ts"; printf 'it("p", () => 1);\n' > "$T/cr/tests/a.test.ts"
+printf '%s\n' 'printf "RELATED TESTS not in the run (2 of 2):\n  tests/a.test.ts\n  tests/c.test.ts\n" >&2; exit 1' > "$T/relwith2.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith2.sh" TEAM_RELATED_RUN_CMD="bash $T/relrun.sh" TEAM_RELATED_RUN_DIR=tests TEAM_RELATED_RDB_GREP='support/real-db|TEST_DB_URL' TEAM_RELATED_TESTS_MODE=warn cr --with-related --dry-run 7 'true')"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb c.test.ts 1 total'; ok "check-receipt --with-related runs a related file with --rdb when it holds the TEAM_RELATED_RDB_GREP marker (learn B794-3)" $?
+rm -f "$T/cr/tests/c.test.ts" "$T/cr/tests/a.test.ts"
+# learn B754-1, B794-2: a capped related set still runs the test files that name a changed file by its path, and the receipt names them
+printf '%s\n' 'echo "related set of 900 is over the limit 300"; exit 3' > "$T/relcapw.sh"
+crwg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crw" "$@"; }
+mkdir -p "$T/crw/tests" "$T/crw/src/svc"; crwg init -q -b main; printf 'export const a = 1;\n' > "$T/crw/src/svc/a.ts"
+printf 'import { a } from "../src/svc/a";\nit("x", () => a);\n' > "$T/crw/tests/x.test.ts"; printf 'it("y", () => 1);\n' > "$T/crw/tests/y.test.ts"
+crwg add -A; crwg commit -q -m base; crwg update-ref refs/remotes/origin/main HEAD
+printf 'export const a = 2;\n' > "$T/crw/src/svc/a.ts"; crwg commit -q -am change; crwh="$(crwg rev-parse HEAD)"
+out="$(cd "$T/crw" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_INTEGRATION_BRANCH=main FAKE_PR_HEAD="$crwh" TESTDECK_DISABLE=1 TEAM_RED_FIRST_MODE=off TEAM_SYMBOL_TESTS_MODE=off GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 TEAM_RELATED_TESTS_CMD="bash $T/relcapw.sh" TEAM_RELATED_RUN_CMD="bash $T/relrun.sh" TEAM_RELATED_RUN_DIR=tests bash "$CLAUDE_HOME/gate/check-receipt.sh" --with-related --dry-run 7 'true' 2>/dev/null)"; rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'Tests: plain x.test.ts 1 total' && echo "$out" | grep -q '^- INFO: related tests capped: 1 test file(s) that name a changed file by its path were added to the run: x.test.ts$' && ! echo "$out" | grep -q 'y.test.ts'; ok "check-receipt --with-related: a capped guard still runs the tests that name a changed file by its path and names them (learn B754-1)" $?
+rm -rf "$T/crw"
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" TEAM_RELATED_TESTS_MODE=block cr --delta --dry-run 7 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Delta check: PASS (head $crh)" ] && ! echo "$out" | grep -q 'related tests'; ok "check-receipt --delta posts a delta receipt and runs no related-tests guard" $?
 # learn R263: the project's core-paths line is part of the receipt and never blocks it
