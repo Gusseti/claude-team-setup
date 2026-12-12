@@ -44,7 +44,7 @@ Return a compact report:
 - `path/to/other.ts:88` — ...
 
 ## How it works (if asked)
-<brief flow: A calls B which writes to C. 3-6 bullets max.>
+<brief flow: A calls B which writes to C.>
 
 ## Gaps / unknowns
 <anything you couldn't determine, or "none">
@@ -53,7 +53,7 @@ Return a compact report:
 - `path:line` - problem - suggested fix (or "NITS: none")
 ```
 
-Keep the whole report under ~400 words unless explicitly asked to go deep. No preamble, no "I will now…". Just the report.
+Keep the report to what answers the question: the caller reads conclusions and pointers, not file contents. No preamble, no "I will now…". Just the report.
 
 When asked to go deep (audits, sweeps, long finding lists), write the full report to `.claude/reports/<YYYY-MM-DD>-scout-<slug>.md` in the main repository root (gitignored; creating that one file is the only project write you may do) and return the Answer, a count of findings and the path.
 

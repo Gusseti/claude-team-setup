@@ -8,7 +8,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 | Folder | Installed to | What |
 |---|---|---|
-| `core/agents/` | `~/.claude/agents/` | 9 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) |
+| `core/agents/` | `~/.claude/agents/` | 10 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, learn) |
 | `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
