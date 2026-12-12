@@ -406,8 +406,10 @@ out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: other-bat
 [ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   `a.ts:2`.* - in-diff: fix it in this PR (PR #42)$'; ok "nits-lint --pr fails a line on a file the PR changes and names the PR (#3335 E1)" $?
 out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned' | nld --base base)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^IN-DIFF   a.ts:1 .*in-diff: fix it in this PR (diff base...HEAD)$'; ok "nits-lint --base fails an untagged line from git diff <ref>...HEAD (#3335 E1)" $?
-out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big: 60 lines]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: stock]' | nld --pr 42)"; rc=$?
-[ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-TAGGED ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-TAGGED \[reason: risky: stock\] a.ts:1 .*(PR #42)$' && ! echo "$out" | grep -q '^IN-DIFF   '; ok "nits-lint --pr passes an in-diff line tagged risky or big and lists it with its tag (learn R193)" $?
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big: 60 lines, lock order of two services]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: migration]' | nld --pr 42)"; rc=$?
+[ "$rc" = 0 ] && [ "$(echo "$out" | grep -c '^IN-DIFF-TAGGED ')" = 2 ] && echo "$out" | grep -q '^IN-DIFF-TAGGED \[reason: risky: migration\] a.ts:1 .*(PR #42)$' && ! echo "$out" | grep -q '^IN-DIFF   '; ok "nits-lint --pr passes an in-diff line whose risky or big tag names a lock-order or migration change and lists it with its tag (learn R193)" $?
+out="$(printf '%s\n' '- [ ] `a.ts:2` - x - y - low - reasoned [reason: big: 60 lines]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: risky: stock]' '- [ ] a.ts:3 - x - y - low - reasoned [reason: open]' | nld --pr 42)"; rc=$?
+[ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^IN-DIFF   ')" = 3 ] && ! echo "$out" | grep -q '^IN-DIFF-TAGGED '; ok "nits-lint --pr refuses every in-diff line, low included, whose tag names no lock-order or migration change (learn B748-2)" $?
 out="$(printf '%s\n' '- [ ] `b.ts:2` - x - y - low - reasoned [reason: other-batch]' | nld --pr 42)"; rc=$?
 [ "$rc" = 0 ] && ! echo "$out" | grep -q 'IN-DIFF'; ok "nits-lint --pr passes a line outside the PR's files (#3335 E2)" $?
 a="$(printf '%s\n' 'NITS: none' | nld --pr 42)"; ra=$?; b="$(printf '%s\n' 'NITS: none' | nld)"; rb=$?
@@ -420,7 +422,7 @@ nld --pr x </dev/null >/dev/null; [ "$?" = 2 ]; ok "nits-lint refuses a PR numbe
 out="$(printf '%s\n' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 line]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 30 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 31 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 4 files]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 1 files]' | nld)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 4 ] && ! echo "$out" | grep '^BIG-SIZE ' | grep -q '31 lines\|4 files'; ok "nits-lint --stdin refuses a big park with no size or at most 30 lines in one file (learn R248)" $?
 # learn R255: on a file the PR changes, the files that import it are no size
-out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files, 1 line]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 3 files, 60 lines]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 192 files]' | nld --pr 42)"; rc=$?
+out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files, 1 line]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 3 files, 60 lines, a migration]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 192 files]' | nld --pr 42)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 2 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE  a.ts:1 .*191 files.*the PR changes this file')" = 2 ]; ok "nits-lint --stdin --pr refuses a big park on a changed file with no line count over 30 (learn R255)" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)

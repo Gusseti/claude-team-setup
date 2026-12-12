@@ -18,8 +18,9 @@
 #   PAST-END  the line number it cites is past the end of that file
 #   RISKY     a [reason: risky] tag that names no stock, auth, tenant or migration reason, or that sits on a docs,
 #             changes or Markdown file (a doc line in a touched file is fixed, never tagged; learn R171)
-#   IN-DIFF   (with --pr or --base) the cited file is one the PR changes: "in-diff: fix it in this PR"; a line tagged
-#             [reason: risky ...] or [reason: big] prints IN-DIFF-TAGGED instead and does not fail (learn R193), unless it
+#   IN-DIFF   (with --pr or --base) the cited file is one the PR changes: "in-diff: fix it in this PR", for every line,
+#             low included (learn B748-2). Only a line whose [reason: risky ...] or [reason: big ...] tag names a
+#             lock-order or migration change prints IN-DIFF-TAGGED instead and does not fail (learn R193), unless it
 #             is medium or high: IN-DIFF-SEV, fixed in this PR as well (owner 2026-11-30, learn B486)
 # The ref is origin/<TEAM_INTEGRATION_BRANCH>; NITS_LINT_REF overrides it. Read-only.
 # Exit code: 0 when the open lines are clean, 1 when it printed a problem, 2 when the issue or the PR's changed files
@@ -91,8 +92,10 @@ while IFS= read -r line; do
     if [ "$src" = stdin ] && printf '%s\n' "$itag" | grep -qE 'big[^]]*([2-9]|[1-9][0-9]+) *files' && { [ -z "$bn" ] || [ "$bn" -le 30 ]; }; then
       echo "BIG-SIZE  $short - the PR changes this file: state the lines of the fix, over 30, or fix it; files that import it do not count"; bad=1
     fi
+    # learn B748-2 (and nine more batches): a low line tagged risky or big on a file of the PR was parked and came back
+    # as its own batch. Only a tag whose reason names a lock-order or migration change may still be handed over.
     if [ -n "$itag" ] && printf '%s\n' "$item" | grep -qiE ' - (medium|high)( -|$| \[)'; then echo "IN-DIFF-SEV $itag $short - medium or high: fix it in this PR ($where)"; bad=1
-    elif [ -n "$itag" ]; then echo "IN-DIFF-TAGGED $itag $short ($where)"
+    elif [ -n "$itag" ] && printf '%s\n' "$itag" | grep -qiE 'lock[ -]?order|migration'; then echo "IN-DIFF-TAGGED $itag $short ($where)"
     else echo "IN-DIFF   $short - in-diff: fix it in this PR ($where)"; bad=1; fi
   fi
   if ! git cat-file -e "$ref:$path" 2>/dev/null; then echo "NO-FILE   $short"; bad=1; continue; fi
