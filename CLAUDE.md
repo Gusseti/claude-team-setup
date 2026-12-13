@@ -9,7 +9,7 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 ## Changing a rule file, script, hook or agent
 
 1. Edit it here (under `core/`, `project-template/`, `settings/`, `config/`, `scripts/`, `docs/`).
-2. Run the three checks: `bash scripts/check-no-secrets.sh`, `bash scripts/check-generic.sh`, `bash scripts/selftest.sh` (about 2 minutes).
+2. Run the three checks: `bash scripts/check-no-secrets.sh`, `bash scripts/check-generic.sh`, `bash scripts/selftest.sh` (about 2 minutes). A change that touches only Markdown runs `bash scripts/check-docs.sh` instead (owner 2026-12-13). Reason: the selftest tests the scripts, the hooks and the installer, which rule text cannot break; the fast check runs the first two checks itself and what the selftest asserts about the text (the size budgets, the phrases and the links). It exits 2 and names the file when the change is not docs-only: a file that is not `.md`, a `.md` file added or removed under `core/`, `vendor/` or `plugins/`, or a changed front matter there (front matter is configuration of an agent, command or skill, not text). Then run the selftest.
 3. Commit and push.
 4. `bash install.sh` (dry run: read it), then `bash install.sh --apply`.
 
@@ -26,6 +26,8 @@ When `--check` reports drift, read the diff. A live edit that is right goes into
 ## The install guard
 
 `install.sh --apply` is never run while a test-queue slot is held or a freeze is on: the installer refuses (exit 4). Do not pass `--force` to get around it without the owner's word. Reason: agents are running tests on those scripts; replacing them mid-run breaks the run.
+
+One case goes on by itself (owner 2026-12-13): when every file the apply would write is a `.md` file, a held slot does not refuse it; the installer prints one line that says so. Reason: replacing rule text cannot break a running test, and on a busy machine a slot is held nearly all the time, so rule text never got installed. A script, a hook, a config file or a pending `settings.json` merge in the set refuses as before, and a freeze refuses every apply, Markdown or not.
 
 ## What lives where
 

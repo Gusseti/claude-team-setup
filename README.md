@@ -157,7 +157,9 @@ An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS
 
 Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `bash scripts/selftest.sh` (installs into a temp folder and checks it; it takes a few minutes). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
 
-Two files have a size budget (they are loaded into every orchestrator session): `core/commands/orchestrate.md` at most 45056 bytes and `core/skills/master-dispatch/SKILL.md` at most 20480 bytes. `selftest.sh` checks both.
+A change that touches only Markdown runs `bash scripts/check-docs.sh` instead of the selftest (about a minute, most of it the secrets scan): it runs the two commit checks, the size budgets and the phrases the selftest asserts on the rule text, and it exits 2 and names the file when the change is not docs-only (then run the selftest).
+
+Three files have a size budget (they are loaded into every session that uses them): `core/commands/orchestrate.md`, `core/skills/master-dispatch/SKILL.md` and `core/rules/builder-self-check.md`. The byte limits are written in one place, the table at the top of `scripts/check-docs.sh` (`bash scripts/check-docs.sh --budget <file>` prints one); `check-docs.sh` and `selftest.sh` both check them.
 
 ## Releasing a version
 

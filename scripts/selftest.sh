@@ -136,12 +136,19 @@ b="$(ls -d "$CLAUDE_HOME"/backup-team-setup-*/agents/quick.md 2>/dev/null | head
 cmp -s <(tr -d '\r' < "$R/core/agents/quick.md") <(tr -d '\r' < "$CLAUDE_HOME/agents/quick.md"); ok "installed file matches the repo again" $?
 echo "# local edit" >> "$CLAUDE_HOME/agents/quick.md"
 
-# 7 guard: held slot and freeze file
+# 7 guard: held slot and freeze file. A held slot lets a set of only .md files through (rule text cannot break a running
+# test) and refuses a set that holds a script; a freeze refuses both.
 mkdir -p "$TMPDIR/jt-slots/1"; echo $$ > "$TMPDIR/jt-slots/1/pid"
-I --apply >/dev/null 2>&1; [ $? -eq 4 ]; ok "apply refused while a slot is held" $?
+out="$(I --apply 2>&1)"; rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -q 'a test-queue slot is held.*every file to write is a .md file' && ! grep -q '# local edit' "$CLAUDE_HOME/agents/quick.md"; ok "a Markdown-only apply goes on while a slot is held, says why and writes the file" $?
+echo "# local edit" >> "$CLAUDE_HOME/agents/quick.md"; echo "# local edit" >> "$CLAUDE_HOME/gate/slots.sh"
+I --apply >/dev/null 2>&1; [ $? -eq 4 ] && grep -q '# local edit' "$CLAUDE_HOME/agents/quick.md"; ok "apply refused while a slot is held and the set holds a script, nothing written" $?
 I --apply --force >/dev/null 2>&1; ok "--force overrides the held slot" $?
-rm -rf "$TMPDIR/jt-slots"; echo "# local edit" >> "$CLAUDE_HOME/agents/quick.md"
+echo "# local edit" >> "$CLAUDE_HOME/agents/quick.md"
 printf '%s\nselftest\n' "$(( $(date +%s) + 600 ))" > "$CLAUDE_HOME/gate/freeze.txt"
+out="$(I --apply 2>&1)"; rc=$?
+[ $rc -eq 4 ] && echo "$out" | grep -q 'a release freeze is active' && ! echo "$out" | grep -q 'the apply goes on' && grep -q '# local edit' "$CLAUDE_HOME/agents/quick.md"; ok "a Markdown-only apply is refused during a freeze, also while a slot is held" $?
+rm -rf "$TMPDIR/jt-slots"
 I --apply >/dev/null 2>&1; [ $? -eq 4 ]; ok "apply refused during a freeze" $?
 rm -f "$CLAUDE_HOME/gate/freeze.txt"
 
@@ -1108,6 +1115,7 @@ o1="$(s7 slot_take)"; o2="$(s7 slot_excl)"; rm -rf "$T/sl7/jt-slots/6" "$T/sl7/j
 rm -rf "$T/sl7"
 # T7: install.sh --apply asks a broker that answers for running jobs
 echo '{"running":[{"kind":"jest"}],"queue":[]}' > "$T/td10.status"
+echo "# local edit" >> "$CLAUDE_HOME/gate/slots.sh"   # a script in the set: a set of only .md files would go on
 TESTDECK_PORT="$tport" I --apply >/dev/null 2>"$T/ig.err"; rc=$?
 echo '{"running":[],"queue":[]}' > "$T/td10.status"
 TESTDECK_PORT="$tport" I --apply >/dev/null 2>&1; rc2=$?
@@ -1172,13 +1180,39 @@ o="$(PATH="$gt/bin:$PATH" GT_LOG="$gt/seen" TEAM_SETUP_ENV="$T/none.env" TEAM_RE
 [ "$rc" = 0 ] && [ ! -e "$gt/wts/g/client/.next/types" ] && [ ! -e "$gt/wts/g/client/.next/dev/types" ] && [ -d "$gt/wts/g/client/.next/cache" ] && ! grep -q 'types in client' "$gt/seen" 2>/dev/null; ok "gate.sh build removes stale type folders before tsc and keeps the build cache (learn R260)" $?
 [ -d "$gt/elsewhere/types" ]; ok "gate.sh build leaves the target of a linked .next alone (learn R260)" $?
 
-# 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit)
+# 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit). The numbers are
+# written once, in scripts/check-docs.sh, which prints one with --budget.
+bud() { bash "$R/scripts/check-docs.sh" --budget "$1" 2>/dev/null; }
+b1="$(bud core/commands/orchestrate.md)"; b2="$(bud core/skills/master-dispatch/SKILL.md)"; b3="$(bud core/rules/builder-self-check.md)"
+bud no/such-file.md >/dev/null; [ $? -eq 3 ] && [ "${b1:-0}" -gt 0 ] && [ "${b2:-0}" -gt 0 ] && [ "${b3:-0}" -gt 0 ]; ok "check-docs.sh --budget prints the budget of each of the three files and exits 3 for a file without one" $?
 src1="$(wc -c < "$R/core/commands/orchestrate.md")"; src2="$(wc -c < "$R/core/skills/master-dispatch/SKILL.md")"
-[ "$src1" -le 45056 ] && [ "$src2" -le 20480 ]; ok "repo sources: orchestrate.md ($src1) at most 45056 bytes, SKILL.md ($src2) at most 20480 bytes" $?
+[ "$src1" -le "${b1:-0}" ] && [ "$src2" -le "${b2:-0}" ]; ok "repo sources: orchestrate.md ($src1) at most $b1 bytes, SKILL.md ($src2) at most $b2 bytes" $?
 sz1="$(wc -c < "$CLAUDE_HOME/commands/orchestrate.md")"; sz2="$(wc -c < "$CLAUDE_HOME/skills/master-dispatch/SKILL.md")"
-[ "$sz1" -le 45056 ]; ok "orchestrate.md at most 45056 bytes ($sz1)" $?
-[ "$sz2" -le 20480 ]; ok "master-dispatch/SKILL.md at most 20480 bytes ($sz2)" $?
-sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le 16384 ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le 16384 ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most 16384 bytes ($sz3), and orchestrate.md no longer holds the list" $?
+[ "$sz1" -le "${b1:-0}" ]; ok "orchestrate.md at most $b1 bytes ($sz1)" $?
+[ "$sz2" -le "${b2:-0}" ]; ok "master-dispatch/SKILL.md at most $b2 bytes ($sz2)" $?
+sz3="$(wc -c < "$CLAUDE_HOME/builder-self-check.md")" && [ "$sz3" -le "${b3:-0}" ] && [ "$(wc -c < "$R/core/rules/builder-self-check.md")" -le "${b3:-0}" ] && ! grep -q '(13) fixtures' "$CLAUDE_HOME/commands/orchestrate.md" && grep -q '(13) fixtures' "$CLAUDE_HOME/builder-self-check.md"; ok "builder-self-check.md is installed, at most $b3 bytes ($sz3), and orchestrate.md no longer holds the list" $?
+
+# 9a check-docs.sh, the check for a change of rule text only: its exits, on a clone of this repository. The scripts of this
+# working tree are copied in and committed there, so the clone tests them and starts with nothing changed.
+cdo="$T/cdocs"; git clone -q "$R" "$cdo" >/dev/null 2>&1; cp "$R"/scripts/* "$cdo/scripts/"
+( cd "$cdo" && G add -A && G commit -q --allow-empty -m "the scripts of the working tree" ) >/dev/null 2>&1
+cdx() { ( cd "$cdo" && bash scripts/check-docs.sh 2>&1 ); }
+echo "One more line of rule text." >> "$cdo/core/rules/CLAUDE.md"; echo "# A note" > "$cdo/docs/a-note.md"; echo "# B note" > "$cdo/docs/b-note.md"
+( cd "$cdo" && G add docs/a-note.md ) >/dev/null 2>&1
+out="$(cdx)"; rc=$?
+[ $rc -eq 0 ] && [ "$(echo "$out" | wc -l | tr -d ' ')" = 1 ] && echo "$out" | grep -q '^check-docs: OK (3 changed file(s), all Markdown'; ok "check-docs exits 0 with one summary line on a change of Markdown only (working tree, index and untracked)" $?
+echo 'echo hi' > "$cdo/core/gate/new-tool.sh"; echo x > "$cdo/zz.txt"; out="$(cdx)"; rc=$?; rm -f "$cdo/core/gate/new-tool.sh" "$cdo/zz.txt"
+[ $rc -eq 2 ] && echo "$out" | grep -q 'not docs-only: core/gate/new-tool.sh is not a .md file' && echo "$out" | grep -q 'Run: bash scripts/selftest.sh' && ! echo "$out" | grep -q 'zz.txt'; ok "check-docs exits 2 on a file that is not .md, names the first one and points to the selftest" $?
+f="$cdo/core/agents/quick.md"; sed '2s/$/ changed/' "$f" > "$f.t" && mv "$f.t" "$f"; out="$(cdx)"; rc=$?; ( cd "$cdo" && G checkout -q -- core/agents/quick.md )
+[ $rc -eq 2 ] && echo "$out" | grep -q 'the front matter of core/agents/quick.md changed'; ok "check-docs exits 2 on a changed front matter under core/ (configuration, not text)" $?
+echo "# extra" > "$cdo/core/agents/extra.md"; out="$(cdx)"; rc=$?; rm -f "$cdo/core/agents/extra.md"
+[ $rc -eq 2 ] && echo "$out" | grep -q 'core/agents/extra.md is added or removed'; ok "check-docs exits 2 on a .md file added under core/ (the install list changes)" $?
+yes 'rule text filler line' | head -c "${b1:-0}" >> "$cdo/core/commands/orchestrate.md"; out="$(cdx)"; rc=$?; ( cd "$cdo" && G checkout -q -- core/commands/orchestrate.md )
+[ $rc -eq 1 ] && echo "$out" | tail -1 | grep -q "^check-docs: FAIL: core/commands/orchestrate.md is [0-9]* bytes, over its budget of $b1 bytes"; ok "check-docs exits 1 on a file over its size budget and names it" $?
+f="$cdo/core/rules/CLAUDE.md"; sed 's/timeout 270/timeout 9/g' "$f" > "$f.t" && mv "$f.t" "$f"; out="$(cdx)"; rc=$?; ( cd "$cdo" && G checkout -q -- core/rules/CLAUDE.md )
+[ $rc -eq 1 ] && echo "$out" | tail -1 | grep -q "core/rules/CLAUDE.md no longer holds 'timeout 270'"; ok "check-docs exits 1 when a phrase the selftest asserts is gone" $?
+printf 'mentions %s here\n' "$word" >> "$cdo/docs/b-note.md"; out="$(cdx)"; rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q "^docs/b-note.md:2: $word\$" && echo "$out" | tail -1 | grep -q '^check-docs: FAIL: scripts/check-generic.sh'; ok "check-docs exits 1 with the failing line when a check fails (check-generic)" $?
 
 ob=1; for f in reviews lanes ui tracker git-pr build check finish; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its eight on-demand files and they are installed (owner 2026-12-07)" $?
 grep -q 'run_in_background' "$CLAUDE_HOME/hooks/test-queue-wrap.js" && grep -q 'timeout 270' "$CLAUDE_HOME/CLAUDE.team.md" && ! grep -q 'at most 600000' "$CLAUDE_HOME/CLAUDE.team.md"; ok "the waiting rule caps one wait at 270 s and the test hook backgrounds heavy commands (owner 2026-12-07)" $?

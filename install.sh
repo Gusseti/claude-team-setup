@@ -10,6 +10,8 @@
 #                with the same relative path. It never deletes a file. Each file is written to a temp name and renamed,
 #                so a script that is running right now is never overwritten in place.
 # --force        --apply is refused (exit 4) while a test-queue slot is held or a gate freeze file is active; --force overrides.
+#                A held slot does not refuse an apply that would write only .md files (rule text cannot break a running
+#                test): one line says so and the apply goes on. A freeze refuses every apply.
 # settings.json (owner 2026-11-29): settings/hooks.template.json is its team source. --apply merges it in (the dry run shows
 #                what would change, --check lists each difference): missing hook entries are added, the plugins and the
 #                keys of its "settings" block are set to the template's values, every other key and entry stays, and a
@@ -68,8 +70,31 @@ guard() {
   ff="${FREEZE_FILE:-$CLAUDE_HOME/gate/freeze.txt}"
   until="$(head -1 "$ff" 2>/dev/null)"
   case "$until" in ""|*[!0-9]*) until="" ;; esac
-  if [ -n "$held" ]; then echo "install: refused: a test-queue slot is held:$held (agents are running). Wait, or use --force." >&2; return 4; fi
+  # A held slot refuses only a set that holds a script, a hook or config: replacing rule text cannot break a running test.
+  local go=""
+  if [ -n "$held" ]; then
+    if md_only; then go="install: a test-queue slot is held:$held, but every file to write is a .md file (rule text cannot break a running test): the apply goes on."
+    else echo "install: refused: a test-queue slot is held:$held (agents are running). Wait, or use --force." >&2; return 4; fi
+  fi
   if [ -n "$until" ] && [ "$(date +%s)" -lt "$until" ]; then echo "install: refused: a release freeze is active ($ff). Wait, or use --force." >&2; return 4; fi
+  [ -z "$go" ] || echo "$go"
+  return 0
+}
+# md_only: true when every file this apply would write is a .md file: no new or changed script, hook or config file in the
+# chosen scope, no machine config to create and no settings.json merge pending (the generated TEAM-SETUP.md is Markdown too).
+# A list that cannot be read counts as not Markdown-only.
+md_only() {
+  local scope rel dest st res n=0
+  while IFS='|' read -r scope rel dest st res; do
+    n=$((n+1))
+    case "$st:$dest" in same:*|*.md) ;; *) return 1 ;; esac
+  done < <(cd "$SRC" && items | selected | statuses 0)
+  [ "$n" -gt 0 ] || return 1
+  if want gate && [ ! -e "$CLAUDE_HOME/gate/team-setup.env" ]; then return 1; fi
+  if want hooks; then
+    res="$(node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" check 2>/dev/null)" || return 1
+    [ -z "$res" ] || return 1
+  fi
   return 0
 }
 
@@ -155,7 +180,6 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"; BK="$CLAUDE_HOME/backup-team-setup-$STAMP"
 nnew=0; nchg=0; nsame=0; nfail=0
 mode="DRY RUN (nothing is written; add --apply)"; [ "$APPLY" -eq 1 ] && mode="APPLY"
 [ "$CHECK" -eq 1 ] || echo "install: $mode  repo=$SRC  target=$CLAUDE_HOME${ONLY:+  only=$ONLY}"
-if [ "$APPLY" -eq 1 ] && [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
 
 # vendored skills whose target folder is a link: skipped, one line each (on stderr under --check, which prints only the count on stdout)
 LINKED=" "
@@ -178,6 +202,8 @@ selected() {
     printf '%s|%s|%s\n' "$scope" "$rel" "$dest"
   done
 }
+# the guard runs here, before the first write, because it reads the list of files to write (md_only uses `selected`)
+if [ "$APPLY" -eq 1 ] && [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
 while IFS='|' read -r scope rel dest st res; do
   if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$dest"; fi
   case "$st" in new) nnew=$((nnew+1)) ;; changed) nchg=$((nchg+1)) ;; same) nsame=$((nsame+1)) ;; esac
