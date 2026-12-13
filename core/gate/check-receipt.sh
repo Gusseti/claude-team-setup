@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
@@ -73,15 +73,30 @@
 # changes and adds one line; NO-RED is a WARN by default (TEAM_RED_FIRST_MODE: warn, block or off; see the block below).
 # Untested changes (learn B835-1): with the machine key TEAM_UNTESTED_CHANGES_CMD the receipt adds the WARN line of the
 # project's untested-changes command; it never fails the receipt (see the block below).
+# Receipt resume (owner 2026-12-13; B838 ran the whole check three times for one PR, the third time on the same head
+# because one command was red): a call for the same PR on the same head does not run a command again that passed in an
+# earlier call on that head. Its line stays in the receipt as "PASS (kept: passed on this head at <time>, not run in
+# this call)", and one INFO line gives the count, so a reader sees which commands ran in this call. A command that
+# failed, was NOT RUN or is new in this call runs. A pass is kept only for the same head and the same command text, with
+# the same content of the list file its `--files-from` names (a list that cannot be read is never kept), and only when
+# the call that ran it ended on that head with no modified tracked file (this call refuses a modified tracked file
+# before it reads the state). The diff-guard, related-tests and symbol-tests lines are computed anew in every call; the
+# run list they get also holds the test files of the kept commands, which the state stores per command. A --delta call
+# and a full call share the state: a pass is a pass of that command on that head. State (this machine only, never in a
+# repository): <TEAM_TMP_DIR>/check-receipt-state/<repository>/pr-<n>/<head>/<hash of the command text>/; the folders
+# of the other heads of the PR are removed when a call sees a new head. --fresh forgets the kept results of this head
+# and runs everything; the machine key TEAM_RECEIPT_RESUME=0 turns the resume off (nothing kept, nothing saved).
+# shortcut: a --with-related command names a list file in this call's temp folder, so its text is new in every call and
+# it always runs; give it a stable key when that costs real runs.
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
-dry=""; delta=""; serial=""; withrel=""
-while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""; withrel=""; fresh=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -93,6 +108,16 @@ prhead="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json headRefOid -q .headRefOid)"
 if [ "$prhead" != "$head" ]; then
   echo "check-receipt: refused: HEAD ${head:0:9} is not the head of PR #$pr (${prhead:0:9}); push or pull first" >&2; exit 2
 fi
+# Receipt resume (owner 2026-12-13, see the head of this file): the state folder of this head. A new head drops the
+# folders of the other heads of this PR; --fresh drops the one of this head.
+resume="${TEAM_RECEIPT_RESUME:-1}"
+sroot="$TEAM_TMP_DIR/check-receipt-state/${TEAM_GH_REPO//[!A-Za-z0-9._-]/_}/pr-$pr"; st="$sroot/$head"
+if [ "$resume" != 0 ]; then
+  for d in "$sroot"/*/; do [ -d "$d" ] && [ "$d" != "$st/" ] && rm -rf "$d"; done
+  [ -z "$fresh" ] || rm -rf "$st"
+fi
+# skey <command text>: the name of the state folder of a command.
+skey() { printf '%s' "$1" | git hash-object --stdin; }
 
 # Diff guard first (owner 2026-12-06, learn B562-1): it reads only the diff and the PR body, so a gap in the PR body (a raised
 # test timeout the body does not name, a shortcut with no reason) ends the call before any command runs; it used to fail
@@ -199,8 +224,12 @@ lanes() {
 }
 # rdb_list <index>: the file of a `--files-from` real-DB command that may be split, as a path from here; fails if none.
 rdb_list() {
-  local c="${cmds[$1]}" f d=""
-  case "$c" in *--maxWorkers*|*" -w "*|*--runInBand*|*--shard*|*RDB_FORCE_LANE*) return 1 ;; esac
+  case "${cmds[$1]}" in *--maxWorkers*|*" -w "*|*--runInBand*|*--shard*|*RDB_FORCE_LANE*) return 1 ;; esac
+  list_file "${cmds[$1]}"
+}
+# list_file <command>: the readable file its `--files-from` names, as a path from here; fails if none.
+list_file() {
+  local c="$1" f d=""
   case "$c" in *"--files-from "*) f="${c#*--files-from }" ;; *"--files-from="*) f="${c#*--files-from=}" ;; *) return 1 ;; esac
   f="${f%%[ ;&|]*}"; f="${f//[\"\']/}"
   case "$f" in /*|[A-Za-z]:*) ;; *) case "$c" in "cd "*) d="${c#cd }"; d="${d%%[ &;|]*}/" ;; esac; f="$top/$d$f" ;; esac
@@ -263,8 +292,19 @@ if [ -n "$withrel" ]; then
 fi
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
 # --rdb), then the real-DB set (every jt.sh --rdb command), which starts only when the whole first phase passed.
+# Receipt resume (owner 2026-12-13): a command that passed in an earlier call on this head is kept and joins no phase.
+# slist holds the content hash of each command's `--files-from` list as it is now, before anything runs.
+declare -A kept=() slist=()
+for i in "${!cmds[@]}"; do
+  c="${cmds[$i]}"; k="$st/$(skey "$c")"; lh=""
+  case "$c" in *--files-from*) lh="$(list_file "$c")" && lh="$(git hash-object --no-filters "$lh")" || lh=unreadable ;; esac
+  slist[${k##*/}]="$lh"
+  if [ "$resume" != 0 ] && [ "$lh" != unreadable ] && [ -f "$k/cmd" ] && [ "$(cat "$k/cmd")" = "$c" ] && [ "$(cat "$k/list" 2>/dev/null)" = "$lh" ]; then
+    kept[$i]="$k"; echo "check-receipt: [$i] kept, not run (passed on this head at $(cat "$k/at")): $c" >&2
+  fi
+done
 cheap=(); rdb=(); declare -A phase=()
-for i in "${!cmds[@]}"; do case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
+for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] || continue; case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
 # Both phases at once (owner order 2026-12-07): decided once, before anything runs; the split below reuses the answer.
 par=""
 if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ] && rdb_quiet; then
@@ -311,17 +351,31 @@ if [ -n "$par" ]; then
 else rdb_phase; fi
 [ -d "$run" ] || exit 130
 
-# The receipt keeps the order the caller gave.
-lines=""; failed=""; allout=""
+# ran_of <output text>: the test files of the jt.sh runs that text names ("full log <dir>/jest.log"), from the
+# result.json of each run.
+ran_of() {
+  printf '%s\n' "$1" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
+    rj="$(dirname "$lg")/result.json"; [ -r "$rj" ] || continue
+    command -v cygpath >/dev/null 2>&1 && rj="$(cygpath -w "$rj")"
+    node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults || []) console.log(r.name)' "$rj"
+  done
+}
+# The receipt keeps the order the caller gave. A kept command gets its saved line; a command that passed in this call
+# is noted for the resume state (stext, ssum, its test files in <hash>.ran), one that did not in sbad.
+lines=""; failed=""; nkept=0; declare -A stext=() ssum=() sbad=(); : > "$run/ran.all"
 for i in "${order[@]}"; do
   c="${cmds[$i]}"
+  if [ -n "${kept[$i]:-}" ]; then
+    k="${kept[$i]}"; nkept=$((nkept + 1)); cat "$k/ran" >> "$run/ran.all" 2>/dev/null
+    lines="$lines- PASS (kept: passed on this head at $(cat "$k/at"), not run in this call): \`$c\`: $(cat "$k/sum")"$'\n'
+    continue
+  fi
   rc="$(cat "$run/$i.rc" 2>/dev/null)"; [ -n "$rc" ] || rc=1
   out="$(cat "$run/$i.out" 2>/dev/null)"
   # The summary of a command is its jest "Tests:" line, else its last line with text; colour codes are dropped.
   clean="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g')"
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -v '^[[:space:]]*$' | tail -1)"
-  allout="$allout$clean"$'\n'
   if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   case "$c" in *jt.sh*)
     if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then
@@ -329,10 +383,28 @@ for i in "${order[@]}"; do
     fi ;;
   esac
   lines="$lines- $res: \`${label[$i]:-$c}\`${note[$i]:-}: ${sum:0:160}"$'\n'
+  # The state is keyed by the text the caller gave: the two shards of a split command share one key.
+  kh="$(skey "${label[$i]:-$c}")"
+  if [ "$res" = PASS ]; then
+    stext[$kh]="${label[$i]:-$c}"; ssum[$kh]="${ssum[$kh]:+${ssum[$kh]} + }${sum:0:160}"
+    ran_of "$clean" | tee -a "$run/ran.all" >> "$run/$kh.ran"
+  else sbad[$kh]=1; fi
 done
+[ "$nkept" = 0 ] || lines="- INFO: $nkept of ${#order[@]} command lines are passes kept from an earlier call on this head (marked \"kept\", with the time each passed); the other $((${#order[@]} - nkept)) ran in this call"$'\n'"$lines"
 
 if [ "$(git rev-parse HEAD)" != "$head" ] || dirty; then
   echo "check-receipt: refused: the check moved HEAD or changed a tracked file, so its result does not describe ${head:0:9}; no receipt" >&2; exit 2
+fi
+# Resume state: a command whose every line passed in this call is saved for this head. It is saved only here, after the
+# refusal above: a call that moved HEAD or left a modified tracked file saves nothing. A red call saves its passes too.
+# The `cmd` file is written last: a folder without it is never read.
+if [ "$resume" != 0 ]; then
+  sat="$(date -u '+%Y-%m-%d %H:%M UTC')"
+  for kh in "${!stext[@]}"; do
+    [ -z "${sbad[$kh]:-}" ] && [ "${slist[$kh]:-}" != unreadable ] && mkdir -p "$st/$kh" || continue
+    printf '%s\n' "$sat" > "$st/$kh/at"; printf '%s\n' "${ssum[$kh]}" > "$st/$kh/sum"; printf '%s\n' "${slist[$kh]:-}" > "$st/$kh/list"
+    sort -u "$run/$kh.ran" > "$st/$kh/ran"; printf '%s' "${stext[$kh]}" > "$st/$kh/cmd"
+  done
 fi
 if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
 [ -z "$failed" ] && lines="$lines${relinfo:-}"
@@ -354,14 +426,9 @@ if [ "$fmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
     else lines="$lines- $fres: red-first check: no failing run before the source change of ${fnored:-a test file}"$'\n'; fi
   fi
 fi
-# ran_files: the test files of every jt.sh run the commands made, from the result.json of each run.
-ran_files() {
-  printf '%s\n' "$allout" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
-    rj="$(dirname "$lg")/result.json"; [ -r "$rj" ] || continue
-    command -v cygpath >/dev/null 2>&1 && rj="$(cygpath -w "$rj")"
-    node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults || []) console.log(r.name)' "$rj"
-  done | sort -u
-}
+# ran_files: the test files of every jt.sh run the commands of this call made and of the kept commands (collected in
+# the receipt loop above; this point is reached only when every command passed).
+ran_files() { sort -u "$run/ran.all"; }
 rmode="${TEAM_RELATED_TESTS_MODE:-block}"
 if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   ranf="$(mktemp)"

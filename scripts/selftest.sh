@@ -422,6 +422,9 @@ out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 fi
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 2 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE  a.ts:1 .*191 files.*the PR changes this file')" = 2 ]; ok "nits-lint --stdin --pr refuses a big park on a changed file with no line count over 30 (learn R255)" $?
 
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
+# Receipt resume (owner 2026-12-13) is off for the cases below: they call the script many times on one head with the
+# same commands, and every call must run them. The resume cases (8c-resume) turn it on with a state folder of their own.
+export TEAM_RECEIPT_RESUME=0
 mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -655,6 +658,53 @@ out="$(pq "$tdb" "$ppc" "$ppr")"; rc1=$?; g1="$(awk '/-start/ { print $2 }' "$T/
 out2="$(TEAM_PARALLEL_PHASES=0 pq "$tdq" "$ppc" "$ppr")"; rc2=$?; g2="$(awk '/-start/ { print $2 }' "$T/pp.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')"
 [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$g1" -ge 3 ] && [ "$g2" -ge 3 ]
 ok "check-receipt keeps the cheap-then-real-DB order on a busy machine and with TEAM_PARALLEL_PHASES=0 (setup P4b)" $?
+
+# 8c-resume check-receipt.sh receipt resume (owner 2026-12-13): a later call for the same PR on the same head keeps the
+# commands that passed there and runs the rest. Every command appends a letter to a log, which shows what ran.
+crkg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crkeep" "$@"; }
+mkdir -p "$T/crkeep/hd" "$T/crkrun" "$T/crkfjt"; crkg init -q; echo one > "$T/crkeep/a.txt"; crkg add a.txt; crkg commit -q -m one; crkh="$(crkg rev-parse HEAD)"
+crkeep() { ( cd "$T/crkeep" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_RECEIPT_RESUME="${CRK_RESUME:-1}" TEAM_TMP_DIR="$T/crktmp" FAKE_PR_HEAD="$(git rev-parse HEAD)" FAKE_GH_OUT="$T/crk.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
+krun() { tr '\n' ' ' < "$T/crk.log"; }
+printf '{"testResults":[{"name":"/w/tests/a.test.js"}]}' > "$T/crkrun/result.json"
+printf '%s\n' 'while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done' 'echo "related 1, ran $(grep -c . "$list")"; grep -q "a.test.js$" "$list"' > "$T/crkguard.sh"
+ka="echo a >> $T/crk.log; echo 'jt: pass, full log $T/crkrun/jest.log'"; kb="echo b >> $T/crk.log; exit 3"; kc="echo c >> $T/crk.log"
+out1="$(crkeep --dry-run 7 "$ka" "$kb")"; rc1=$?; out="$(crkeep --dry-run 7 "$ka" "$kb")"; rc=$?
+[ "$rc1" = 1 ] && ! echo "$out1" | grep -q '(kept:' && [ "$rc" = 1 ] && [ "$(krun)" = "a b b " ] \
+  && echo "$out" | grep -qE '^- PASS \(kept: passed on this head at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC, not run in this call\): `echo a ' \
+  && echo "$out" | grep -q '^- FAIL (exit 3): `echo b '; ok "check-receipt on the same head keeps a command that passed and runs the failed one again (owner 2026-12-13)" $?
+# The posted receipt: the result.json of the kept run is gone, so the related guard can only have its file from the state.
+rm -f "$T/crkrun/result.json" "$T/crk.posted"; TEAM_RELATED_TESTS_CMD="bash $T/crkguard.sh" crkeep 7 "$ka" "$kc" >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(krun)" = "a b b c " ] && [ "$(head -1 "$T/crk.posted")" = "Check: PASS (head $crkh)" ] \
+  && grep -q '^- INFO: 1 of 2 command lines are passes kept from an earlier call on this head (marked "kept", with the time each passed); the other 1 ran in this call$' "$T/crk.posted" \
+  && grep -q '^- PASS (kept: passed on this head at .* UTC, not run in this call): `echo a ' "$T/crk.posted" && grep -q '^- PASS: `echo c ' "$T/crk.posted" \
+  && grep -q '^- PASS: related tests (guard on this head, 1 test files ran): related 1, ran 1$' "$T/crk.posted"
+ok "check-receipt posts a receipt that names the kept and the fresh lines, and the related guard gets the test files of a kept command (owner 2026-12-13)" $?
+: > "$T/crk.log"; out="$(crkeep --dry-run 7 "$ka; true" "$kc")"; rc=$?
+[ "$rc" = 0 ] && [ "$(krun)" = "a " ] && echo "$out" | grep -q '^- PASS: `echo a ' && echo "$out" | grep -q '^- PASS (kept: .*`echo c '; ok "check-receipt runs a command whose text changed and keeps the unchanged one (owner 2026-12-13)" $?
+echo x.test.js > "$T/crk.list"; kl="echo l >> $T/crk.log; : --files-from $T/crk.list"; ku="echo u >> $T/crk.log; : --files-from $T/crk.none"
+: > "$T/crk.log"; crkeep --dry-run 7 "$kl" "$ku" >/dev/null; out1="$(crkeep --dry-run 7 "$kl" "$ku")"; r1="$(krun)"; echo y.test.js >> "$T/crk.list"; out="$(crkeep --dry-run 7 "$kl")"
+[ "$r1" = "l u u " ] && echo "$out1" | grep -q '^- PASS (kept: .*`echo l ' && [ "$(krun)" = "l u u l " ] && ! echo "$out" | grep -q '(kept:'; ok "check-receipt keeps a --files-from command only while its list file holds the same lines, and never one whose list cannot be read (owner 2026-12-13)" $?
+: > "$T/crk.log"; out="$(crkeep --fresh --dry-run 7 "$ka" "$kc")"; rc=$?; r1="$(krun)"; out2="$(crkeep --dry-run 7 "$ka" "$kc")"
+[ "$rc" = 0 ] && [ "$r1" = "a c " ] && ! echo "$out" | grep -q '(kept:' && [ "$(krun)" = "a c " ] && [ "$(echo "$out2" | grep -c '^- PASS (kept: ')" = 2 ]; ok "check-receipt --fresh runs everything, and its passes are kept by the next call (owner 2026-12-13)" $?
+: > "$T/crk.log"; out="$(CRK_RESUME=0 crkeep --dry-run 7 "$ka" "$kc")"; rc=$?
+[ "$rc" = 0 ] && [ "$(krun)" = "a c " ] && ! echo "$out" | grep -q '(kept:'; ok "check-receipt TEAM_RECEIPT_RESUME=0 keeps nothing (owner 2026-12-13)" $?
+kd="echo d >> $T/crk.log"; : > "$T/crk.log"; crkeep --dry-run 7 "$kd" 'echo changed > a.txt' >/dev/null; rc1=$?; echo one > "$T/crkeep/a.txt"
+out="$(crkeep --dry-run 7 "$kd")"; rc=$?
+[ "$rc1" = 2 ] && [ "$rc" = 0 ] && [ "$(krun)" = "d d " ] && ! echo "$out" | grep -q '(kept:'; ok "check-receipt keeps nothing from a call that left a modified tracked file (owner 2026-12-13)" $?
+# A split real-DB list is kept as one line, with the totals of both shards and the test files of both.
+printf 'a1.test.ts\na2.test.ts\na3.test.ts\na4.test.ts\na5.test.ts\na6.test.ts\n' > "$T/crkeep/hd/big.txt"; kbig="cd hd && bash $T/fakejt.sh --rdb --files-from big.txt"
+crksplit() { FAKE_TD_STATUS="$tdq" PATH="$T/tdbin:$PATH" TESTDECK_DISABLE= FAKEJT_DIR="$T/crkfjt" TEAM_RDB_SPLIT_MIN=6 TEAM_RELATED_TESTS_CMD="bash $T/relall.sh" crkeep --dry-run 7 "$kbig"; }
+out1="$(crksplit)"; n1="$(grep -c start "$T/crkfjt/log")"; rm -rf "$T/crkfjt"/r.*; out="$(crksplit)"; rc=$?
+[ "$(echo "$out1" | grep -c '(shard [12]/2: 3 of 6 files, 4 workers)')" = 2 ] && [ "$n1" = 2 ] && [ "$rc" = 0 ] && [ "$(grep -c start "$T/crkfjt/log")" = 2 ] \
+  && echo "$out" | grep -q "^- PASS (kept: .*, not run in this call): \`$kbig\`: Tests:       3 passed, 3 total + Tests:       3 passed, 3 total$" \
+  && echo "$out" | grep -q '^- PASS: related tests (guard on this head, 6 test files ran)'
+ok "check-receipt keeps a split real-DB list as one line with the totals and the test files of both shards (owner 2026-12-13)" $?
+# A new head: everything runs and the state of the old head is dropped. A pass of a --delta call is kept by a full call.
+: > "$T/crk.log"; crkg commit -q --allow-empty -m two; crkh2="$(crkg rev-parse HEAD)"; out="$(crkeep --dry-run 7 "$ka" "$kc")"; rc=$?
+[ "$rc" = 0 ] && [ "$(krun)" = "a c " ] && ! echo "$out" | grep -q '(kept:' && [ ! -e "$T/crktmp/check-receipt-state/o_r/pr-7/$crkh" ] && [ -d "$T/crktmp/check-receipt-state/o_r/pr-7/$crkh2" ]; ok "check-receipt on a new head runs everything and drops the state of the old head (owner 2026-12-13)" $?
+ke="echo e >> $T/crk.log"; : > "$T/crk.log"; out1="$(crkeep --delta --dry-run 7 "$ke")"; out="$(crkeep --dry-run 7 "$ke" "$kc")"; rc=$?
+[ "$(echo "$out1" | head -1)" = "Delta check: PASS (head $crkh2)" ] && [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crkh2)" ] && [ "$(krun)" = "e " ] && [ "$(echo "$out" | grep -c '^- PASS (kept: ')" = 2 ]; ok "check-receipt: a full call keeps a pass of a --delta call on the same head (owner 2026-12-13)" $?
+rm -rf "$T/crkeep" "$T/crktmp"
 
 # 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
 mkdir -p "$T/bl/bin" "$T/bl/tmp"
