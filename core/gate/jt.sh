@@ -18,6 +18,10 @@
 # rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
 set -u
 if [ -z "${JT_TOTALS_WRAP:-}" ]; then
+  # The tests run with core.fsmonitor off, whatever the user's git config says: with it on, the first git command in a test's
+  # fresh temp repository starts a watcher daemon (two more git commands in a GIT_TRACE count, one more process per repository).
+  # Added after the caller's own GIT_CONFIG_* entries, so those stay.
+  _jt_gc="${GIT_CONFIG_COUNT:-0}"; export "GIT_CONFIG_KEY_$_jt_gc=core.fsmonitor" "GIT_CONFIG_VALUE_$_jt_gc=false" GIT_CONFIG_COUNT=$((_jt_gc + 1))
   # Main checkout (learn R184): it can be hundreds of commits behind and lacks the shared install, so a proof run there gave
   # false findings. A warning, not a refusal: run proofs from a worktree on the shared install instead.
   [ -n "${TEAM_REPO:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh" 2>/dev/null

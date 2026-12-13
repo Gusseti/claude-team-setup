@@ -771,6 +771,7 @@ cat > "$T/jtbin/npx" <<'EOF'
 for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done
 [ -n "${FAKE_ARGS:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS"
 [ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
+[ -n "${FAKE_GITCFG:-}" ] && { git config --get core.fsmonitor; git config --get core.jtcaller; } > "$FAKE_GITCFG"
 [ -n "${FAKE_LOG:-}" ] && printf '%s\n' "$FAKE_LOG"
 [ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
 printf "%s" "$FAKE_JSON" > "$f"
@@ -787,6 +788,9 @@ out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.te
 [ "$rc1" = 0 ] && ! echo "$out" | grep -q 'name filter' && [ "$rc2" = 0 ]; ok "jt.sh keeps a matching -t run, and an all-skipped run without -t, green" $?
 out="$(FAKE_JSON="$jone" jt a.test.js)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "^jt: pass, full log .*jest.log "; ok "jt.sh names the log of a green run too" $?
+printf '[core]\n\tfsmonitor = true\n' > "$T/fsm.gitconfig"
+GIT_CONFIG_GLOBAL="$T/fsm.gitconfig" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.jtcaller GIT_CONFIG_VALUE_0=kept FAKE_GITCFG="$T/jt.gitcfg" FAKE_JSON="$jone" jt a.test.js >/dev/null
+[ "$(tr -d '\r' < "$T/jt.gitcfg")" = $'false\nkept' ]; ok "jt.sh runs the tests with core.fsmonitor off under a user config that turns it on, and keeps the caller's GIT_CONFIG_* entries" $?
 # learn R196: with the caller's own --maxWorkers the line names it, not a JT_WORKERS value from the environment
 err="$( ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" JT_WORKERS=10 FAKE_JSON="$jone" FAKE_ARGS="$T/jtw.args" bash "$CLAUDE_HOME/gate/jt.sh" a.test.js --maxWorkers=2 2>&1 >/dev/null ) )"
 echo "$err" | grep -q '^jt: workers from the caller (--maxWorkers=2)$' && ! echo "$err" | grep -q 'maxWorkers=10' && [ "$(grep -c '^--maxWorkers' "$T/jtw.args")" = 1 ] && grep -q '^--maxWorkers=2$' "$T/jtw.args"; ok "jt.sh names the caller's worker count, not JT_WORKERS from the environment (learn R196)" $?

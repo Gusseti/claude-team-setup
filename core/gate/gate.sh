@@ -18,6 +18,8 @@
 # Nothing here touches a database, runs migrations, or pushes anything.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+# core.fsmonitor off for the jest lanes, as in jt.sh: a test's fresh temp repository would start the user's watcher daemon.
+_g_gc="${GIT_CONFIG_COUNT:-0}"; export "GIT_CONFIG_KEY_$_g_gc=core.fsmonitor" "GIT_CONFIG_VALUE_$_g_gc=false" GIT_CONFIG_COUNT=$((_g_gc + 1))
 team_need TEAM_REPO TEAM_GATE_WORKTREE TEAM_RDB_LANES
 REPO="$TEAM_REPO"
 WT="$TEAM_WORKTREES_DIR/$TEAM_GATE_WORKTREE"
