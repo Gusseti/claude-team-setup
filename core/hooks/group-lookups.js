@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const LOOK = /^(?:rtk bypass )?(?:grep|rg|cat|sed -n|head|tail|ls|find|wc|git (?:-C \S+ )?(?:diff|show|log|grep|status|ls-files)|gh (?:pr|issue) (?:view|list|diff))\b/;
+const LOOK = /^(?:grep|rg|cat|sed -n|head|tail|ls|find|wc|git (?:-C \S+ )?(?:diff|show|log|grep|status|ls-files)|gh (?:pr|issue) (?:view|list|diff))\b/;
 
 // One plain look-up. A command that already joins several (; && || or a newline) is grouped, so it does not count.
 function isLook(name, input) {

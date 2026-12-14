@@ -54,7 +54,7 @@ A run takes lane A if free, else lane B if both of its servers answer, else wait
 - `gate.sh` (jest, full-jest, build, scoped-jest, auto, all) creates `excl`: new takers wait, the gate waits until every slot drains, then runs alone. Its own lanes inherit `GATE_EXCL_HELD=1` and take nothing.
 - Lock order is always slot first, `rdb-lock.sh` second, so a queued run cannot deadlock with the gate.
 - A dead holder's slot is reaped after its pid is gone (6 s grace). Clear a stuck queue with `rm -rf "$TMPDIR/jt-slots"` only when no test runs.
-- `rdb-lock.sh` takes a slot too (no-op inside jt.sh/gate.sh). The PreToolUse hook `~/.claude/hooks/test-queue-wrap.js` rewrites raw `npx jest`/`next build`/`tsc`/`eslint`/`npm test|typecheck|build|lint` Bash commands into `heavy.sh` (jest gets `--maxWorkers=${JT_WORKERS:-2}`); other commands go to the RTK hook. PowerShell-tool commands are not wrapped.
+- `rdb-lock.sh` takes a slot too (no-op inside jt.sh/gate.sh). The PreToolUse hook `~/.claude/hooks/test-queue-wrap.js` rewrites raw `npx jest`/`next build`/`tsc`/`eslint`/`npm test|typecheck|build|lint` Bash commands into `heavy.sh` (jest gets `--maxWorkers=${JT_WORKERS:-2}`); other commands go through unchanged. PowerShell-tool commands are not wrapped.
 Backups of the pre-queue scripts: `rdb-lock.sh.bak-2026-11-17`, `jt.sh.bak-2026-11-17`, `gate.sh.bak-2026-11-17`.
 
 ## Master tools (built 2026-11-24 from the open learn proposals)

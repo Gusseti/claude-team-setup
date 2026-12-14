@@ -25,7 +25,7 @@ out="$(I --only agents)"; echo "$out" | grep -q '^new .*gate/' && r=1 || r=0; ok
 I --apply >/dev/null; ok "apply exits 0" $?
 missing=0
 for f in core/agents/*.md core/commands/*.md core/skills/master-dispatch/* core/gate/* core/hooks/*; do g="${f#core/}"; [ -f "$CLAUDE_HOME/$g" ] || { echo "missing: $g"; missing=1; }; done
-for f in CLAUDE.team.md RTK.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
+for f in CLAUDE.team.md AGENT-TEAM.md gate/team-setup.env gate/team-setup.env.example gate/config.sh gate/config.mjs gate/project.team-setup.env.example; do [ -f "$CLAUDE_HOME/$f" ] || { echo "missing: $f"; missing=1; }; done
 ok "every expected file installed" $missing
 [ ! -e "$CLAUDE_HOME/CLAUDE.md" ]; ok "CLAUDE.md never created" $?
 # a fresh settings.json holds only the team part of the template (hooks, plugins, marketplaces, the settings block)
@@ -1053,6 +1053,7 @@ echo "$a1" | grep -q '"max_workers":1' && echo "$a4" | grep -q '"max_workers":3'
 err="$(TDREQ=old jtt a.test.js)"; echo "$err" | grep -q '^queue: waiting in Testdeck, position 1, about 9 s$'; ok "testdeck-client still prints the estimate of a Testdeck 0.1.x wait reply" $?
 grep -v '^[[:space:]]*#' "$CLAUDE_HOME/gate/testdeck-client.sh" | grep -qF '\"label\":' && grep -q 'free_cores' "$CLAUDE_HOME/hooks/test-queue-wrap.js" \
   && node "$CLAUDE_HOME/hooks/test-queue-wrap.js" --self-test >/dev/null 2>&1; ok "client and hook carry what Testdeck 1.0's script check looks for (no \"Older\"), and the hook self-test passes (T2)" $?
+out="$(echo '{"tool_input":{"command":"git status"}}' | node "$CLAUDE_HOME/hooks/test-queue-wrap.js" 2>&1)" && [ -z "$out" ]; ok "test-queue hook leaves a plain command unchanged and prints nothing" $?
 # owner 2026-11-30: a broker grant is the jest worker count, unchanged: no cap, no RAM cut, and no RAM wait although
 # another job holds a slot and little RAM is free
 mkdir -p "$T/tdram/jt-slots/1"; sleep 60 & bp=$!; echo "$bp" > "$T/tdram/jt-slots/1/pid"

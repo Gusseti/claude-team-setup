@@ -23,7 +23,7 @@ The model running this thread is the orchestrator; never replace it. Discover pr
 
 **Quota fallback (owner-authorized).** If Gemini or GPT reports exhausted quota or credits, re-dispatch to Claude without asking (Haiku for simple text, Sonnet otherwise); announce it and `task_cancel` the old delegate first. A context overflow, timeout or transient rate limit is not exhaustion: shrink the brief. If Claude is exhausted too, report the block.
 
-**Ponytail and RTK.** Hook-driven; briefs never repeat ponytail. If a `~/.claude/gate/*.sh` script prints wrong or missing output (RTK compression), rerun with `RTK_DISABLED=1` and report it.
+**Ponytail.** Hook-driven; briefs never repeat it.
 
 **T3 Code adapter.** Native subagent tool for same-provider children; `delegate_task` (`target: { providerInstanceId, model, options }` with the exact model name; none of the three is a top-level argument) for another provider, background agents or an isolated checkout (`isolation: "worktree"`). Children get only their brief: path of `~/.claude/agents/<role>.md` (for a builder also `~/.claude/builder-self-check.md`), goal, owned files, pointers, acceptance commands, budget, model, effort. When completion wakes the parent end the turn; never poll delegates or your own background commands (house rule "Waiting for a command"), never spend a turn only to say "still waiting" (use one `t3_background_wait` for your own background commands; it takes `taskIds`, a list, not `taskId`; learn R128).
 

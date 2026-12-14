@@ -4,7 +4,7 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 
 ## This repository is the single source of truth
 
-- The files under `~/.claude/` that `install.sh` lists (`agents/`, `commands/`, `skills/master-dispatch/`, `gate/`, `hooks/`, `CLAUDE.team.md`, `RTK.md`, `AGENT-TEAM.md`) are installed COPIES of what is in `core/`. Reason: one place that is reviewed, versioned and shared; a copy that is edited alone is lost at the next install and never reaches a teammate.
+- The files under `~/.claude/` that `install.sh` lists (`agents/`, `commands/`, `skills/master-dispatch/`, `gate/`, `hooks/`, `CLAUDE.team.md`, `AGENT-TEAM.md`) are installed COPIES of what is in `core/`. Reason: one place that is reviewed, versioned and shared; a copy that is edited alone is lost at the next install and never reaches a teammate.
 
 ## Changing a rule file, script, hook or agent
 

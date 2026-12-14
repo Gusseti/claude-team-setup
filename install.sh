@@ -111,7 +111,6 @@ items() {
   for f in core/hooks/*; do [ -f "$f" ] && echo "hooks|$f|hooks/${f##*/}"; done
   for f in $(find vendor/skills -type f 2>/dev/null | sort); do echo "skills|$f|skills/${f#vendor/skills/}"; done
   echo "claude|core/rules/CLAUDE.md|CLAUDE.team.md"
-  echo "claude|core/rules/RTK.md|RTK.md"
   echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
   echo "claude|core/rules/builder-self-check.md|builder-self-check.md"
   for f in core/orchestrate/*.md; do [ -f "$f" ] && echo "claude|$f|orchestrate/${f##*/}"; done

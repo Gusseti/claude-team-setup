@@ -1,13 +1,12 @@
 // PreToolUse(Bash): machine-wide test queue (owner rule 2026-11-17).
 // A raw heavy command (jest, next build, tsc, eslint, npm test/typecheck/build/lint) is rewritten to run inside
 // ~/.claude/gate/heavy.sh, so it waits for a queue slot; raw jest also gets the queue's worker count.
-// Every other command is passed to the RTK hook unchanged (this hook replaces the direct "rtk hook claude" entry).
+// Every other command goes through unchanged: the hook prints nothing.
 // Hook decides (Testdeck, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
 // ask Testdeck's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
 // call over 5 minutes lets a subagent's prompt cache expire, and the next request re-writes the whole context). The agent
 // waits as the house rule "Waiting for a command" says: a subagent with the 270-second loop, a main thread by ending
 // its turn (owner 2026-12-11; its cache lives 1 hour). Testdeck down: as before.
-const { spawnSync } = require('child_process');
 const http = require('http');
 
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+typecheck:\S+)/;
@@ -86,26 +85,16 @@ process.stdin.on('end', async () => {
   const wrapped = typeof cmd === 'string' ? wrap(cmd) : null;
   const heavy = !!wrapped || (typeof cmd === 'string' && callsGate(cmd));
   const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input, !!input.agent_id) : null;
-  let out;
+  if (!wrapped && !d) process.exit(0);
+  const out = { hookSpecificOutput: { hookEventName: 'PreToolUse' } };
   if (wrapped) {
-    out = {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecisionReason: 'test queue: heavy command runs through ~/.claude/gate/heavy.sh',
-        updatedInput: { ...input.tool_input, command: wrapped },
-      },
-    };
-  } else {
-    const r = spawnSync('rtk', ['hook', 'claude'], { input: raw, encoding: 'utf8', shell: true });
-    if (r.stderr) process.stderr.write(r.stderr);
-    try { out = d && (r.status ?? 0) === 0 ? (r.stdout ? JSON.parse(r.stdout) : {}) : null; } catch { out = null; }
-    if (!out) {
-      if (r.stdout) process.stdout.write(r.stdout);
-      process.exit(r.status ?? 0);
-    }
+    Object.assign(out.hookSpecificOutput, {
+      permissionDecisionReason: 'test queue: heavy command runs through ~/.claude/gate/heavy.sh',
+      updatedInput: { ...input.tool_input, command: wrapped },
+    });
   }
   if (d) {
-    const h = (out.hookSpecificOutput ??= { hookEventName: 'PreToolUse' });
+    const h = out.hookSpecificOutput;
     h.updatedInput = { ...(h.updatedInput || input.tool_input), ...d.input };
     if (d.note) h.additionalContext = d.note;
   }
