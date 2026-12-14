@@ -52,6 +52,9 @@
 # TEAM_RELATED_TESTS_MODE: `block` (the default, owner 2026-11-26: a guard that does not pass fails the receipt like a
 # failed command), `warn` (it adds a WARN line and the receipt still passes) or `off`. Without the key there is no such
 # line.
+# Direct set (owner 2026-12-14, the light per-PR check): with TEAM_RELATED_TESTS_DIRECT=1 (a project key, so only a branch whose
+# guard knows the flag gets it) the guard is also called with `--direct`: it compares the direct tests only, whatever the set's
+# size, and the receipt line says "related tests, direct set".
 # Cap (learn R162): the guard gets TEAM_RELATED_TESTS_CAP (default 300) in its environment. Over the cap it checks only
 # the tests that import the changed file directly plus the tests of its own area, and its last line starts with
 # "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
@@ -245,6 +248,7 @@ rdb_quiet() {
       process.exit(q ? 0 : 1) } catch (e) { process.exit(1) } })' "${TEAM_RDB_SPLIT_RAM_GB:-8}"
 }
 cmds=("$@")
+direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
 # --with-related (owner 2026-12-06, learn R261): the related-tests guard is run first with an empty run list, and the test
 # files it names as "not in the run" are added to this call as extra commands (one `--files-from` run, and a second one
 # with --rdb for the files that match TEAM_RELATED_RDB_PATTERN). TEAM_RELATED_RUN_DIR is the folder the run starts in
@@ -254,7 +258,7 @@ if [ -n "$withrel" ]; then
   [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
   gd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
-  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$wl" 2>&1)"; wrc=$?
+  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\"" _ "$wl" 2>&1)"; wrc=$?
   wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
   printf '%s\n' "$wout" | sed 's/\x1b\[[0-9;]*m//g' \
     | awk -v pre="$wpre" '/^RELATED TESTS .*not in the run/ { on = 1; next } on && /^  [^ ]/ { sub(/^  /, ""); sub(/  \(.*$/, ""); if (pre != "" && index($0, pre) == 1) $0 = substr($0, length(pre) + 1); print; next } { on = 0 }' \
@@ -435,17 +439,17 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   ran_files > "$ranf"
   nran="$(grep -c . "$ranf")"
   rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
-  echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD --ran-list <$nran files>" >&2
+  echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD$direct --ran-list <$nran files>" >&2
   rcap="${TEAM_RELATED_TESTS_CAP:-300}"
   # The label names the limit in use, so a value that is no positive whole number counts as 300 (learn B654).
   [[ $rcap =~ ^[1-9][0-9]*$ ]] || { echo "check-receipt: TEAM_RELATED_TESTS_CAP=$rcap is not a positive integer; using 300" >&2; rcap=300; }
   # Captured first, then copied to stderr: tee /dev/stderr reopens stderr and empties a log file it is redirected to.
-  rout="$(TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD --ran-list \"\$1\"" _ "$rl" 2>&1)"; rrc=$?
+  rout="$(TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\"" _ "$rl" 2>&1)"; rrc=$?
   printf '%s\n' "$rout" >&2
   rm -f "$ranf"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
-  rlabel="related tests"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
+  rlabel="related tests${direct:+, direct set}"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
   # A guard that narrows by itself and passes says so in an earlier line, not in its last one (learn B620-1).
   rnar="$(printf '%s\n' "$rout" | sed -n 's/^.*related set of \([0-9][0-9]*\) is over the limit [0-9][0-9]*: narrowed to the \([0-9][0-9]*\) .*$/\1 related narrowed to \2/p' | head -1)"
   [ -n "$rnar" ] && rlabel="related tests, capped at $rcap, $rnar"

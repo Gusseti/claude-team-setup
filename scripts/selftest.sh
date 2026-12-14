@@ -488,6 +488,12 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-r
 [ "$rc" = 0 ] && echo "$out" | grep -q '^- PASS: related tests, capped at 300 (guard on this head, 0 test files ran): capped: 1483 related files over 300'; ok "check-receipt hands the guard the cap (300) and marks a capped related-tests line" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CAP=lots TEAM_RELATED_TESTS_CMD="bash $T/relcap.sh" cr --dry-run 7 'true')"
 echo "$out" | grep -q '^- PASS: related tests, capped at 300 (' && ! echo "$out" | grep -q 'lots'; ok "check-receipt counts a cap that is no positive integer as 300 (learn B654)" $?
+# owner 2026-12-14, the light per-PR check: TEAM_RELATED_TESTS_DIRECT=1 passes --direct to the guard
+printf '%s\n' '[ "$1" = --direct ] && echo "all 0 direct related test file(s) were run" || echo "all 0 related test file(s) were run"' > "$T/reldirect.sh"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_DIRECT=1 TEAM_RELATED_TESTS_CMD="bash $T/reldirect.sh" cr --dry-run 7 'true')"
+echo "$out" | grep -q '^- PASS: related tests, direct set (guard on this head, 0 test files ran): all 0 direct related'; ok "check-receipt passes --direct to the guard with TEAM_RELATED_TESTS_DIRECT=1" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/reldirect.sh" cr --dry-run 7 'true')"
+echo "$out" | grep -q '^- PASS: related tests (guard on this head, 0 test files ran): all 0 related'; ok "check-receipt calls the guard without --direct by default" $?
 # learn R261: --with-related adds the files the guard names as not in the run
 mkdir -p "$T/cr/tests"
 cat > "$T/relwith.sh" <<'EOF'

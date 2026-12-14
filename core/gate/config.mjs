@@ -22,6 +22,7 @@ const VALID = {
   TEAM_SHARED_INSTALL_WORKTREE: wtName,
   TEAM_RDB_LANES: v => /^[0-9: ]*$/.test(v),
   TEAM_RDB_DB_NAME: v => /^[A-Za-z0-9_]*$/.test(v),
+  TEAM_RELATED_TESTS_DIRECT: v => /^[01]$/.test(v),
 };
 const validProject = (k, v) => !VALID[k] || VALID[k](v);
 
@@ -47,7 +48,7 @@ function gitDirs(cwd) {
   }
 }
 
-const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_NITS_ISSUE', 'TEAM_PARKED_ISSUE', 'TEAM_CLAIM_LABEL', 'TEAM_CLAIM_LABEL_CLOUD', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT']);
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_NITS_ISSUE', 'TEAM_PARKED_ISSUE', 'TEAM_CLAIM_LABEL', 'TEAM_CLAIM_LABEL_CLOUD', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_RELATED_TESTS_DIRECT']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
 export function teamConfig(cwd = process.cwd()) {
