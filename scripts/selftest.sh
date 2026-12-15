@@ -1,8 +1,51 @@
 #!/usr/bin/env bash
 # selftest.sh: install into a temp CLAUDE_HOME and check the result. Touches nothing outside a mktemp directory
 # (the install guard reads slots under the temp TMPDIR, never the real queue). Prints one summary line.
+# usage: bash scripts/selftest.sh            the parts that cover the files changed against origin/main (none changed: all)
+#        bash scripts/selftest.sh --all      every part
+#        bash scripts/selftest.sh <part>...  install, tools, receipt, split, keep, jt, td
+# Fast selftest (owner 2026-12-15: one run took 10 to 15 minutes): the parts run at the same time, each as its own
+# process with its own temp folder and install. A new section goes inside one `if part <name>` block.
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PARTS="install tools receipt split keep jt td"
+# parts_of: the parts that cover the changed files on stdin. A file with no rule here means every part.
+parts_of() {
+  local f p=""
+  while IFS= read -r f; do
+    case "$f" in
+      core/gate/check-receipt.sh|core/gate/diff-guard.mjs|core/gate/symbol-tests.mjs) p="$p receipt split keep" ;;
+      core/gate/heavy.sh|core/gate/slots.sh|core/gate/testdeck-*|core/gate/jt-runlog.mjs) p="$p receipt split keep jt td" ;;
+      core/gate/jt*|core/gate/rdb-lock*|core/gate/lanes-idle.sh) p="$p jt td" ;;
+      core/gate/nit*|core/gate/issue-*|core/gate/late-log.sh|core/gate/own-prisma-client.sh|core/gate/gate.sh) p="$p tools" ;;
+      *.md|config/team-setup.env.example) p="$p install" ;;
+      *) echo "$PARTS"; return ;;
+    esac
+  done
+  [ -n "$p" ] || { echo "$PARTS"; return; }
+  printf '%s\n' $p | sort -u | tr '\n' ' '
+}
+if [ -z "${SELFTEST_PART:-}" ]; then
+  case "${1:-}" in
+    --all) run="$PARTS" ;;
+    "") run="$({ git -C "$R" diff --name-only origin/main -- && git -C "$R" ls-files --others --exclude-standard; } 2>/dev/null | parts_of)" ;;
+    *) run="$*" ;;
+  esac
+  for p in $run; do case " $PARTS " in *" $p "*) ;; *) echo "selftest: no part '$p' (parts: $PARTS)"; exit 2 ;; esac; done
+  out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+  for p in $run; do SELFTEST_PART="$p" bash "${BASH_SOURCE[0]}" > "$out/$p" 2>&1 & done
+  wait
+  total=0; failed=0; sizes=""
+  for p in $run; do
+    grep -vE '^(part-result|part-sizes) ' "$out/$p"
+    r="$(grep "^part-result $p " "$out/$p")" || { echo "FAIL: part $p ended without a result"; failed=$((failed+1)); continue; }
+    read -r _ _ t f secs <<<"$r"; total=$((total+t)); failed=$((failed+f)); echo "part $p: $t checks, $f failed, $secs s"
+    sizes="$sizes$(sed -n 's/^part-sizes /; /p' "$out/$p")"
+  done
+  if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; parts: $(echo $run)$sizes)"; else echo "selftest: FAIL ($failed of $total checks failed; parts: $(echo $run))"; exit 1; fi
+  exit 0
+fi
+part() { [ "$SELFTEST_PART" = "$1" ]; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export CLAUDE_HOME="$T/home" TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
 for v in $(compgen -v TEAM_); do unset "$v"; done
@@ -15,6 +58,54 @@ total=0; failed=0
 ok() { total=$((total+1)); if [ "$2" = 0 ]; then :; else failed=$((failed+1)); echo "FAIL: $1"; fi; }
 I() { bash "$R/install.sh" "$@"; }
 
+W() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+TW="$(W "$T")"
+G() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath="$TW/nohooks" "$@"; }
+
+# Fixtures that more than one part uses.
+export TEAM_RECEIPT_RESUME=0
+mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in "pr view") echo "$FAKE_PR_HEAD" ;; "pr comment") cat > "$FAKE_GH_OUT" ;; esac
+EOF
+chmod +x "$T/bin/gh"
+crg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/cr" "$@"; }
+crg init -q; echo one > "$T/cr/a.txt"; crg add a.txt; crg commit -q -m one; crh="$(crg rev-parse HEAD)"
+cr() { ( cd "$T/cr" && PATH="$T/bin:$PATH" JT_SLOTS=8 TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r FAKE_GH_OUT="$T/cr.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
+mkdir -p "$T/cr/hd" "$T/tdbin" "$T/fjt"
+printf 'a1.test.ts\na2.test.ts\n# a note\n\na3.test.ts\na4.test.ts\na5.test.ts\na6.test.ts\n' > "$T/cr/hd/big.txt"; printf 's1.test.ts\n' > "$T/cr/hd/small.txt"
+cat > "$T/fakejt.sh" <<'EOF'
+l=""; w=""; while [ "$#" -gt 0 ]; do case "$1" in --files-from) l="$2"; shift ;; --maxWorkers=*) w="${1#*=}" ;; esac; shift; done
+d="$(mktemp -d "$FAKEJT_DIR/r.XXXX")"; n="$(grep -cvE '^[[:space:]]*(#|$)' "$l")"
+echo "start $(date +%s) w=${w:-none} n=$n" >> "$FAKEJT_DIR/log"
+grep -vE '^[[:space:]]*(#|$)' "$l" | awk 'BEGIN { printf "{\"testResults\":[" } { printf "%s{\"name\":\"/w/%s\"}", (NR > 1 ? "," : ""), $0 } END { print "]}" }' > "$d/result.json"
+sleep 2; echo "jt: pass, full log $d/jest.log"; echo "Tests:       $n passed, $n total"
+EOF
+printf '#!/usr/bin/env bash\nprintf "%%s" "$FAKE_TD_STATUS"; [ -n "$FAKE_TD_STATUS" ]\n' > "$T/tdbin/curl"; chmod +x "$T/tdbin/curl"
+printf 'while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done\necho "ran $(grep -c . "$list")"\n' > "$T/relall.sh"
+tdq='{"running":[],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
+tdb='{"running":[{"kind":"jest"}],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
+bigc="cd hd && bash $T/fakejt.sh --rdb --files-from big.txt"; smallc="cd hd && bash $T/fakejt.sh --rdb --files-from small.txt"
+jone='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":4,"numPassedTests":1,"numFailedTests":0,"numPendingTests":3,"numTodoTests":0,"testResults":[]}'
+mkdir -p "$T/jtbin" "$T/jtrun"
+cat > "$T/jtbin/npx" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done
+[ -n "${FAKE_ARGS:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS"
+[ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
+[ -n "${FAKE_GITCFG:-}" ] && { git config --get core.fsmonitor; git config --get core.jtcaller; } > "$FAKE_GITCFG"
+[ -n "${FAKE_LOG:-}" ] && printf '%s\n' "$FAKE_LOG"
+[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+printf "%s" "$FAKE_JSON" > "$f"
+if [ -n "${FAKE_HANG:-}" ]; then sleep "$FAKE_HANG"; fi
+exit "${FAKE_RC:-0}"
+EOF
+chmod +x "$T/jtbin/npx"
+jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
+printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/jtrun/empty.txt"
+
+if part install; then
 # 1 dry run writes nothing
 out="$(I)"; ok "dry run exits 0" $?
 [ ! -e "$CLAUDE_HOME" ]; ok "dry run writes nothing" $?
@@ -52,9 +143,6 @@ node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delive
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
 
 # 4 config: two layers (project file > machine file > environment > default), bash and node agree
-W() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
-TW="$(W "$T")"
-G() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath="$TW/nohooks" "$@"; }
 cfg_sh() { local d="$1"; shift; (cd "$d" && bash -c '. "$1"; shift; o=""; for k in "$@"; do o="$o${!k}|"; done; echo "$o"' _ "$CLAUDE_HOME/gate/config.sh" "$@"); }
 cfg_mjs() { local d="$1"; shift; (cd "$d" && node --input-type=module -e 'import {pathToFileURL} from "node:url"; const m = await import(pathToFileURL(process.argv[1]).href); console.log(process.argv.slice(2).map(k => m.team(k)).join("|") + "|")' "$(W "$CLAUDE_HOME/gate/config.mjs")" "$@"); }
 same_cfg() { # same_cfg <label> <expected> <cwd> <keys...>: config.sh and config.mjs both print <expected>
@@ -293,7 +381,10 @@ else
 fi
 mv "$T/moved-$vs" "$CLAUDE_HOME/skills/$vs"
 I --check >/dev/null; ok "the install matches the repo again after the link test" $?
+fi
 
+if part tools; then
+I --apply >/dev/null
 # 8b1 diff-guard.mjs (owner decisions 2026-11-29): test weakening and shortcuts on the added lines of a branch. Each
 # guard has a fixture diff that must fail and one that must pass; a line that existed on the base is never flagged.
 dg_repo() {  # dg_repo <dir>: a repository with branch main (the base) and a test file, a snapshot and a source file
@@ -420,20 +511,13 @@ out="$(printf '%s\n' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big]' '- [ 
 # learn R255: on a file the PR changes, the files that import it are no size
 out="$(printf '%s\n' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 191 files, 1 line]' '- [ ] a.ts:1 - x - y - low - reasoned [reason: big: 3 files, 60 lines, a migration]' '- [ ] b.ts:1 - x - y - low - reasoned [reason: big: 192 files]' | nld --pr 42)"; rc=$?
 [ "$rc" = 1 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE ')" = 2 ] && [ "$(echo "$out" | grep -c '^BIG-SIZE  a.ts:1 .*191 files.*the PR changes this file')" = 2 ]; ok "nits-lint --stdin --pr refuses a big park on a changed file with no line count over 30 (learn R255)" $?
+fi
 
+if part receipt; then
+I --apply >/dev/null
 # 8c check-receipt.sh: a receipt only for the pushed PR head, only when every command passes (a stand-in gh, no network)
 # Receipt resume (owner 2026-12-13) is off for the cases below: they call the script many times on one head with the
 # same commands, and every call must run them. The resume cases (8c-resume) turn it on with a state folder of their own.
-export TEAM_RECEIPT_RESUME=0
-mkdir -p "$T/bin" "$T/cr"; printf '[user]\n\tname = t\n\temail = t\n' > "$T/cr.gitconfig"
-cat > "$T/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-case "$1 $2" in "pr view") echo "$FAKE_PR_HEAD" ;; "pr comment") cat > "$FAKE_GH_OUT" ;; esac
-EOF
-chmod +x "$T/bin/gh"
-crg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/cr" "$@"; }
-crg init -q; echo one > "$T/cr/a.txt"; crg add a.txt; crg commit -q -m one; crh="$(crg rev-parse HEAD)"
-cr() { ( cd "$T/cr" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r FAKE_GH_OUT="$T/cr.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
 out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo "Tests:       3 passed, 3 total"' 'true')"; rc=$?
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && echo "$out" | grep -q '^- PASS: `echo .*Tests:       3 passed' && [ ! -e "$T/cr.posted" ]; ok "check-receipt --dry-run prints the receipt and posts nothing" $?
 FAKE_PR_HEAD="$crh" cr 7 'true' >/dev/null; rc=$?
@@ -552,9 +636,6 @@ took="$(sort -n "$T/crpar.log" | awk 'NR == 1 { a = $1 } { b = $1 } END { print 
 " " ")" = "jt.sh-a heavy.sh-b plain-c " ]; ok "check-receipt runs jt.sh, heavy.sh and other commands at the same time, receipt lines in the given order (starts ${took}s apart)" $?
 SECONDS=0; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 'echo jt.sh-a; echo "Tests:       1 passed, 1 total"; sleep 3' 'echo heavy.sh-b; sleep 3')"; rc=$?; took=$SECONDS
 [ "$rc" = 0 ] && [ "$took" -ge 6 ]; ok "check-receipt --serial runs the commands one after the other" $?
-rm -f "$T/jtlane.log"; FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s1 >> $T/jtlane.log; sleep 2; echo e1 >> $T/jtlane.log" "echo jt.sh; echo \"Tests:       1 passed, 1 total\"; echo s2 >> $T/jtlane.log; sleep 2; echo e2 >> $T/jtlane.log" >/dev/null; rc=$?
-[ "$rc" = 0 ] && [ "$(tr "
-" " " < "$T/jtlane.log")" = "s1 e1 s2 e2 " ]; ok "check-receipt runs at most one jt.sh command of a call at a time" $?
 out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo heavy.sh; sleep 1; exit 3' 'echo fine')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^- FAIL (exit 3): `echo heavy.sh; sleep 1; exit 3`' && echo "$out" | grep -q '^- PASS: `echo fine`'; ok "check-receipt in parallel: a failed command still fails the call and posts nothing" $?
 out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relguard.sh" cr --dry-run 7 'true')"; rc=$?
@@ -575,7 +656,7 @@ out2="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 'echo jt.sh; echo "Tests:       0 pas
 rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh --rdb; echo \"Tests:       1 passed, 1 total\"; echo rdb >> $T/ff.log" "sleep 1; echo cheap >> $T/ff.log")"; rc=$?
 [ "$rc" = 0 ] && [ "$(tr "\n" " " < "$T/ff.log")" = "cheap rdb " ]; ok "check-receipt runs the real-DB set (jt.sh --rdb) only after the cheap commands" $?
 rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run 7 "echo jt.sh --rdb; echo rdb >> $T/ff.log" 'exit 4' "sleep 1; echo later >> $T/ff.log")"; rc=$?
-[ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (exit 4): `exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast: an earlier command failed): `echo jt.sh --rdb' && echo "$out" | grep -q '^- NOT RUN (fail fast.*`sleep 1; echo later'; ok "check-receipt stops at the first red: no later cheap command and no real-DB set starts" $?
+[ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (exit 4): `exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast: an earlier command failed): `echo jt.sh --rdb' && echo "$out" | grep -q '^- NOT RUN (fail fast: stopped, another command failed): `sleep 1; echo later'; ok "check-receipt stops at the first red: no later cheap command and no real-DB set starts" $?
 rm -f "$T/ff.log"; out="$(FAKE_PR_HEAD="$crh" cr --dry-run --serial 7 "echo jt.sh --rdb; echo rdb >> $T/ff.log" 'echo jt.sh; echo "jt: --maxWorkers=1"')"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$T/ff.log" ] && echo "$out" | grep -q '^- FAIL (no jest totals'; ok "check-receipt --serial: a jt.sh run with no totals also stops the real-DB set" $?
 # learn R196: heavy.sh commands of the same `cd <dir>` run one after the other (a type check and next build raced).
@@ -608,22 +689,12 @@ if command -v taskkill >/dev/null 2>&1; then
   crk term; ok "check-receipt ends its commands' process trees when it is stopped with a signal (learn R196)" $?
   crk hard; ok "check-receipt's watchdog ends its commands' process trees when its shell is killed without traps (learn R196)" $?
 fi
+fi
+
+if part split; then
+I --apply >/dev/null
 # owner decision 234: on a quiet machine the largest --files-from real-DB list runs as 2 shards of 4 workers at once,
 # with the other real-DB commands in a third lane beside them; a busy machine or a silent broker keeps the serial order.
-mkdir -p "$T/cr/hd" "$T/tdbin" "$T/fjt"
-printf 'a1.test.ts\na2.test.ts\n# a note\n\na3.test.ts\na4.test.ts\na5.test.ts\na6.test.ts\n' > "$T/cr/hd/big.txt"; printf 's1.test.ts\n' > "$T/cr/hd/small.txt"
-cat > "$T/fakejt.sh" <<'EOF'
-l=""; w=""; while [ "$#" -gt 0 ]; do case "$1" in --files-from) l="$2"; shift ;; --maxWorkers=*) w="${1#*=}" ;; esac; shift; done
-d="$(mktemp -d "$FAKEJT_DIR/r.XXXX")"; n="$(grep -cvE '^[[:space:]]*(#|$)' "$l")"
-echo "start $(date +%s) w=${w:-none} n=$n" >> "$FAKEJT_DIR/log"
-grep -vE '^[[:space:]]*(#|$)' "$l" | awk 'BEGIN { printf "{\"testResults\":[" } { printf "%s{\"name\":\"/w/%s\"}", (NR > 1 ? "," : ""), $0 } END { print "]}" }' > "$d/result.json"
-sleep 2; echo "jt: pass, full log $d/jest.log"; echo "Tests:       $n passed, $n total"
-EOF
-printf '#!/usr/bin/env bash\nprintf "%%s" "$FAKE_TD_STATUS"; [ -n "$FAKE_TD_STATUS" ]\n' > "$T/tdbin/curl"; chmod +x "$T/tdbin/curl"
-printf 'while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done\necho "ran $(grep -c . "$list")"\n' > "$T/relall.sh"
-tdq='{"running":[],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
-tdb='{"running":[{"kind":"jest"}],"queue":[],"gates_held":false,"paused":false,"user_mode":false,"foreign_busy":0,"load":{"ram_free_gb":12}}'
-bigc="cd hd && bash $T/fakejt.sh --rdb --files-from big.txt"; smallc="cd hd && bash $T/fakejt.sh --rdb --files-from small.txt"
 crs() {  # crs <broker status>: one call with the big and the small real-DB list
   rm -f "$T/fjt/log"
   FAKE_TD_STATUS="$1" PATH="$T/tdbin:$PATH" TESTDECK_DISABLE= FAKEJT_DIR="$T/fjt" TEAM_RDB_SPLIT_MIN=6 FAKE_PR_HEAD="$crh" \
@@ -640,8 +711,8 @@ out="$(crs "$tdq")"; rc=$?
 ok "check-receipt splits a large real-DB list into 2 shards of 4 workers on a quiet machine, one receipt line each, the related guard reads both (owner decision 234)" $?
 out="$(crs "$tdb")"; rc1=$?; s1="$(spread)"; l1="$(grep -c 'w=none n=6' "$T/fjt/log")"
 out2="$(crs "")"; rc2=$?; s2="$(spread)"; l2="$(grep -c 'w=none n=6' "$T/fjt/log")"
-[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$s1" -ge 2 ] && [ "$s2" -ge 2 ] && [ "$l1" = 1 ] && [ "$l2" = 1 ] && ! echo "$out$out2" | grep -q shard
-ok "check-receipt keeps the serial real-DB order on a busy machine and when the broker does not answer (owner decision 234)" $?
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$l1" = 1 ] && [ "$l2" = 1 ] && ! echo "$out$out2" | grep -q shard
+ok "check-receipt does not split the real-DB list on a busy machine or when the broker does not answer (owner decision 234)" $?
 # owner order 2026-12-07 (setup P4b): on a quiet machine the real-DB set starts together with the cheap commands; a red in
 # either phase stops the running commands of the other one; a busy machine keeps the two phases in order.
 pq() {  # pq <broker status> <cheap command> <real-DB command>: one call, both phases
@@ -651,7 +722,7 @@ pq() {  # pq <broker status> <cheap command> <real-DB command>: one call, both p
 ppc="echo cheap-start \$(date +%s) >> $T/pp.log; sleep 3; echo cheap-end >> $T/pp.log"
 ppr="echo jt.sh --rdb; echo rdb-start \$(date +%s) >> $T/pp.log; sleep 3; echo rdb-end >> $T/pp.log; echo \"Tests:       1 passed, 1 total\""
 t0=$SECONDS; out="$(pq "$tdq" "$ppc" "$ppr")"; rc=$?; el=$((SECONDS-t0))
-[ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && [ "$(echo "$out" | grep -c '^Check: ')" = 1 ] && [ "$(echo "$out" | grep -v ': symbol tests: ' | grep -c '^- PASS: ')" = 2 ]   && [ "$(awk '/-start/ { print $2 }' "$T/pp.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print b - a }')" -le 1 ]
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && [ "$(echo "$out" | grep -c '^Check: ')" = 1 ] && [ "$(echo "$out" | grep -v ': symbol tests: ' | grep -c '^- PASS: ')" = 2 ]   && [ "$(head -2 "$T/pp.log" | grep -c -- -start)" = 2 ]
 ok "check-receipt starts the real-DB set together with the cheap commands on a quiet machine, with one receipt (setup P4b)" $?
 t0=$SECONDS; out="$(pq "$tdq" "sleep 2; exit 4" "echo jt.sh --rdb; echo rdb-start >> $T/pp.log; sleep 40; echo rdb-end >> $T/pp.log; echo \"Tests:       1 passed, 1 total\"")"; rc=$?; el=$((SECONDS-t0))
 sleep 1
@@ -665,15 +736,59 @@ out2="$(TEAM_PARALLEL_PHASES=0 pq "$tdq" "$ppc" "$ppr")"; rc2=$?; g2="$(awk '/-s
 [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ "$g1" -ge 3 ] && [ "$g2" -ge 3 ]
 ok "check-receipt keeps the cheap-then-real-DB order on a busy machine and with TEAM_PARALLEL_PHASES=0 (setup P4b)" $?
 
+# Setup T4 (owner 2026-12-15): every command of a phase starts at once; a plain command (no jt.sh, no heavy.sh) is admitted
+# through the test broker like a heavy.sh command. A stand-in broker records every admission request.
+mkdir -p "$T/adm" "$T/cr/hd"
+cat > "$T/adm/curl" <<'EOF'
+#!/usr/bin/env bash
+body=""; url=""
+while [ "$#" -gt 0 ]; do case "$1" in --data-binary) body="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+case "$url" in
+  */acquire) printf '%s\n' "$body" >> "$ADM_LOG"; echo '{"status":"granted","ticket":1,"workers":2}' ;;
+  */status) printf '%s' "${FAKE_TD_STATUS:-}" ;;
+  */heartbeat) printf 200 ;;
+esac
+EOF
+chmod +x "$T/adm/curl"
+adm() { rm -f "$T/adm.log" "$T/t4.log"; ADM_LOG="$T/adm.log" PATH="$T/adm:$PATH" TESTDECK_DISABLE= FAKE_PR_HEAD="$crh" cr --dry-run "$@"; }
+starts() { awk '{ print $2 }' "$T/t4.log" | sort -n | awk 'NR == 1 { a = $1 } { b = $1 } END { print (NR == '"$1"' ? b - a : 99) }'; }
+mark() { printf 'echo %s $(date +%%s) >> %s; sleep 3' "$1" "$T/t4.log"; }
+out="$(adm 7 "$(mark one)" "$(mark two)" "$(mark three)")"; rc=$?; sp="$(starts 3)"
+[ "$rc" = 0 ] && [ "$sp" -le 2 ] && [ "$(grep -c . "$T/adm.log" 2>/dev/null)" = 3 ]; ok "check-receipt E1: plain commands start at once, each with its own broker admission (starts ${sp}s apart)" $?
+chain() { printf 'cd hd && echo %s >> %s; sleep 2; echo e%s >> %s' "s$1" "$T/t4.log" "$1" "$T/t4.log"; }
+out="$(adm 7 "$(chain 1)" "$(chain 2) # heavy.sh" "$(chain 3)")"; rc=$?
+[ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$T/t4.log")" = "s1 e1 s2 e2 s3 e3 " ]; ok "check-receipt E2: plain and heavy.sh commands of one cd folder run one after the other in the given order" $?
+jtc() { printf '%s; echo "Tests:       1 passed, 1 total" # jt.sh' "$(mark "$1")"; }
+out="$(FAKE_TD_STATUS="$tdb" adm 7 "$(jtc one)" "$(jtc two)")"; rc=$?; sp="$(starts 2)"
+[ "$rc" = 0 ] && [ "$sp" -le 2 ]; ok "check-receipt E3: the jt.sh commands of a phase start at once, also on a busy PC (starts ${sp}s apart)" $?
+[ ! -s "$T/adm.log" ]; ok "check-receipt E3: a jt.sh command gets no admission from check-receipt (jt.sh takes its own)" $?
+# E4: the admission of a plain command says what it needs (the broker keeps the promise: tsc and build flat, the other
+# kinds per worker, so their RAM estimate is sent as the most workers).
+out="$(adm 7 'echo npm run typecheck' 'echo npm run lint' 'echo node scripts/check-x.mjs')"; rc=$?
+[ "$rc" = 0 ] && grep 'run typecheck' "$T/adm.log" | grep -q '"kind":"tsc"' && ! grep 'run typecheck' "$T/adm.log" | grep -q max_workers \
+  && grep 'run lint' "$T/adm.log" | grep -q '"kind":"lint".*"max_workers":2}' && grep 'check-x' "$T/adm.log" | grep -q '"kind":"lint".*"max_workers":1}'
+ok "check-receipt E4: a type check asks as tsc, a lint for 2 workers of RAM, any other plain command for 1" $?
+out="$(TEAM_PLAIN_LINT_RAM_MB=2304 TEAM_PLAIN_RAM_MB=1500 adm 7 'echo npm run lint' 'echo node scripts/check-x.mjs')"
+grep -q 'run lint.*"max_workers":3}' "$T/adm.log" && grep -q 'check-x.*"max_workers":2}' "$T/adm.log"; ok "check-receipt E4: TEAM_PLAIN_LINT_RAM_MB and TEAM_PLAIN_RAM_MB set the estimates" $?
+t0=$SECONDS; out="$(adm 7 "sleep 2; exit 4" "sleep 30; echo late >> $T/t4.log")"; rc=$?; el=$((SECONDS-t0))
+[ "$rc" = 1 ] && [ "$el" -lt 20 ] && [ ! -e "$T/t4.log" ] && [ ! -e "$T/cr.posted.t4" ] && echo "$out" | grep -q '^- FAIL (exit 4): `sleep 2; exit 4`' && echo "$out" | grep -q '^- NOT RUN (fail fast.*`sleep 30'
+ok "check-receipt E5: the first red ends the call and the other command of the phase never finishes (regression guard)" $?
+out="$(adm --serial 7 "$(chain 1)" "echo s2 >> $T/t4.log" "echo s3 >> $T/t4.log")"; rc=$?
+[ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$T/t4.log")" = "s1 e1 s2 s3 " ]; ok "check-receipt E6: --serial runs plain commands one after the other in the given order (regression guard)" $?
+
+fi
+
+if part keep; then
+I --apply >/dev/null
 # 8c-resume check-receipt.sh receipt resume (owner 2026-12-13): a later call for the same PR on the same head keeps the
 # commands that passed there and runs the rest. Every command appends a letter to a log, which shows what ran.
 crkg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crkeep" "$@"; }
 mkdir -p "$T/crkeep/hd" "$T/crkrun" "$T/crkfjt"; crkg init -q; echo one > "$T/crkeep/a.txt"; crkg add a.txt; crkg commit -q -m one; crkh="$(crkg rev-parse HEAD)"
-crkeep() { ( cd "$T/crkeep" && PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_RECEIPT_RESUME="${CRK_RESUME:-1}" TEAM_TMP_DIR="$T/crktmp" FAKE_PR_HEAD="$(git rev-parse HEAD)" FAKE_GH_OUT="$T/crk.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
+crkeep() { ( cd "$T/crkeep" && PATH="$T/bin:$PATH" JT_SLOTS=8 TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_RECEIPT_RESUME="${CRK_RESUME:-1}" TEAM_TMP_DIR="$T/crktmp" FAKE_PR_HEAD="$(git rev-parse HEAD)" FAKE_GH_OUT="$T/crk.posted" TESTDECK_DISABLE="${TESTDECK_DISABLE-1}" GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$CLAUDE_HOME/gate/check-receipt.sh" "$@" 2>/dev/null ); }
 krun() { tr '\n' ' ' < "$T/crk.log"; }
 printf '{"testResults":[{"name":"/w/tests/a.test.js"}]}' > "$T/crkrun/result.json"
 printf '%s\n' 'while [ "$#" -gt 0 ]; do [ "$1" = --ran-list ] && list="$2"; shift; done' 'echo "related 1, ran $(grep -c . "$list")"; grep -q "a.test.js$" "$list"' > "$T/crkguard.sh"
-ka="echo a >> $T/crk.log; echo 'jt: pass, full log $T/crkrun/jest.log'"; kb="echo b >> $T/crk.log; exit 3"; kc="echo c >> $T/crk.log"
+ka="echo a >> $T/crk.log; echo 'jt: pass, full log $T/crkrun/jest.log'"; kb="echo b >/dev/null; sleep 2; echo b >> $T/crk.log; exit 3"; kc="echo c >/dev/null; sleep 2; echo c >> $T/crk.log"
 out1="$(crkeep --dry-run 7 "$ka" "$kb")"; rc1=$?; out="$(crkeep --dry-run 7 "$ka" "$kb")"; rc=$?
 [ "$rc1" = 1 ] && ! echo "$out1" | grep -q '(kept:' && [ "$rc" = 1 ] && [ "$(krun)" = "a b b " ] \
   && echo "$out" | grep -qE '^- PASS \(kept: passed on this head at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC, not run in this call\): `echo a ' \
@@ -687,7 +802,7 @@ rm -f "$T/crkrun/result.json" "$T/crk.posted"; TEAM_RELATED_TESTS_CMD="bash $T/c
 ok "check-receipt posts a receipt that names the kept and the fresh lines, and the related guard gets the test files of a kept command (owner 2026-12-13)" $?
 : > "$T/crk.log"; out="$(crkeep --dry-run 7 "$ka; true" "$kc")"; rc=$?
 [ "$rc" = 0 ] && [ "$(krun)" = "a " ] && echo "$out" | grep -q '^- PASS: `echo a ' && echo "$out" | grep -q '^- PASS (kept: .*`echo c '; ok "check-receipt runs a command whose text changed and keeps the unchanged one (owner 2026-12-13)" $?
-echo x.test.js > "$T/crk.list"; kl="echo l >> $T/crk.log; : --files-from $T/crk.list"; ku="echo u >> $T/crk.log; : --files-from $T/crk.none"
+echo x.test.js > "$T/crk.list"; kl="echo l >> $T/crk.log; : --files-from $T/crk.list"; ku="echo u >/dev/null; sleep 2; echo u >> $T/crk.log; : --files-from $T/crk.none"
 : > "$T/crk.log"; crkeep --dry-run 7 "$kl" "$ku" >/dev/null; out1="$(crkeep --dry-run 7 "$kl" "$ku")"; r1="$(krun)"; echo y.test.js >> "$T/crk.list"; out="$(crkeep --dry-run 7 "$kl")"
 [ "$r1" = "l u u " ] && echo "$out1" | grep -q '^- PASS (kept: .*`echo l ' && [ "$(krun)" = "l u u l " ] && ! echo "$out" | grep -q '(kept:'; ok "check-receipt keeps a --files-from command only while its list file holds the same lines, and never one whose list cannot be read (owner 2026-12-13)" $?
 : > "$T/crk.log"; out="$(crkeep --fresh --dry-run 7 "$ka" "$kc")"; rc=$?; r1="$(krun)"; out2="$(crkeep --dry-run 7 "$ka" "$kc")"
@@ -711,7 +826,10 @@ ok "check-receipt keeps a split real-DB list as one line with the totals and the
 ke="echo e >> $T/crk.log"; : > "$T/crk.log"; out1="$(crkeep --delta --dry-run 7 "$ke")"; out="$(crkeep --dry-run 7 "$ke" "$kc")"; rc=$?
 [ "$(echo "$out1" | head -1)" = "Delta check: PASS (head $crkh2)" ] && [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crkh2)" ] && [ "$(krun)" = "e " ] && [ "$(echo "$out" | grep -c '^- PASS (kept: ')" = 2 ]; ok "check-receipt: a full call keeps a pass of a --delta call on the same head (owner 2026-12-13)" $?
 rm -rf "$T/crkeep" "$T/crktmp"
+fi
 
+if part tools; then
+I --apply >/dev/null
 # 8c2 backlog.sh: no third batch on an unsplit issue (owner 2026-11-26; a stand-in gh prints the rows jq would print)
 mkdir -p "$T/bl/bin" "$T/bl/tmp"
 cat > "$T/bl/bin/gh" <<'EOF'
@@ -769,25 +887,12 @@ out="$(il 1 2 3)"; rc=$?
 TEAM_ISSUE_LINT=block il 2 >/dev/null; rc1=$?; TEAM_ISSUE_LINT=off il 2 >/dev/null; rc2=$?; il 404 >/dev/null; rc3=$?
 [ "$rc1" = 1 ] && [ "$rc2" = 0 ] && [ "$rc3" = 2 ]; ok "issue-lint: block mode exits 1, off exits 0, an unreadable issue exits 2" $?
 ! grep -qE '^(  - code-review-and-quality|memory: project|skills:)' "$CLAUDE_HOME/agents/reviewer.md" && ! grep -E '^tools:' "$CLAUDE_HOME/agents/reviewer.md" | grep -q 'Agent' && grep -E '^tools:' "$CLAUDE_HOME/agents/reviewer.md" | grep -q 'Write' && [ -f "$CLAUDE_HOME/skills/code-review-and-quality/references/shared/security-checklist.md" ]; ok "the reviewer has no preloaded skill, no memory and no Agent tool (owner 2026-12-07), keeps Write for its report, and the skill is installed with its checklists" $?
+fi
 
+if part jt; then
+I --apply >/dev/null
 # 8h jt.sh (learn R23): a name filter that matches no test is a red run (a stand-in npx, no test runner)
-mkdir -p "$T/jtbin" "$T/jtrun"
-cat > "$T/jtbin/npx" <<'EOF'
-#!/usr/bin/env bash
-for a in "$@"; do case "$a" in --outputFile=*) f="${a#--outputFile=}" ;; esac; done
-[ -n "${FAKE_ARGS:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS"
-[ -n "${FAKE_COUNT:-}" ] && echo run >> "$FAKE_COUNT"
-[ -n "${FAKE_GITCFG:-}" ] && { git config --get core.fsmonitor; git config --get core.jtcaller; } > "$FAKE_GITCFG"
-[ -n "${FAKE_LOG:-}" ] && printf '%s\n' "$FAKE_LOG"
-[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
-printf "%s" "$FAKE_JSON" > "$f"
-if [ -n "${FAKE_HANG:-}" ]; then sleep "$FAKE_HANG"; fi
-exit "${FAKE_RC:-0}"
-EOF
-chmod +x "$T/jtbin/npx"
-jt() { ( cd "$T/jtrun" && PATH="$T/jtbin:$PATH" TESTDECK_DISABLE=1 TEAM_SETUP_ENV="$T/none.env" bash "$CLAUDE_HOME/gate/jt.sh" "$@" 2>/dev/null ); }
 jskip='{"numTotalTestSuites":1,"numPassedTestSuites":0,"numFailedTestSuites":0,"numPendingTestSuites":1,"numTotalTests":4,"numPassedTests":0,"numFailedTests":0,"numPendingTests":4,"numTodoTests":0,"testResults":[]}'
-jone='{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":4,"numPassedTests":1,"numFailedTests":0,"numPendingTests":3,"numTodoTests":0,"testResults":[]}'
 out="$(FAKE_JSON="$jskip" jt a.test.js -t 'x (y)')"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q '^jt: the name filter matched no test'; ok "jt.sh fails a -t run in which every test was skipped, and says why" $?
 out="$(FAKE_JSON="$jone" jt a.test.js -t x)"; rc1=$?; FAKE_JSON="$jskip" jt a.test.js >/dev/null; rc2=$?
@@ -807,7 +912,6 @@ out="$(FAKE_JSON="$jzero" jt a.test.js)"; rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "^jt: the run printed no jest totals with at least 1 test, so it counts as failed (learn R169)"; ok "jt.sh fails a run that exits 0 with 0 tests or no jest totals (learn R169)" $?
 
 # 8i jt.sh --files-from (learn R109): the test files come from a file; a listed file that did not run is a red run
-printf 'a.test.js\n# a note\n\nsub/b.test.js\n' > "$T/jtrun/list.txt"; : > "$T/jtrun/empty.txt"
 jran() { ( cd "$T/jtrun" && node -e 'const p=require("path");console.log(JSON.stringify({numTotalTestSuites:2,numPassedTestSuites:2,numFailedTestSuites:0,numPendingTestSuites:0,numTotalTests:2,numPassedTests:2,numFailedTests:0,numPendingTests:0,numTodoTests:0,testResults:process.argv.slice(1).map(f=>({name:p.resolve(f),status:"passed",assertionResults:[]}))}))' "$@" ); }
 FAKE_JSON="$(jran a.test.js sub/b.test.js)" FAKE_ARGS="$T/jt.args" jt --files-from list.txt >/dev/null; rc=$?
 [ "$rc" = 0 ] && grep -q '^--filter=.*jt-filter\.js$' "$T/jt.args" && ! grep -q 'files-from\|list\.txt' "$T/jt.args"; ok "jt.sh --files-from hands the runner a filter module instead of the file names" $?
@@ -1009,6 +1113,10 @@ printf '%s\n' 'exec node -e '"'"'require("net").createServer(s=>{s.on("error",()
 mkdir -p "$T/locks5"
 out="$(env -u TEST_DATABASE_URL -u TEST_REDIS_URL TEAM_SETUP_ENV="$T/none.env" TEAM_RDB_DB_NAME=t TEAM_RDB_LANES="38651:38652 38653:38654 38655:38656 38657:38658" TEAM_RDB_LANE_SCRIPTS="$T/lane-f-start.sh $T/none $T/none $T/none" LANES_DETACH=inline LANES_START_WAIT=15 LANES_WATCH_SEC=1 RDB_FORCE_LANE=A RDB_LOCK_ROOT="$T/locks5" RDB_LOCK_WAIT_MIN=0 bash "$CLAUDE_HOME/gate/rdb-lock-lanes4.sh" true 2>&1)"; rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q '^rdb-lock: forced lane A (MySQL :38651) is stopped; starting it for this run$' && grep -q 'started lane A on demand' "$T/locks5/.rdb-lanes.log" && [ ! -d "$T/locks5/.rdb-lock" ]; ok "rdb-lock on demand: a forced lane A that is stopped is started for the run (the gate pins lane A, learn R194)" $?
+fi
+
+if part td; then
+I --apply >/dev/null
 # 8t Testdeck 1.0 protocol (toolboks-addons PR 298; rows T2, T3, T5, T6 and T7 of learning/proposals-open.md): a
 # stand-in broker records every request; the first /acquire waits with a reason, the re-poll is granted. /status answers
 # the content of td10.status. Testdeck 0.1.x ignores the new fields; a requester named "old" gets a 0.1.x wait reply.
@@ -1182,6 +1290,10 @@ echo '{"running":[],"queue":[]}' > "$T/td10.status"
 TESTDECK_PORT="$tport" I --apply >/dev/null 2>&1; rc2=$?
 [ "$rc" = 4 ] && grep -q 'testdeck(running jobs)' "$T/ig.err" && [ "$rc2" = 0 ]; ok "install.sh --apply refuses while the broker lists running jobs and goes ahead when it lists none (T7)" $?
 kill "$tdpid" 2>/dev/null
+fi
+
+if part tools; then
+I --apply >/dev/null
 # 8o own-prisma-client.sh (learn R189): refuses the main checkout, the shared-install worktree and a server/node_modules
 # that is a real folder without its marker; --check names a worktree that still reads the shared client
 if command -v cygpath >/dev/null 2>&1; then
@@ -1240,7 +1352,9 @@ chmod +x "$gt/bin/npm" "$gt/bin/npx"
 o="$(PATH="$gt/bin:$PATH" GT_LOG="$gt/seen" TEAM_SETUP_ENV="$T/none.env" TEAM_REPO="$gt" TEAM_WORKTREES_DIR="$gt/wts" TEAM_GATE_WORKTREE=g TEAM_RDB_LANES=x TEAM_TMP_DIR="$gt/tmp" GATE_EXCL_HELD=1 bash "$CLAUDE_HOME/gate/gate.sh" build 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$gt/wts/g/client/.next/types" ] && [ ! -e "$gt/wts/g/client/.next/dev/types" ] && [ -d "$gt/wts/g/client/.next/cache" ] && ! grep -q 'types in client' "$gt/seen" 2>/dev/null; ok "gate.sh build removes stale type folders before tsc and keeps the build cache (learn R260)" $?
 [ -d "$gt/elsewhere/types" ]; ok "gate.sh build leaves the target of a linked .next alone (learn R260)" $?
+fi
 
+if part install; then
 # 9 byte budgets (our own rule: both files are loaded into every orchestrator session; no loader limit). The numbers are
 # written once, in scripts/check-docs.sh, which prints one with --budget.
 bud() { bash "$R/scripts/check-docs.sh" --budget "$1" 2>/dev/null; }
@@ -1277,4 +1391,7 @@ printf 'mentions %s here\n' "$word" >> "$cdo/docs/b-note.md"; out="$(cdx)"; rc=$
 
 ob=1; for f in reviews lanes ui tracker git-pr build check finish; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its eight on-demand files and they are installed (owner 2026-12-07)" $?
 grep -q 'run_in_background' "$CLAUDE_HOME/hooks/test-queue-wrap.js" && grep -q 'timeout 270' "$CLAUDE_HOME/CLAUDE.team.md" && ! grep -q 'at most 600000' "$CLAUDE_HOME/CLAUDE.team.md"; ok "the waiting rule caps one wait at 270 s and the test hook backgrounds heavy commands (owner 2026-12-07)" $?
-if [ "$failed" -eq 0 ]; then echo "selftest: PASS ($total checks, 0 failed; orchestrate.md=$sz1 B, SKILL.md=$sz2 B, builder-self-check.md=$sz3 B)"; else echo "selftest: FAIL ($failed of $total checks failed)"; exit 1; fi
+fi
+
+if part install; then echo "part-sizes orchestrate.md=$sz1 B, SKILL.md=$sz2 B, builder-self-check.md=$sz3 B"; fi
+echo "part-result $SELFTEST_PART $total $failed $SECONDS"

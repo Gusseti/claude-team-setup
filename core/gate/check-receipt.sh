@@ -6,36 +6,39 @@
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
 # Each command is one bash command line, run from the top of the worktree.
-# Parallel lanes (owner 2026-11-26): the commands run at the same time in three lanes. Every jt.sh command runs in one
-# lane, one after the other (two jest runs at once took the PC to 15 MB free RAM); every heavy.sh command starts at
-# once; every other command runs in one lane, one after the other, beside them. The machine queue alone bounds the
-# heavy work: jt.sh and heavy.sh each wait for a slot as they always did. This script holds no slot itself, and
-# each command takes at most one and gives it back when it ends, so no command waits for a slot another command of
-# the same call holds while it waits too: no deadlock. A call asks for at most one jt.sh slot at a time plus one per
-# heavy.sh command, each queued in order like any other thread's request. Output: each command's output is kept and
-# printed as one block when the command ends (a start line first), so two commands never interleave line by line.
+# All at once (owner 2026-12-15, replaces the lanes of 2026-11-26): every command of a phase starts at once and the test
+# broker decides who waits. jt.sh and heavy.sh ask it themselves. A command that names none of jt.sh, heavy.sh, rdb-lock.sh
+# or gate.sh (a "plain" command: lint, tsc, a guard script) is run inside heavy.sh, so it has its own admission. Commands
+# other than jt.sh that start with the same `cd <dir>` still run one after the other in the given order. What a plain
+# command asks for: tsc and `next build` take the broker's flat RAM estimate (its ram_flat_gb); a lint asks for
+# TEAM_PLAIN_LINT_RAM_MB (default 1024; measured 2026-12-15: 591 and 1211 MB) and every other plain command for
+# TEAM_PLAIN_RAM_MB (default 700), sent as the most workers of 768 MB the job uses. RAM that an admitted job does not use
+# yet stays promised in the broker, so two admissions never count the same free RAM. Without the broker the file queue of
+# slots.sh bounds them. This script holds no slot itself, and each command takes at most one and gives it back when it
+# ends, so no command waits for a slot another command of the same call holds while it waits too: no deadlock. Output:
+# each command's output is kept and printed as one block when the command ends (a start line first), so two commands
+# never interleave line by line.
 # --serial runs the commands one after the other in the given order, as before (for commands that write the same
 # files in the worktree, such as two tools sharing one cache).
 # Fail fast (owner 2026-11-27): the call runs in two phases. Phase 1 holds every command that is not a `jt.sh --rdb`
 # run: type checks, lint, meta guards and the ratchet lane (jt.sh without --rdb). Phase 2, the real-DB set (every
 # `jt.sh --rdb` command), starts only when all of phase 1 passed. Once any command has failed, no further command
-# starts (receipt line "NOT RUN (fail fast ...)"); commands already running end on their own. --serial keeps the
+# starts (receipt line "NOT RUN (fail fast ...)") and the running commands of the call are stopped by their process ids
+# (owner 2026-12-15: they all start at once, so "start nothing more" alone would stop nothing). --serial keeps the
 # given order inside each phase. So name the cheap checks and the real-DB set as separate commands.
 # Both phases at once when quiet (owner order 2026-12-07, setup P4b): when the same quiet test as the split below holds at
 # the start of the call (and the call has both cheap and real-DB commands, no --serial, TEAM_PARALLEL_PHASES not 0), phase 2
 # starts together with phase 1 instead of after it (b624: 167 s cheap, then 274 s real-DB; together about 274 s). The first
-# red in either phase stops the running commands of the other phase (this script's own processes, by process id; their
-# receipt line is "NOT RUN (fail fast: stopped ...)") and starts nothing more; same-phase commands that run end on their
-# own as before. The receipt is posted only when every command passed, with the same lines. A busy machine or a silent
-# broker keeps the two phases in order.
+# red stops the running commands of both phases. The receipt is posted only when every command passed, with the same
+# lines. A busy machine or a silent broker keeps the two phases in order.
 # Split when quiet (owner decision 234, 2026-11-29, amends the 2026-11-26 rule above): when phase 2 starts and the
 # Testdeck broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
 # TEAM_RDB_SPLIT_RAM_GB (default 8) GB free RAM, the largest `jt.sh --rdb --files-from <file>` command whose file
 # names at least TEAM_RDB_SPLIT_MIN (default 60; 0 turns the split off) test files runs as 2 shards at the same time,
 # each with half of the files (every second line) and --maxWorkers=4 (one 8-worker run of RAM in all); rdb-lock gives
-# each shard its own lane. The other --rdb commands of the call run one after the other in a third lane beside them.
+# each shard its own lane. The other --rdb commands of the call start at once beside them.
 # Not split: --serial, a command that names its own workers, --shard or RDB_FORCE_LANE, or a busy machine or a
-# broker that does not answer (then today's serial order). Each shard is its own receipt line with its own Tests line,
+# broker that does not answer. Each shard is its own receipt line with its own Tests line,
 # and the related-tests guard reads the result.json of both.
 # The script does not pick the commands: the caller names the proof suites and type checks (orchestrate.md, step 4).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
@@ -93,7 +96,8 @@
 # it always runs; give it a stable key when that costs real runs.
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$gate/config.sh"
 dry=""; delta=""; serial=""; withrel=""; fresh=""
 while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
@@ -146,16 +150,32 @@ if [ "$dmode" != off ]; then
 fi
 
 run="$(mktemp -d)"
-# kill_tree <pid>: the process and its descendants (jest runs under npx and bash -c, so the top process is not enough).
-kill_tree() {
-  local w="" c
-  { read -r w < "/proc/$1/winpid"; } 2>/dev/null
-  if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
-    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /T /F >/dev/null 2>&1
+# tree_of <pid>: the process and its descendants. In Git Bash the parent links are its own (/proc/<pid>/ppid): the
+# Windows tree that `taskkill /T` walks loses a grandchild started by a bash fork (seen 2026-12-15: a stopped command
+# kept running).
+tree_of() {
+  local f p pp
+  echo "$1"
+  if [ -r /proc/self/ppid ]; then   # not /proc/$$: the watchdog runs this after $$ is gone
+    for f in /proc/[0-9]*/ppid; do
+      pp=""; { read -r pp < "$f"; } 2>/dev/null
+      [ "$pp" = "$1" ] || continue
+      p="${f#/proc/}"; tree_of "${p%/ppid}"
+    done
   else
-    for c in $(ps -o pid= --ppid "$1" 2>/dev/null); do kill_tree "$c"; done
+    for p in $(ps -o pid= --ppid "$1" 2>/dev/null); do tree_of "$p"; done
   fi
-  kill "$1" 2>/dev/null
+}
+# kill_tree <pid>: ends the process and its descendants (jest runs under npx and bash -c, so the top process is not
+# enough). The list is read before the first kill: a child of a dead parent can no longer be found.
+kill_tree() {
+  local p w all
+  all="$(tree_of "$1")"
+  for p in $all; do
+    w=""; { read -r w < "/proc/$p/winpid"; } 2>/dev/null
+    [ -n "$w" ] && command -v taskkill >/dev/null 2>&1 && MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /PID "$w" /T /F >/dev/null 2>&1
+    kill "$p" 2>/dev/null
+  done
 }
 # learn R196: a stopped call (TaskStop, Ctrl+C, a killed shell) left its jest, real-DB lane and queue slot running
 # (B466). Every command's process is recorded; the exit trap ends their trees, and a watchdog does the same when
@@ -166,36 +186,50 @@ trap 'exit 130' INT TERM HUP
 ( while kill -0 $$ 2>/dev/null; do sleep 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
 no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
-# stop_other <index>: a command failed; end the running commands of the other phase (fail fast, both phases at once).
+# stop_other <index>: a command failed; end the running commands of the call (fail fast).
 # Only this call's own commands, by the process id run_one recorded; a command that has not started sees the failed file.
 stop_other() {
   local j
   for j in "${!cmds[@]}"; do
-    [ "${phase[$j]:-}" != "${phase[$1]:-}" ] || continue
     [ -s "$run/$j.pid" ] && [ ! -e "$run/$j.rc" ] || continue
-    : > "$run/$j.stopped"; echo "check-receipt: [$j] stopped (fail fast: [$1] failed): ${cmds[$j]}" >&2
+    stop_mark "$j" "${phase[$1]:-}"; echo "check-receipt: [$j] stopped (fail fast: [$1] failed): ${cmds[$j]}" >&2
     kill_tree "$(cat "$run/$j.pid")"
   done
 }
+# stop_mark <index> <phase of the failed command>: the exit code word of a stopped command, for its receipt line.
+stop_mark() { if [ "${phase[$1]:-}" = "$2" ]; then echo stopped; else echo stopped-other; fi > "$run/$1.stopped"; }
+# start_command <command> <output file>: starts it in the background (its pid in $!). A plain command goes through
+# heavy.sh for its own admission (see "All at once" above); the others queue themselves.
+start_command() {
+  local kind=lint mb="" w=""
+  case "$1" in *jt.sh*|*heavy.sh*|*rdb-lock.sh*|*gate.sh*) bash -c "$1" > "$2" 2>&1 & return ;; esac
+  case "$1" in
+    *"next build"*) kind=build ;;
+    *tsc*|*typecheck*) kind=tsc ;;
+    *lint*) mb="${TEAM_PLAIN_LINT_RAM_MB:-1024}" ;;
+    *) mb="${TEAM_PLAIN_RAM_MB:-700}" ;;
+  esac
+  case "$mb" in ''|*[!0-9]*) ;; *) w=$(( (mb + 767) / 768 )) ;; esac
+  TD_KIND=$kind TD_MAX_WORKERS=$w JT_WORKERS="${JT_WORKERS:-2}" bash "$gate/heavy.sh" bash -c "$1" > "$2" 2>&1 &
+}
 # run_one <index> <command>: runs one command, keeps its output and exit code, prints it as one block when it ends.
 # Fail fast (owner 2026-11-27): once a command of the call has failed, a command that has not started yet does not
-# start (its exit code is "skip"); a command already running ends on its own.
+# start (its exit code is "skip"); a command already running is stopped by stop_other.
 run_one() {
   local s=$SECONDS rc ff
   if [ -e "$run/failed" ]; then
     echo skip > "$run/$1.rc"; echo "check-receipt: [$1] not started (an earlier command failed): $2" >&2; return
   fi
   echo "check-receipt: [$1] started: $2" >&2
-  bash -c "$2" > "$run/$1.out" 2>&1 &
+  start_command "$2" "$run/$1.out"
   local cp=$!; echo "$cp" >> "$run/pids"; echo "$cp" > "$run/$1.pid"
-  # A red of the other phase that came between the check above and the pid record: stop (stop_other saw no pid yet).
-  ff="$(cat "$run/failed" 2>/dev/null)"
-  if [ -n "$ff" ] && [ "$ff" != "${phase[$1]:-}" ]; then : > "$run/$1.stopped"; kill_tree "$cp"; fi
+  # A red that came between the check above and the pid record: stop (stop_other saw no pid yet).
+  if [ -e "$run/failed" ]; then ff="$(cat "$run/failed" 2>/dev/null)"; stop_mark "$1" "$ff"; kill_tree "$cp"; fi
   wait "$cp"; rc=$?
-  [ -e "$run/$1.stopped" ] && rc=stopped
+  [ -e "$run/$1.stopped" ] && rc="$(cat "$run/$1.stopped")"
   echo "$rc" > "$run/$1.rc"
   case "$rc:$2" in
-    stopped:*) ;;
+    stopped*) ;;
     0:*jt.sh*) no_totals "$run/$1.out" && { echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1"; } ;;
     0:*) ;;
     *) echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1" ;;
@@ -205,25 +239,24 @@ run_one() {
   { echo "check-receipt: [$1] ended, exit $rc, $((SECONDS-s)) s: $2"; cat "$run/$1.out"; } >&2
   rmdir "$run/print.lock"
 }
-# lanes <index>...: runs the given commands, in the three parallel lanes or (--serial) one after the other.
+# lanes <index>...: runs the given commands, all at once or (--serial) one after the other. Commands that are not jt.sh
+# and share a folder (their first `cd <dir>`, also inside `sh -c "cd <dir> && ..."`; a trailing slash or ./ counts the
+# same) run one after the other in the given order (learn R196: a type check and `next build` of one package raced on its
+# generated .next/types; learn B482: the sh -c form escaped that and raced again in admin/).
 lanes() {
   local i lp=()
   if [ -n "$serial" ]; then
     for i in "$@"; do run_one "$i" "${cmds[$i]}"; done
     return
   fi
-  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
-  # heavy.sh commands start at once, except that those of the same folder (their first `cd <dir>`, also inside
-  # `heavy.sh sh -c "cd <dir> && ..."`; a trailing slash or ./ counts the same) run one after the other in the given
-  # order (learn R196: a type check and `next build` of one package raced on its generated .next/types; learn B482: the
-  # sh -c form escaped that and raced again in admin/).
   local -A hl=(); local k cdre=$'(^|[\x22\x27 (])cd[[:space:]]+([^\x22\x27[:space:]&;|)]+)'
-  for i in "$@"; do case "${cmds[$i]}" in *jt.sh*) ;; *heavy.sh*)
-    k="#$i"; if [[ ${cmds[$i]} =~ $cdre ]]; then k="${BASH_REMATCH[2]%/}"; k="${k#./}"; fi
-    hl[$k]="${hl[$k]:-} $i" ;; esac; done
+  for i in "$@"; do
+    k="#$i"
+    case "${cmds[$i]}" in *jt.sh*) ;; *) if [[ ${cmds[$i]} =~ $cdre ]]; then k="${BASH_REMATCH[2]%/}"; k="${k#./}"; fi ;; esac
+    hl[$k]="${hl[$k]:-} $i"
+  done
   for k in "${!hl[@]}"; do ( for i in ${hl[$k]}; do run_one "$i" "${cmds[$i]}"; done ) & lp+=($!); done
-  ( for i in "$@"; do case "${cmds[$i]}" in *jt.sh*|*heavy.sh*) ;; *) run_one "$i" "${cmds[$i]}" ;; esac; done ) & lp+=($!)
-  wait "${lp[@]}"   # not a bare wait: the watchdog is a job too
+  [ "${#lp[@]}" = 0 ] || wait "${lp[@]}"   # never a bare wait: the watchdog is a job too
 }
 # rdb_list <index>: the file of a `--files-from` real-DB command that may be split, as a path from here; fails if none.
 rdb_list() {
@@ -256,7 +289,6 @@ direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
 # command that takes `--files-from <file>` (default jt.sh of this folder). A capped guard (exit 3) lists nothing itself.
 if [ -n "$withrel" ]; then
   [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
-  gd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
   wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\"" _ "$wl" 2>&1)"; wrc=$?
   wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
@@ -286,7 +318,7 @@ if [ -n "$withrel" ]; then
   [ -z "${TEAM_RELATED_RDB_PATTERN:-}" ] || grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" >> "$run/related-rdb.txt"
   [ -z "${TEAM_RELATED_RDB_GREP:-}" ] || ( cd "$wdir" 2>/dev/null && grep -vxFf "$run/related-rdb.txt" "$run/related.txt" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$TEAM_RELATED_RDB_GREP" 2>/dev/null ) >> "$run/related-rdb.txt"
   grep -vxFf "$run/related-rdb.txt" "$run/related.txt" > "$run/related-plain.txt"
-  wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gd/jt.sh\"}"; nrel=0
+  wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gate/jt.sh\"}"; nrel=0
   for wk in plain rdb; do
     wf="$run/related-$wk.txt"; wn="$(grep -c . "$wf")"; [ "$wn" -gt 0 ] || continue
     wflag=""; [ "$wk" = rdb ] && wflag=" --rdb"
@@ -332,7 +364,7 @@ if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$s
       order=(); for i in "${!cmds[@]}"; do [ "$i" = "$n2" ] && continue; order+=("$i"); [ "$i" = "$best" ] && order+=("$n2"); done
       split=1; phase[$n2]=rdb; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards of 4 workers on 2 lanes (owner decision 234)" >&2
     else
-      echo "check-receipt: machine busy or test broker silent: the real-DB set runs one after the other" >&2
+      echo "check-receipt: machine busy or test broker silent: the real-DB list is not split" >&2
     fi
   fi
 fi
@@ -342,7 +374,7 @@ rdb_phase() {
     for i in "${rdb[@]}"; do [ "$i" = "$best" ] || rest+=("$i"); done
     ( run_one "$best" "${cmds[$best]}" ) & sp=($!)
     ( run_one "$n2" "${cmds[$n2]}" ) & sp+=($!)
-    ( for i in "${rest[@]}"; do run_one "$i" "${cmds[$i]}"; done ) & sp+=($!)
+    ( lanes "${rest[@]}" ) & sp+=($!)
     wait "${sp[@]}"
   else
     lanes "${rdb[@]}"
@@ -379,8 +411,9 @@ for i in "${order[@]}"; do
   # The summary of a command is its jest "Tests:" line, else its last line with text; colour codes are dropped.
   clean="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g')"
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"
-  [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -v '^[[:space:]]*$' | tail -1)"
-  if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
+  # The queue's own lines are no summary (a silent type check would otherwise show "queue: waiting ...").
+  [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -vE '^[[:space:]]*$|^(queue|testdeck): ' | tail -1)"
+  if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped-other ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, another command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   case "$c" in *jt.sh*)
     if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then
       res="FAIL (no jest totals, learn R169)"; failed=1
