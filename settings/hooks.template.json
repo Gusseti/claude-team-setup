@@ -62,7 +62,7 @@
     ]
   },
   "settings": {
-    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1" },
+    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "ARCHIFY_UPDATE_CHECK_DISABLED": "1" },
     "permissions": { "defaultMode": "auto" },
     "enableWorkflows": true,
     "autoCompactWindow": 400000,

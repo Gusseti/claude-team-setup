@@ -18,7 +18,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `learning/` | not installed | a closed record: the proposals of the learn step, which was retired on 2026-12-12 (see "Learning" below) |
 | `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
-| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`. Installed like the core skills; a target that is a link is skipped |
+| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`, `archify`. Installed like the core skills; a target that is a link is skipped |
 | `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
@@ -30,7 +30,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
 - Plugins the setup uses: `superpowers`, `caveman`, `ponytail`, `savvy-progress`. This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
-- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; preloaded into the `reviewer` agent, whose file says where the house rules win). Notion and other synced skills are not part of this repository.
+- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; preloaded into the `reviewer` agent, whose file says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request only; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
 - Superpowers skills (`superpowers:brainstorming`, `systematic-debugging`, ...) are named in the rules; they come from the `superpowers` plugin.
 
 ## Install
