@@ -11,7 +11,6 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
 | Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md` and `agents.md`; they add to the generic rules and win |
-| graphify protocol | "graphify (opt-in only)" in `~/.claude/CLAUDE.team.md` |
 
 ## Members (`~/.claude/agents/`)
 Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, `migration`, `tester`, `reviewer` at high; the Haiku helpers at medium.

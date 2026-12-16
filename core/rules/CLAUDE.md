@@ -1,9 +1,4 @@
-# graphify
-- **graphify** (`~/.claude/skills/graphify/SKILL.md`) - any input to knowledge graph. Trigger: `/graphify`
-When the user types `/graphify`, invoke the Skill tool with `skill: "graphify"` before doing anything else.
-
-## graphify (opt-in only, owner rule 2026-11-15)
-Do not use graphify by default: plain search is cheaper (measured 2026-11-15: 209 graphify calls against about 37,000 searches in 30 days). Use it only before a rename, move or delete of a shared symbol, to list its dependents: `GP="$(cat graphify-out/.graphify_python 2>/dev/null || echo python)"; "$GP" -m graphify affected "<exact node label>" --depth 3` (or `explain "<exact label>"` for one node's edges). It misses `this.method()` calls, so also grep for the name. Never run `graphify update` unless the user asks. This rule wins over the graphify skill's own description ("use for any question about a codebase"): outside `/graphify` and the case above, search with grep and glob.
+# Tools
 
 ## archify (on request, offered when planning; owner 2026-12-15)
 [archify explainer: on-demand]

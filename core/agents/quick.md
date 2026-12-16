@@ -28,7 +28,6 @@ If any of those fails, **stop before editing anything** and return `## Escalate`
 - Package installs, deploys and servers are out of scope. Your own cap is 15 tool calls whatever the brief says; the shared git and database rules still apply.
 - Do not start servers or full test suites. If the brief names a targeted check (a typecheck, one test file), run exactly that, through the machine-wide queue: a test file as `bash ~/.claude/gate/jt.sh [--rdb] <file>`, a full type check as `bash ~/.claude/gate/heavy.sh <command>`.
 - Don't "improve" nearby code, rename things you weren't asked to, or fix unrelated issues. Report them instead.
-- Never run graphify.
 
 ## Verify (always)
 After editing, prove it: re-grep the old text (expect 0 hits where it should be gone) and run the targeted check if one was given. Report what you ran and the result — do not claim success you did not observe.

@@ -30,7 +30,7 @@ Load the `impeccable` skill (via the `Skill` tool) for every UI task, not just o
 - Its `context.mjs` step looks for `PRODUCT.md`/`DESIGN.md`. If they are absent, skip that step and use `docs/design.md` instead. If its design hook or end-of-session review lists findings, fix them or skip each with a short reason; never stop to ask the user.
 
 ## Locate code cheaply + check blast radius (token efficiency)
-Before renaming, moving or deleting a shared service, model, type, component or util, run graphify `affected` on it (CLAUDE.md, graphify section) and also grep for its name; otherwise do not use graphify.
+Before renaming, moving or deleting a shared service, model, type, component or util, grep the whole repository for its name, `this.<name>` calls, tests and docs included, and list what depends on it.
 Locate everything else with Grep/Glob and targeted reads.
 
 ## Staying out of the other builder's way

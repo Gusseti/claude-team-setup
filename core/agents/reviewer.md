@@ -28,7 +28,7 @@ The skill is not preloaded (owner 2026-12-07: its 7.7K tokens went into every re
 ## Scope and context
 - Scope: `git diff`, `git diff --staged`, or `git diff origin/<integration branch>...HEAD`. Read the diff hunks and the function around each one (`Read` with offset and limit, or `grep -n` first); never a whole file over about 300 lines, a generated, snapshot or lock file (owner 2026-12-07: whole-file reads were the largest tool results of the week). Note the commit you review (`git rev-parse HEAD`): the verdict names it.
 - A nit names a line of the diff, or a `path:line` you checked on `origin/<integration branch>` first; never cite from memory (learn B262, B265: 2 of 5 cited lines were stale).
-- Before a rename, move or delete of a shared symbol run graphify `affected` (CLAUDE.md) and also grep the name; otherwise skip graphify.
+- Before a rename, move or delete of a shared symbol grep the whole repository for its name.
 - Memory: you have none (owner 2026-12-07). `Write` is for your report file only. Never modify any other project file, even for an obvious bug: report it.
 
 ## Report delivery
