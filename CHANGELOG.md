@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **Token savings, owner 2026-12-16** (after an analysis of two weeks and 320 batches).
+  - Compaction at 200,000 tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `autoCompactWindow`); the caveman, ponytail and superpowers plugins are off and a short section "Working style" in the rules replaces their start texts.
+  - `install.sh` covers other accounts of the same person through `TEAM_SECOND_HOMES`: they had no guards, agents or rules before.
+  - New agents `railway` and `sentry` (Haiku, read only), each locked by the hook `helper-only.js` to one script: `railway-read.sh`, `sentry-read.sh`. Production needs the owner's yes.
+  - New `land.sh`: check, merge into the integration branch, wait for the deploy, close the issues, in one background command with one summary line. Refuses a production base, a migration, a missing review and a freeze.
+  - Batches hold 2 to 3 related issues (new hook `batch-size-guard.js`); sweep threads and batches of parked nits are retired, a batch fixes the parked lines of the files it changes.
+  - Opus at medium for delta reviews and for taking over from a stuck builder; the first review stays at high. Trial: 10 low-risk batches with a Sonnet orchestrator at medium.
+  - A builder no longer waits for a test run longer than one wait of 270 seconds; the orchestrator's check covers it.
 - **Skill `archify` 3.3.5 added under `vendor/skills/`** (owner 2026-12-15, after a trial): diagrams and a static architecture check, on request, or after a yes to the one offer a main thread makes when it plans a feature with many steps, several roles or status changes (`CLAUDE.team.md`, "archify"). Its update check is off through `ARCHIFY_UPDATE_CHECK_DISABLED=1` in the settings template; the companion `archify-pr` is not copied.
 - **`check-receipt.sh` starts every command of a phase at once, and the selftest runs in parallel parts** (owner order 2026-12-15, setup T4): the single `jt.sh` lane and the single lane for lint, type checks and guards are gone. A plain command runs inside `heavy.sh` with its own test broker admission; the broker decides who waits. Commands of one `cd` folder still run one after the other. The first red now stops every running command of the call, and stopping reaches grandchild processes (`taskkill /T` missed them). `selftest.sh` runs only the parts that cover the changed files unless `--all` is given.
 - **Command output is no longer rewritten** (owner order 2026-12-14): the test-queue hook leaves every other Bash command unchanged, and the rule file about condensed output is gone. A machine that installed an earlier version deletes the leftover rule file by hand.

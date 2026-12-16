@@ -8,7 +8,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 | Folder | Installed to | What |
 |---|---|---|
-| `core/agents/` | `~/.claude/agents/` | 9 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer) |
+| `core/agents/` | `~/.claude/agents/` | 11 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, and the read-only helpers railway and sentry) |
 | `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
@@ -29,9 +29,8 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
-- Plugins the setup uses: `superpowers`, `caveman`, `ponytail`, `savvy-progress`. This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
+- Plugins: `savvy-progress` is on; `superpowers`, `caveman` and `ponytail` are kept as copies to read from and switched off in the settings since 2026-12-16 (their start texts cost tokens in every session; "Working style" in the rules replaces them). This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
 - Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `graphify` (code knowledge graph; opt-in; the skill only, the program is `pip install graphifyy==0.8.44`), `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; preloaded into the `reviewer` agent, whose file says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request, or after a yes to the one offer when a multi-step feature is planned; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
-- Superpowers skills (`superpowers:brainstorming`, `systematic-debugging`, ...) are named in the rules; they come from the `superpowers` plugin.
 
 ## Install
 
@@ -52,6 +51,8 @@ Then, once:
 The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `settings.json` only the hooks and values of `settings/hooks.template.json` (every other key and entry stays, a backup first; `--check` lists what differs), and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
 
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
+
+**A second Claude account on the same computer:** put its config folder in the machine key `TEAM_SECOND_HOMES` (for example `"$HOME/.claude-2"`). Every install and every drift check then covers it too: agents, commands, skills, rules and settings. Hook and gate scripts are not copied; both accounts run the ones in `~/.claude`.
 
 **Drift check** (for a loop or a scheduled task): `bash install.sh --check` prints one line per file that is new or differs from this repo, then `N file(s) differ`, and exits 1 when N is not 0. It prints nothing else, writes nothing and needs no queue slot.
 

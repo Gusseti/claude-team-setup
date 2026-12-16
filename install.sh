@@ -28,6 +28,11 @@
 #                never written through or replaced: one line says it is linked elsewhere and the skill is skipped. Plugins under plugins/
 #                are NOT copied by this script: the repo is a plugin marketplace (see README.md).
 # CLAUDE.md is special: it is installed as CLAUDE.team.md, never over your own CLAUDE.md. Add the line @CLAUDE.team.md to it.
+# Second accounts (owner 2026-12-16): the machine key TEAM_SECOND_HOMES in gate/team-setup.env names other config folders of the
+#                same person (space-separated, e.g. "$HOME/.claude-2", another Claude account). Every run goes on there with the
+#                same arguments: agents, commands, skills, rule files and the settings merge. The gate scripts and the hook
+#                scripts are not copied, because rules and hook commands name them under ~/.claude; a missing CLAUDE.md is made
+#                with the include line. --check counts their differences too.
 # gate/team-setup.env (the machine config) is created from config/team-setup.env.example only when it does not exist yet.
 set -u
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,7 +54,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$ONLY" in ""|agents|commands|skills|gate|hooks|claude) ;; *) echo "install: --only takes agents|commands|skills|gate|hooks|claude" >&2; exit 2 ;; esac
-want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+SECOND="${INSTALL_SECOND:-0}"   # 1: this run is for a second account (set by the run of the first one, see the end of the file)
+want() { if [ "$SECOND" = 1 ] && [ "$1" = gate ]; then return 1; fi; [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+# second_homes: the folders of TEAM_SECOND_HOMES, one per line (none in a second run)
+second_homes() {
+  [ "$SECOND" = 1 ] && return 0
+  local list; list="$( . "$CLAUDE_HOME/gate/team-setup.env" 2>/dev/null; printf '%s' "${TEAM_SECOND_HOMES:-}" )"
+  local h; for h in $list; do [ "$h" = "$CLAUDE_HOME" ] || printf '%s\n' "$h"; done
+}
 [ "$CHECK" -eq 1 ] && [ "$APPLY" -eq 1 ] && { echo "install: --check never writes; drop --apply" >&2; exit 2; }
 
 # ---- guard (apply only): a held queue slot or an active freeze means agents are running tests on these scripts -------
@@ -197,6 +209,7 @@ fi
 selected() {
   while IFS='|' read -r scope rel dest; do
     want "$scope" || continue
+    if [ "$SECOND" = 1 ] && [ "$scope" = hooks ]; then continue; fi
     case "$dest" in skills/*) sn="${dest#skills/}"; sn="${sn%%/*}"; case "$LINKED" in *" $sn "*) continue ;; esac ;; esac
     printf '%s|%s|%s\n' "$scope" "$rel" "$dest"
   done
@@ -217,6 +230,14 @@ if [ "$CHECK" -eq 1 ]; then
     sd="$(node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" check)" || sd="settings settings.json: not valid JSON"
     [ -n "$sd" ] && { printf '%s\n' "$sd"; nchg=$((nchg + $(printf '%s\n' "$sd" | grep -c .))); }
   fi
+  if [ "$SECOND" = 1 ] && want claude && [ ! -e "$CLAUDE_HOME/CLAUDE.md" ]; then echo "new      CLAUDE.md"; nnew=$((nnew+1)); fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    so="$(INSTALL_SECOND=1 CLAUDE_HOME="$h" bash "$SRC/install.sh" --check ${ONLY:+--only "$ONLY"})"
+    printf '%s\n' "$so" | sed '$d' | sed "s|^|[$(basename "$h")] |"
+    sn="$(printf '%s\n' "$so" | tail -1)"; sn="${sn%% *}"; case "$sn" in ""|*[!0-9]*) sn=1 ;; esac
+    nchg=$((nchg+sn))
+  done < <(second_homes)
   echo "$((nnew+nchg)) file(s) differ"
   [ $((nnew+nchg)) -eq 0 ]; exit
 fi
@@ -235,7 +256,12 @@ fi
 if want hooks; then
   node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" "$([ "$APPLY" -eq 1 ] && echo apply || echo dry)" "$BK" || nfail=$((nfail+1))
 fi
-if want claude; then
+if [ "$SECOND" = 1 ] && want claude; then
+  if [ ! -e "$CLAUDE_HOME/CLAUDE.md" ]; then
+    printf '%-8s %s\n' new CLAUDE.md; nnew=$((nnew+1))
+    [ "$APPLY" -eq 0 ] || printf '# Global instructions\n\nThe team rules are installed as `CLAUDE.team.md` (see `TEAM-SETUP.md`). Personal rules go below the include.\n\n%s\n' '@CLAUDE.team.md' > "$CLAUDE_HOME/CLAUDE.md" || nfail=$((nfail+1))
+  fi
+elif want claude; then
   echo "claude:   CLAUDE.md is installed as CLAUDE.team.md. Add this one line to your own $CLAUDE_HOME/CLAUDE.md:   @CLAUDE.team.md"
 fi
 
@@ -268,4 +294,10 @@ fi
 echo "summary: $nnew new, $nchg changed, $nsame same$([ "$nfail" -gt 0 ] && echo ", $nfail failed")"
 [ "$APPLY" -eq 1 ] && [ "$nchg" -gt 0 ] && echo "backup:  $BK"
 [ "$APPLY" -eq 0 ] && echo "dry run: nothing was written. Run again with --apply."
+while IFS= read -r h; do
+  [ -n "$h" ] || continue
+  echo
+  # --force: the guard of this run already passed, and no script or hook is copied there
+  INSTALL_SECOND=1 CLAUDE_HOME="$h" bash "$SRC/install.sh" $([ "$APPLY" -eq 1 ] && echo --apply --force) ${ONLY:+--only "$ONLY"} || nfail=$((nfail+1))
+done < <(second_homes)
 [ "$nfail" -eq 0 ]

@@ -27,6 +27,8 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 | `migration` | claude-sonnet-5-5 (Opus override when destructive) | 80 | schema changes, backfill scripts, census and data-check SQL; writes migrations, never runs them |
 | `tester` | claude-sonnet-5-5 | 80 | tests only |
 | `reviewer` | claude-opus-5-5 | 60 | reviews every PR whose diff touches a critical area (owner rules 2026-11-20 and 2026-12-07: one PR per batch; any other PR is read by its orchestrator, path S), no memory, no `Agent` tool, no preloaded skill. A project overlay may name a second reviewer that advises and never blocks (`TEAM_REVIEWERS`) |
+| `railway` | claude-haiku-5-5 | 12 | reads Railway logs, metrics and deployments for its caller; a hook lets it run only `gate/railway-read.sh`; production needs the owner's yes in the brief |
+| `sentry` | claude-haiku-5-5 | 12 | reads Sentry issues the same way, only `gate/sentry-read.sh` (GET only) |
 
 `memory: project` gives explorer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
 
@@ -38,10 +40,12 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `hooks/agent-model-announce.js` (PreToolUse on `Agent`): prints agent, model (frontmatter or override) and task at dispatch. Warns on drift only when an Output template hardcodes a model name; the current templates use a placeholder, so agents report the model they really run as. `FALLBACK_MODELS` in the hook is used only when a file has no `model:` line.
 - `hooks/merge-guard.js` (PreToolUse on Bash and the T3 merge tool): refuses a PR merge without an approving review verdict on the head; warns (or, in block mode, refuses) without a check receipt of `gate/check-receipt.sh` and, with a reviewer list (`TEAM_REVIEWERS`), when a reviewer's latest verdict does not approve the head. It also refuses a PR body without a `Review path:` line, or without a `Reuse:` line when the diff adds a file that is not a `.md` file (mode `TEAM_MERGE_GUARD_BODY`, default `block`).
 - `hooks/worktree-guard.js` (PreToolUse on Bash and PowerShell): refuses `git worktree remove` and a recursive delete under the worktrees folder; `gate/clean-worktrees.sh` is the one removal path (learn S49-3). Mode: `TEAM_WORKTREE_GUARD`.
+- `hooks/batch-size-guard.js` (PreToolUse on the T3 launch tool): refuses a batch thread with one issue and no `ALONE: <reason>` line, and every sweep thread (owner 2026-12-16).
+- `hooks/helper-only.js` (front matter of `railway` and `sentry`): the helper may run its one read script and text filters, nothing else.
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
 - `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
 - `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
-- `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
+- `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs), `land.sh` (check, merge into the integration branch, deploy wait and issue close in one command). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
 
 ## Settings worth knowing
 - `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in `~/.claude/settings.json` caps nesting at 2 layers (lead -> agent -> one more layer).
@@ -52,4 +56,5 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `github-issues` (github/awesome-copilot): issue creation and labels.
 - `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `reviewer.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
 - `archify` (github.com/tt-a1i/archify; an unmodified copy under `vendor/skills/`): interactive diagrams and a static architecture check, on request, and offered once when a multi-step feature is planned (rule in `CLAUDE.team.md`). The companion `archify-pr` is not installed.
-- Superpowers and caveman plugins: the lead uses them directly; subagents get their methods inlined in briefs (see `orchestrate.md`, "Method").
+- The caveman, ponytail and superpowers plugins are off (owner 2026-12-16): their start texts went into every session and every subagent. "Working style" in `CLAUDE.team.md` keeps the lines that matter; the full skills stay readable under `plugins/` of the setup repository.
+- The compaction point is 200,000 tokens (owner 2026-12-16): `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `settings.json`; an agent whose file names a lower window keeps the lower one.

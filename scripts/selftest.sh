@@ -18,6 +18,7 @@ parts_of() {
       core/gate/heavy.sh|core/gate/slots.sh|core/gate/testdeck-*|core/gate/jt-runlog.mjs) p="$p receipt split keep jt td" ;;
       core/gate/jt*|core/gate/rdb-lock*|core/gate/lanes-idle.sh) p="$p jt td" ;;
       core/gate/nit*|core/gate/issue-*|core/gate/late-log.sh|core/gate/own-prisma-client.sh|core/gate/gate.sh) p="$p tools" ;;
+      core/gate/land.sh|core/gate/railway-read.sh|core/gate/sentry-read.sh|scripts/land-selftest.sh) p="$p install" ;;
       *.md|config/team-setup.env.example) p="$p install" ;;
       *) echo "$PARTS"; return ;;
     esac
@@ -138,6 +139,10 @@ node "$CLAUDE_HOME/gate/jt-projects.selftest.js" >/dev/null 2>&1; ok "jt-project
 node "$CLAUDE_HOME/hooks/secret-print-guard.selftest.js" >/dev/null 2>&1; ok "secret-print-guard self-check (a reader of a secrets file is refused, a substitution or an input redirect is not)" $?
 node "$CLAUDE_HOME/hooks/worktree-guard.selftest.js" >/dev/null 2>&1; ok "worktree-guard self-check (git worktree remove and a recursive delete under the worktrees folder are refused, clean-worktrees.sh is not; learn S49-3)" $?
 node -e 'const h=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.PreToolUse;process.exit(["Bash","PowerShell"].every(m=>JSON.stringify(h.filter(g=>g.matcher===m)).includes("worktree-guard.js"))?0:1)' "$CLAUDE_HOME/settings.json"; ok "worktree-guard is wired for Bash and PowerShell in a fresh settings.json" $?
+node "$CLAUDE_HOME/hooks/batch-size-guard.selftest.js" >/dev/null 2>&1; ok "batch-size-guard self-check (a one-issue batch needs an ALONE line, a sweep thread is refused; owner 2026-12-16)" $?
+node "$CLAUDE_HOME/hooks/helper-only.selftest.js" >/dev/null 2>&1; ok "helper-only self-check (a read helper runs its one script and text filters, nothing else; owner 2026-12-16)" $?
+for a in railway sentry; do grep -q "hooks/helper-only.js.* $a-read.sh" "$CLAUDE_HOME/agents/$a.md" && grep -qx 'tools: Bash' "$CLAUDE_HOME/agents/$a.md" && grep -q 'OWNER-OK' "$CLAUDE_HOME/agents/$a.md"; ok "the $a helper is locked to its read script and asks for the owner's yes on production" $?; done
+out="$(bash "$R/scripts/land-selftest.sh" 2>&1)"; rc=$?; [ $rc = 0 ] || echo "$out"; ok "land.sh, railway-read.sh and sentry-read.sh self-check (owner 2026-12-16)" $rc
 node "$CLAUDE_HOME/hooks/group-lookups.selftest.js" >/dev/null 2>&1; ok "group-lookups self-check (two single look-ups in a row get the note, grouped ones do not; owner 2026-12-11)" $?
 node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
@@ -258,16 +263,26 @@ node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8
 out="$(I --apply --only hooks)"; rc=$?
 node -e '
 const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-const ok = s.theme === "dark" && s.autoMode.environment[0] === "own" && s.enabledPlugins["mine@local"] === true && s.enabledPlugins["caveman@caveman"] === true
-  && s.extraKnownMarketplaces.local && s.extraKnownMarketplaces.ponytail && s.env.OWN === "1" && s.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH === "2"
-  && s.permissions.defaultMode === "auto" && s.autoCompactWindow === 400000 && s.enableWorkflows === true;
+const ok = s.theme === "dark" && s.autoMode.environment[0] === "own" && s.enabledPlugins["mine@local"] === true && s.enabledPlugins["caveman@caveman"] === false
+  && s.extraKnownMarketplaces.local && s.extraKnownMarketplaces["claude-kit"] && s.env.OWN === "1" && s.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH === "2"
+  && s.permissions.defaultMode === "auto" && s.autoCompactWindow === 200000 && s.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "200000" && s.enableWorkflows === true;
 process.exit(ok ? 0 : 1);' "$CLAUDE_HOME/settings.json" && [ "$rc" = 0 ] && echo "$out" | grep -q '^settings: merged '
 ok "--apply sets the team values of settings.json and keeps the machine's own keys and entries (owner 2026-11-29)" $?
 node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));s.autoCompactWindow=5;require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
 out="$(I --check --only hooks)"; rc=$?
 I --apply --only hooks >/dev/null; out2="$(I --check --only hooks)"; rc2=$?
-[ "$rc" = 1 ] && echo "$out" | grep -qx 'settings settings.json: set autoCompactWindow = 400000' && [ "$(echo "$out" | tail -1)" = "1 file(s) differ" ] && [ "$rc2" = 0 ] && [ "$out2" = "0 file(s) differ" ]
+[ "$rc" = 1 ] && echo "$out" | grep -qx 'settings settings.json: set autoCompactWindow = 200000' && [ "$(echo "$out" | tail -1)" = "1 file(s) differ" ] && [ "$rc2" = 0 ] && [ "$out2" = "0 file(s) differ" ]
 ok "--check lists a team value that drifted in settings.json, and --apply clears it (owner 2026-11-29)" $?
+
+# 8a2 second accounts (owner 2026-12-16): TEAM_SECOND_HOMES gets the same agents, commands, skills, rules and settings from one run
+printf 'TEAM_SECOND_HOMES="%s"\n' "$T/home2" >> "$CLAUDE_HOME/gate/team-setup.env"; mkdir -p "$T/home2"; echo '{"theme":"light"}' > "$T/home2/settings.json"
+out="$(I --check)"; [ $? = 1 ] && echo "$out" | grep -q '^\[home2\] new .*commands/orchestrate.md' && [ "$(echo "$out" | grep -c 'file(s) differ')" = 1 ]; ok "--check counts the differences of a second account" $?
+I | grep -q 'target=.*home2'; [ ! -e "$T/home2/commands" ]; ok "a dry run writes nothing to a second account" $?
+I --apply >/dev/null; rc=$?
+[ $rc = 0 ] && cmp -s "$CLAUDE_HOME/commands/orchestrate.md" "$T/home2/commands/orchestrate.md" && [ -f "$T/home2/agents/reviewer.md" ] && [ -f "$T/home2/skills/master-dispatch/SKILL.md" ] && grep -qx '@CLAUDE.team.md' "$T/home2/CLAUDE.md" && [ -f "$T/home2/CLAUDE.team.md" ] && [ ! -e "$T/home2/gate" ] && [ ! -e "$T/home2/hooks" ]; ok "--apply installs a second account without a second copy of the gate and hook scripts" $?
+node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const c=s.hooks.PreToolUse.flatMap(g=>g.hooks.map(h=>h.command));process.exit(s.theme==="light"&&c.some(x=>x.includes("merge-guard.js"))&&c.every(x=>x.includes("$HOME/.claude/hooks/"))&&s.enabledPlugins["caveman@caveman"]===false?0:1)' "$T/home2/settings.json"; ok "a second account gets the same guards, from the one hooks folder, and keeps its own keys" $?
+echo "# mine" >> "$T/home2/CLAUDE.md"; I --apply >/dev/null; grep -qx '# mine' "$T/home2/CLAUDE.md" && [ "$(I --check)" = "0 file(s) differ" ]; ok "a second run keeps the CLAUDE.md of a second account and reports no drift" $?
+sed -i '/^TEAM_SECOND_HOMES=/d' "$CLAUDE_HOME/gate/team-setup.env"
 
 # 8b --init-project: the project config from the example, only when missing
 mkdir -p "$T/newproj"
