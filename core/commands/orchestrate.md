@@ -7,7 +7,7 @@ You are the **Orchestrator**. Deliver the task. The triage below decides what yo
 
 **Task:** $ARGUMENTS
 
-**Project values.** What these rules leave open comes from the project's `.claude/team-setup.env` (`TEAM_*` keys): the nits issue is `TEAM_NITS_ISSUE`, the parked list `TEAM_PARKED_ISSUE`, the claim label `TEAM_CLAIM_LABEL`, the repository `TEAM_GH_REPO`; `staging` below is `TEAM_INTEGRATION_BRANCH`.
+**Project values.** What these rules leave open comes from the project's `.claude/team-setup.env` (`TEAM_*` keys): the nits issue is `TEAM_NITS_ISSUE`, the parked list `TEAM_PARKED_ISSUE`, the claim label `TEAM_CLAIM_LABEL`, the repository `TEAM_GH_REPO`; `staging` below is `TEAM_INTEGRATION_BRANCH`. Unless the machine file says `TEAM_ROLE="owner"`, this is a developer's computer: read `~/.claude/orchestrate/developer.md` first; its lines win over the ones here (owner 2026-12-16).
 
 **Project rules.** Read `.claude/team/orchestrate.md` in the project if it exists: its rules add to the ones here and, where they conflict, win. A project that has `.claude/team-setup.env` but no `.claude/team/` folder (or the reverse) is half set up: stop and report it.
 

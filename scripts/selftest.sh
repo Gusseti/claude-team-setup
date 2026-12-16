@@ -139,6 +139,8 @@ node "$CLAUDE_HOME/gate/jt-projects.selftest.js" >/dev/null 2>&1; ok "jt-project
 node "$CLAUDE_HOME/hooks/secret-print-guard.selftest.js" >/dev/null 2>&1; ok "secret-print-guard self-check (a reader of a secrets file is refused, a substitution or an input redirect is not)" $?
 node "$CLAUDE_HOME/hooks/worktree-guard.selftest.js" >/dev/null 2>&1; ok "worktree-guard self-check (git worktree remove and a recursive delete under the worktrees folder are refused, clean-worktrees.sh is not; learn S49-3)" $?
 node -e 'const h=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.PreToolUse;process.exit(["Bash","PowerShell"].every(m=>JSON.stringify(h.filter(g=>g.matcher===m)).includes("worktree-guard.js"))?0:1)' "$CLAUDE_HOME/settings.json"; ok "worktree-guard is wired for Bash and PowerShell in a fresh settings.json" $?
+node "$CLAUDE_HOME/hooks/role-guard.selftest.js" >/dev/null 2>&1; ok "role-guard self-check (no push, merge or release to the production branch on a developer's computer, the owner's needs their words; owner 2026-12-16)" $?
+node -e 'const h=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.PreToolUse;const w=(m,f)=>JSON.stringify(h.filter(g=>g.matcher===m)).includes(f);process.exit(["Bash","PowerShell","Skill"].every(m=>w(m,"role-guard.js"))&&w("PowerShell","merge-guard.js")&&h.some(g=>/thread_launch/.test(g.matcher)&&JSON.stringify(g).includes("role-guard.js"))?0:1)' "$CLAUDE_HOME/settings.json"; ok "role-guard is wired for Bash, PowerShell, Skill and the thread launch, merge-guard for PowerShell, in a fresh settings.json" $?
 node "$CLAUDE_HOME/hooks/batch-size-guard.selftest.js" >/dev/null 2>&1; ok "batch-size-guard self-check (a one-issue batch needs an ALONE line, a sweep thread is refused; owner 2026-12-16)" $?
 node "$CLAUDE_HOME/hooks/helper-only.selftest.js" >/dev/null 2>&1; ok "helper-only self-check (a read helper runs its one script and text filters, nothing else; owner 2026-12-16)" $?
 for a in railway sentry; do grep -q "hooks/helper-only.js.* $a-read.sh" "$CLAUDE_HOME/agents/$a.md" && grep -qx 'tools: Bash' "$CLAUDE_HOME/agents/$a.md" && grep -q 'OWNER-OK' "$CLAUDE_HOME/agents/$a.md"; ok "the $a helper is locked to its read script and asks for the owner's yes on production" $?; done
@@ -188,6 +190,7 @@ export TEAM_SETUP_ENV="$TW/m.env" TEAM_CLAIM_LABEL=env TEAM_NITS_ISSUE=env TEAM_
 same_cfg "project beats machine beats environment beats default (bash and node)" 'proj|2|mach/repo|envcmd|develop|projdb|wp|$(touch pwned-marker)|' "$T/proj" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_GATE_WORKTREE TEAM_JT_FIND_HINT
 [ ! -e "$T/proj/pwned-marker" ]; ok "the project file is parsed, never run" $?
 printf 'TEAM_PARKED_ISSUE="8"\n' >> "$T/m.env"; same_cfg "the parked list is a project key: project 9 beats machine 8, the machine file answers outside" "9|" "$T/proj" TEAM_PARKED_ISSUE; same_cfg "the parked list outside the project" "8|" "$T/plain" TEAM_PARKED_ISSUE
+TEAM_CLAIM_LABEL_OWN="agent: me" same_cfg "a person's own claim label beats the project's" "agent: me|" "$T/proj" TEAM_CLAIM_LABEL
 same_cfg "outside the project the machine file answers" "mach|2|mach/repo|envcmd|" "$T/plain" TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
 TEAM_REPO="$TW/proj" same_cfg "outside a repository the project file is found through TEAM_REPO" "proj|" "$T/plain" TEAM_CLAIM_LABEL
 unset TEAM_CLAIM_LABEL TEAM_NITS_ISSUE TEAM_GH_REPO TEAM_RDB_START_DB
@@ -359,16 +362,18 @@ for (const p of (m.plugins || [])) {
 for (const d of fs.readdirSync(path.join(root, "plugins"))) if (!listed.has(d)) bad.push("plugins/" + d + " is not in marketplace.json");
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }' "$R"; ok "marketplace.json parses, has the required fields, every source holds a matching plugin.json and every plugins/ folder is listed" $?
 bad=0
-for d in "$R"/plugins/*/ "$R"/vendor/skills/*/; do
+for d in "$R"/plugins/*/ "$R"/vendor/skills/*/ "$R"/vendor/playbooks/*/; do
   [ -d "$d" ] || continue
   n="$(basename "$d")"; rel="${d#"$R"/}"; rel="${rel%/}"
   grep -qF "\`$rel/\`" "$R/THIRD-PARTY-NOTICES.md" || { echo "no row in THIRD-PARTY-NOTICES.md: $rel"; bad=1; }
   ls "$d" | grep -qiE '^(licen[cs]e|copying)' || { echo "no licence file: $rel"; bad=1; }
 done
-ok "every folder under plugins/ and vendor/skills/ has a THIRD-PARTY-NOTICES.md row and a licence file" $bad
+ok "every folder under plugins/, vendor/skills/ and vendor/playbooks/ has a THIRD-PARTY-NOTICES.md row and a licence file" $bad
 bad=0
 for d in "$R"/vendor/skills/*/; do n="$(basename "$d")"; [ -f "$CLAUDE_HOME/skills/$n/SKILL.md" ] && [ -f "$CLAUDE_HOME/skills/$n/LICENSE" ] || { echo "not installed: skills/$n"; bad=1; }; done
 ok "--apply installs every vendored skill to skills/<name>/ (SKILL.md and LICENSE)" $bad
+bad=0; for d in "$R"/vendor/playbooks/*/; do n="$(basename "$d")"; diff -r "$d" "$CLAUDE_HOME/playbooks/$n" >/dev/null || { echo "not installed: playbooks/$n"; bad=1; }; grep -q "\`$n/" "$CLAUDE_HOME/playbooks/INDEX.md" || { echo "not in the index: playbooks/$n"; bad=1; }; done
+ok "--apply installs every playbook, and playbooks/INDEX.md says when to open it" $bad
 [ ! -e "$CLAUDE_HOME/plugins" ]; ok "the installer never copies plugins" $?
 # a skill folder that is a link is never written through or replaced
 vs="$(basename "$(ls -d "$R"/vendor/skills/*/ | head -1)")"
@@ -1404,7 +1409,7 @@ f="$cdo/core/rules/CLAUDE.md"; sed 's/timeout 270/timeout 9/g' "$f" > "$f.t" && 
 printf 'mentions %s here\n' "$word" >> "$cdo/docs/b-note.md"; out="$(cdx)"; rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "^docs/b-note.md:2: $word\$" && echo "$out" | tail -1 | grep -q '^check-docs: FAIL: scripts/check-generic.sh'; ok "check-docs exits 1 with the failing line when a check fails (check-generic)" $?
 
-ob=1; for f in reviews lanes ui tracker git-pr build check finish; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its eight on-demand files and they are installed (owner 2026-12-07)" $?
+ob=1; for f in reviews lanes ui tracker git-pr build check finish developer; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its nine on-demand files and they are installed (owner 2026-12-07)" $?
 grep -q 'run_in_background' "$CLAUDE_HOME/hooks/test-queue-wrap.js" && grep -q 'timeout 270' "$CLAUDE_HOME/CLAUDE.team.md" && ! grep -q 'at most 600000' "$CLAUDE_HOME/CLAUDE.team.md"; ok "the waiting rule caps one wait at 270 s and the test hook backgrounds heavy commands (owner 2026-12-07)" $?
 fi
 

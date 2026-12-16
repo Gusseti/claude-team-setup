@@ -1,0 +1,14 @@
+# Orchestrate: working as a developer on somebody else's project
+
+Read this when the machine file `~/.claude/gate/team-setup.env` does not say `TEAM_ROLE="owner"`. One person owns the project: they choose the work, approve risky changes and release. Everything else in `orchestrate.md` stays the same, except for the lines here (owner 2026-12-16).
+
+- **Your work is what is assigned to you.** Your login is `gh api user -q .login`; your list is `gh issue list --assignee @me --state open`. Never start an issue that is assigned to somebody else or to nobody: ask the owner to assign it. A problem you find on the way becomes a new issue without an assignee (or a line on the parked list), not extra work in your pull request.
+- **Claim** with your own label, `TEAM_CLAIM_LABEL_OWN` in the machine file, and the comment `Claimed: branch <name>`. An issue that carries another claim label, another assignee or an open PR is taken.
+- **Branches** are named `batch/<login>-<issue>-<slug>`, from the integration branch. Never push to the integration branch or to `main`.
+- **There is no Master on your computer.** Do not use the `master-dispatch` skill and do not launch batch threads; where a rule says "report to the Master", write the same lines as a comment on the issue. What a rule gives to "the Master only" on shared installs, you do on your own computer: after a merged schema change run `bash ~/.claude/gate/regen-prisma-clients.sh`.
+- **Merging.** You merge your own PR into the integration branch when the check receipt and the review are there, as `orchestrate.md` says. When the PR changes a file that the project's `.github/CODEOWNERS` gives to the owner, they must approve it on GitHub first: finish the check and the review, then ask them with `gh pr edit <n> --add-reviewer <owner>` and say in one comment what the risky part does and how it was tested. A later change of those files needs a new approval; a change of other files does not. The merge guard refuses the merge until then.
+- **Never:** a merge or push to `main`, a release, a version tag, a production deploy, production data, production settings, or Railway commands that name production. A production problem goes to the owner at once, with what you saw; a fix for it is a normal PR.
+- **Owner questions** go in a comment on the issue, with the label the project uses for owner decisions. Do not guess an answer to keep going.
+- **The guards** (`role-guard.js`, `merge-guard.js`, the project's `.githooks/`) are there so that a tired evening or an eager agent cannot release by accident. When one refuses something you think is right, stop and ask the owner; never work around it, switch it off or set `TEAM_ROLE` to `owner`.
+
+**On the owner's own computer:** only the owner presses Approve on GitHub. An agent never approves a PR, or writes an approval, in their name unless they ask for exactly that PR in the chat.

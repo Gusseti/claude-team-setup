@@ -1,0 +1,8 @@
+#!/bin/sh
+# Machine-wide pre-push (owner 2026-12-16): asks the role guard who may push the production and the integration branch, with
+# the refs git really pushes, whatever the command looked like. It runs when git's global core.hooksPath names this folder; a
+# project that sets its own core.hooksPath calls the guard from its own pre-push. Other repositories than the guarded ones pass.
+guard="$(dirname "$0")/../hooks/role-guard.js"
+[ -f "$guard" ] || guard="$HOME/.claude/hooks/role-guard.js"
+[ -f "$guard" ] && command -v node >/dev/null 2>&1 || exit 0
+exec node "$guard" --pre-push "$1" "$2"

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **More than one person on a project, owner 2026-12-16.** One owner releases; developers work on assigned issues. New machine key `TEAM_ROLE` (unset = developer).
+  - New hook `role-guard.js`: a developer's computer cannot push to the production or integration branch, merge into production, tag, release, name production on the hosting CLI or use the Master. The owner's agent needs the owner's words in the command, `OWNER_OK_MAIN="..."`, logged to `main-push.log`. git asks it too, with the refs it really pushes: the new `git-hooks/pre-push` does that for a machine whose global `core.hooksPath` is `~/.claude/git-hooks`, and a project's own `.githooks/pre-push` can call it with `--pre-push`.
+  - `merge-guard.js`: refuses a merge into production without that, refuses another person's PR that changes files which CODEOWNERS gives to the owner until they approved it on GitHub, judges every merge of a command instead of the first one, refuses a merge whose PR number is a variable, no longer takes a merge named in a commit message for one, and also reads PowerShell commands.
+  - New `TEAM_OWNER_LOGIN` and `TEAM_CLAIM_LABEL_OWN`, new rule file `orchestrate/developer.md`, new guide `docs/DEVELOPERS.md`, which also says what these guards cannot stop.
+- **Four playbooks, owner 2026-12-16** (`vendor/playbooks/`, installed to `~/.claude/playbooks/` with our `INDEX.md`): security audit and codebase onboarding from The Agency, npm package check and pre-release review from Agentic Awesome Skills. Opened only at their moment, so they cost no tokens in other sessions.
 - **Token savings, owner 2026-12-16** (after an analysis of two weeks and 320 batches).
   - Compaction at 200,000 tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `autoCompactWindow`); the caveman, ponytail and superpowers plugins are off and a short section "Working style" in the rules replaces their start texts.
   - `install.sh` covers other accounts of the same person through `TEAM_SECOND_HOMES`: they had no guards, agents or rules before.

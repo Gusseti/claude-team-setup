@@ -47,7 +47,16 @@
 // base moves dozens of commits an hour. It follows the check-receipt mode (TEAM_MERGE_GUARD_CHECK); a comparison that
 // cannot run (no fetch) passes and says so.
 //
-// Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash.
+// Production and risky files (owner 2026-12-16; no mode, the two questions below are always asked):
+//   - a PR whose base is main, master, prod or production is a release: refused on a developer's computer, and on the
+//     owner's without OWNER_OK_MAIN="<their words>" in the command (role-guard.js, TEAM_ROLE).
+//   - a PR of somebody else than the owner that changes a file which the CODEOWNERS file on origin/<base> gives to the owner
+//     needs the owner's own GitHub approval (Approve on the PR page) covering those files: on the head, or on an older
+//     commit after which none of them changed. The owner's own PR with such files merges from the owner's computer only. A bot's PR (dependency updates) is not asked when the owner's computer merges
+//     it. The owner is TEAM_OWNER_LOGIN of the machine file, else the owner part of the repository name.
+//
+// Every merge in a command is judged; one whose number is a variable is refused.
+// Covers: the T3 tool `pull_request_merge`, `gh pr merge` and `gh api .../pulls/<n>/merge` in Bash and PowerShell.
 // Guarded repositories: MERGE_GUARD_REPOS (comma list of owner/name), else TEAM_GH_REPO of the project file of the directory the
 // hook runs in (<project root>/.claude/team-setup.env) AND of ~/.claude/gate/team-setup.env together (the union: a branch that
 // edits its checked-in project file cannot switch the guard off), else the environment (gate/config.mjs).
@@ -58,6 +67,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { BROKEN, GH, segments, callOf, okWords, markerIn, roleSetup, judgeMain, logOk } = require('./role-guard.js');
 
 /**
  * Guarded repositories (lower case) for a directory: MERGE_GUARD_REPOS, else the UNION of the project file's and the machine
@@ -239,18 +249,19 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
 }
 
 /**
- * The files whose own change against baseRef differs between `checked` and `head` and do not end in .md; null when git
- * cannot tell or `checked` is not an ancestor of `head`. A merge of the base changes no file's own change.
+ * The files whose own change against baseRef differs between `checked` and `head` and that `keep` asks for (default: not
+ * .md files); null when git cannot tell or `checked` is not an ancestor of `head`. A merge of the base changes no file's own change.
  */
-function nonTextSince(cwd, baseRef, checked, head) {
+function nonTextSince(cwd, baseRef, checked, head, keep = (f) => !/\.md$/i.test(f)) {
   const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     git(['merge-base', '--is-ancestor', checked, head]);
-    const own = (sha) => new Map(git(['diff', '-U0', '--no-color', `${baseRef}...${sha}`]).split(/^(?=diff --git )/m).filter(Boolean)
-      .map((c) => [(/^diff --git a\/(\S+)/.exec(c) || [])[1], c.replace(/^index .*$/m, '').replace(/^@@[^@]*@@/gm, '@@')]));
+    // No renames: a file moved into an owned folder is a new file there. A header that does not parse throws: cannot tell.
+    const own = (sha) => new Map(git(['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', `${baseRef}...${sha}`]).split(/^(?=diff --git )/m).filter(Boolean)
+      .map((c) => [/^diff --git a\/(.+) b\/\1$/m.exec(c)[1], (/^Binary files /m.test(c) ? c : c.replace(/^index .*$/m, '')).replace(/^@@[^@]*@@/gm, '@@')]));
     const a = own(checked);
     const b = own(head);
-    return [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f) && !/\.md$/i.test(f));
+    return [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f) && keep(f));
   } catch {
     return null;
   }
@@ -293,6 +304,68 @@ function upstreamOverlap(cwd, baseRef, head) {
   }
 }
 
+/** The owners of a path in a CODEOWNERS text (lower case, without @): the last matching line wins, as on GitHub. */
+function codeOwners(text, file) {
+  let owners = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const [pat, ...who] = line.replace(/(^|\s)#.*$/, '').trim().split(/\s+/);
+    if (!pat) continue;
+    const dir = pat.endsWith('/');
+    const body = pat.replace(/^\/|\/$/g, '');
+    const anchored = pat.startsWith('/') || body.includes('/');
+    const re = body.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/|\*\*|\*|\?/g, (m) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[m]);
+    // `docs/*` covers the files of that folder only; any other pattern covers a folder's content too.
+    const tail = dir ? '/.*' : /\/\*$/.test(body) ? '' : '(?:/.*)?';
+    if (new RegExp(`^${anchored ? '' : '(?:.*/)?'}${re}${tail}$`).test(file)) owners = who.map((w) => w.replace(/^@/, '').toLowerCase());
+  }
+  return owners;
+}
+
+/**
+ * { ok, reason }: has the owner approved the risky files of somebody else's PR? `files` are the changed files CODEOWNERS
+ * gives to the owner (null: git could not tell), `since(sha)` those of them that changed after a commit (null: cannot tell).
+ */
+function judgeOwner(pr, owner, files, since = () => null) {
+  const short = String(pr.headRefOid || '').slice(0, 9);
+  if (files && !files.length) return { ok: true, reason: `no changed file belongs to the owner in CODEOWNERS (head ${short})` };
+  if (!files) return { ok: false, reason: `git could not list the changed files of head ${short}, so nobody knows whether they need the approval of ${owner}. Fix the fetch and merge again.` };
+  const list = files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
+  const ask = `Ask ${owner} to press Approve on the PR page on GitHub, then merge again; only they do that, no agent in their name.`;
+  const last = (pr.reviews || []).filter((r) => String((r.author || {}).login).toLowerCase() === owner && /^(APPROVED|CHANGES_REQUESTED|DISMISSED)$/.test(r.state)).pop();
+  if (!last || last.state !== 'APPROVED') return { ok: false, reason: `this PR changes files that need the approval of ${owner} (${list}), and ${last ? `their last review is ${last.state}` : 'they have not approved it'}. ${ask}` };
+  const sha = String((last.commit || {}).oid || '');
+  if (sha && (sha === pr.headRefOid || (since(sha) || ['?']).length === 0)) return { ok: true, reason: `${owner} approved the risky files (on ${sha.slice(0, 9)})` };
+  return { ok: false, reason: `${owner} approved ${sha.slice(0, 9) || 'an unknown commit'}, and files that need their approval changed after it, or git could not compare (${list}). ${ask}` };
+}
+
+/** The answer of judgeOwner() for a PR in a checkout, or null when the question does not apply. */
+function ownerIn(cwd, pr, setup) {
+  const owner = (setup.ownerLogin || repoOfUrl(pr.url).split('/')[0]).toLowerCase();
+  const author = pr.author || {};
+  const byOwner = String(author.login).toLowerCase() === owner;
+  if (!owner || ((byOwner || author.is_bot) && setup.role === 'owner')) return null;
+  if (!fetchPr(cwd, pr)) return judgeOwner(pr, owner, null);
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  const base = `origin/${pr.baseRefName}`;
+  let text = '';
+  for (const f of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) { try { text = git(['show', `${base}:${f}`]); break; } catch { /* the next place */ } }
+  const mine = (f) => codeOwners(text, f).includes(owner);
+  let files = null;
+  try { files = git(['diff', '--name-only', '--no-renames', '-z', `${base}...${pr.headRefOid}`]).split('\0').filter((f) => f && mine(f)); } catch { /* null: refused */ }
+  // GitHub lets nobody approve their own pull request, so the owner merges theirs from their own computer.
+  if (byOwner && files && files.length) return { ok: false, reason: `this is a PR of ${owner} with files that need their approval (${files.slice(0, 5).join(', ')}): they merge it from their own computer.` };
+  return judgeOwner(pr, owner, files, (sha) => nonTextSince(cwd, base, sha, pr.headRefOid, mine));
+}
+
+/** The reason to refuse a merge into the production branch, or ''. `ok` holds the owner's words. */
+function releaseRefusal(pr, setup, ok) {
+  if (!setup.prod(pr.baseRefName)) return '';
+  const what = `merge of PR #${pr.number} into ${pr.baseRefName}`;
+  const why = judgeMain(setup, ok, `this is the ${what}`);
+  if (!why && ok) logOk(setup.log, ok, what);
+  return why;
+}
+
 /** { ok, reason } for the stale-head question, from upstreamOverlap(). */
 function judgeStale(files, base, head) {
   const short = String(head || '').slice(0, 9);
@@ -308,18 +381,24 @@ function readPr(number, repo, cwd) {
   const args = ['pr', 'view'];
   if (number) args.push(String(number));
   if (repo) args.push('-R', repo);
-  args.push('--json', 'number,url,state,headRefOid,baseRefName,comments,body');
+  args.push('--json', 'number,url,state,headRefOid,baseRefName,comments,body,author,reviews');
   return JSON.parse(execFileSync('gh', args, { cwd: cwd || process.cwd(), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
+}
+
+/** Fetches the base branch and the PR head; false when it cannot. */
+function fetchPr(cwd, pr) {
+  try {
+    execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The `sameChange` of judge() and judgeCheck(), wired to a checkout of the PR's repository (fetches the base and the PR head first). */
 function sameChangeIn(cwd, pr) {
   return (reviewed, head) => {
-    try {
-      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
-    } catch {
-      return false;
-    }
+    if (!fetchPr(cwd, pr)) return false;
     return sameOwnChange(cwd, `origin/${pr.baseRefName}`, reviewed, head);
   };
 }
@@ -327,18 +406,14 @@ const judgeIn = (cwd, pr) => judge(pr, sameChangeIn(cwd, pr));
 /** The `nonText` of judgeCheck(), wired like sameChangeIn(). */
 function nonTextIn(cwd, pr) {
   return (checked, head) => {
-    try {
-      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
-    } catch {
-      return null;
-    }
+    if (!fetchPr(cwd, pr)) return null;
     return nonTextSince(cwd, `origin/${pr.baseRefName}`, checked, head);
   };
 }
 
 /**
  * The answers that have a warn mode, for a PR: [{ ok, mode, reason, what }] with `what` 'check' (the check receipt) and
- * 'reviewers' (the latest verdict per reviewer, only with a reviewer list), 'body' (the PR body lines) and 'stale'. Each is logged as one line; `ok` false with
+ * 'reviewers' (the latest verdict per reviewer, only with a reviewer list), 'body' (the PR body lines), 'stale' and 'owner' (the owner's approval of risky files, always block). Each is logged as one line; `ok` false with
  * mode `block` refuses the merge.
  */
 async function checkIn(cwd, pr) {
@@ -357,34 +432,61 @@ async function checkIn(cwd, pr) {
   else add('check', mode, judgeCheck(pr, same, relatedBlock, nonTextIn(cwd, pr)));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
   // One fetch of the base and the PR head for the two questions below; without it each passes and says so.
-  let fetched = false;
-  if (mode !== 'off' || bmode !== 'off') {
-    try {
-      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
-      fetched = true;
-    } catch { /* no fetch */ }
-  }
+  const fetched = (mode !== 'off' || bmode !== 'off') && fetchPr(cwd, pr);
   if (bmode !== 'off') add('body', bmode, judgeBody(pr.body, fetched ? addedFiles(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null));
   if (mode !== 'off') add('stale', mode, judgeStale(fetched ? upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null, pr.baseRefName, pr.headRefOid));
+  const owner = ownerIn(cwd, pr, await roleSetup(cwd));
+  if (owner) add('owner', 'block', owner);
   return out;
 }
 
 const repoOfUrl = (url) => (/github\.com\/([^/]+\/[^/]+)\/pull\//i.exec(url || '') || [])[1] || '';
 
-/** The merge a tool call asks for: { number, repo } (either may be empty), or null when it is not a merge. */
-function mergeTarget(input) {
+/**
+ * The merges a tool call asks for: [{ number, repo }]. An empty number is the current branch's PR; unknown: true is a merge
+ * whose number only the shell knows (a variable, a loop) or that names none (graphql), so nobody can judge it.
+ */
+function mergeTargets(input) {
   const ti = input.tool_input || {};
-  if (/pull_request_merge$/.test(input.tool_name || '')) return { number: ti.number || '', repo: ti.repository || '' };
-  if (input.tool_name !== 'Bash') return null;
-  const cmd = String(ti.command || '');
-  const api = /\bgh\s+api\b[^\n;|&]*?repos\/([^/\s]+\/[^/\s]+)\/pulls\/(\d+)\/merge\b/.exec(cmd);
-  if (api) return { number: api[2], repo: api[1] };
-  const m = /\bgh\s+pr\s+merge\b([^\n;|&]*)/.exec(cmd);
-  if (!m) return null;
-  const rest = m[1];
-  const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(rest);
-  if (url) return { number: url[2], repo: url[1] };
-  return { number: (/(?:^|\s)(\d+)(?=\s|$)/.exec(rest) || [])[1] || '', repo: (/(?:-R|--repo)[\s=]+(\S+)/.exec(rest) || [])[1] || '' };
+  if (/pull_request_merge$/.test(input.tool_name || '')) return [{ number: ti.number || '', repo: ti.repository || '' }];
+  if (!['Bash', 'PowerShell'].includes(input.tool_name)) return [];
+  const out = [];
+  const add = (number, repo) => out.push(/[$%*]/.test(number + repo) ? { number: '', repo: /[$%*]/.test(repo) ? '' : repo, unknown: true } : { number, repo });
+  for (const seg of segments(ti.command)) {
+    let w = callOf(seg, GH);
+    if (!w) continue;
+    let repo = '';
+    const flag = (i) => { // the words that the repository flag at i takes, or 0
+      if (/^(-R|--repo)$/.test(w[i])) { repo = w[i + 1] || ''; return 2; }
+      const m = /^(?:--repo=|-R=?)(.+)$/.exec(w[i]);
+      if (m) repo = m[1];
+      return m ? 1 : 0;
+    };
+    w = w.filter((x) => x !== '--');
+    while (w.length && flag(0)) w = w.slice(flag(0));
+    if (w[0] === 'api') {
+      const line = w.join(' ');
+      const api = /repos\/([^/\s]+\/[^/\s]+)\/pulls\/([^/\s]+)\/merge\b/.exec(line);
+      if (api) add(api[2], /^[:{]/.test(api[1]) ? '' : api[1]);
+      else if (/mergePullRequest|enablePullRequestAutoMerge/.test(line)) out.push({ number: '', repo: '', unknown: true });
+      continue;
+    }
+    if (w[0] !== 'pr') continue;
+    w = w.slice(1);
+    while (w.length && flag(0)) w = w.slice(flag(0));
+    if (w[0] !== 'merge') continue;
+    let number = '';
+    for (let i = 1; i < w.length; i += 1) {
+      if (/^\d*>/.test(w[i])) break;
+      const n = flag(i);
+      if (n) i += n - 1;
+      else if (/^(-b|--body|-F|--body-file|-t|--subject|-A|--author-email|--match-head-commit)$/.test(w[i])) i += 1;
+      else if (!w[i].startsWith('-') && !number) number = w[i];
+    }
+    const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(number);
+    if (url) add(url[2], url[1]); else add(number, repo);
+  }
+  return out;
 }
 
 function deny(reason) {
@@ -396,6 +498,8 @@ async function main() {
   if (process.argv[2] === '--check') {
     let pr;
     try { pr = readPr(process.argv[3], process.argv[4]); } catch (err) { console.error(`merge-guard: could not read the PR: ${String(err.stderr || err.message).trim()}`); process.exit(2); }
+    const no = releaseRefusal(pr, await roleSetup(process.cwd()), okWords(process.env.OWNER_OK_MAIN));
+    if (no) { console.log(`REFUSE #${pr.number} release: ${no}`); process.exit(1); }
     const r = judgeIn(process.cwd(), pr);
     console.log(`${r.ok ? 'PASS' : 'REFUSE'} #${pr.number}: ${r.reason}`);
     const cs = await checkIn(process.cwd(), pr);
@@ -404,29 +508,43 @@ async function main() {
   }
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
-  const target = mergeTarget(input);
-  if (!target) process.exit(0);
+  const targets = mergeTargets(input);
+  if (!targets.length) process.exit(0);
   const cwd = input.cwd || process.cwd();
+  if ((await roleSetup(cwd)).broken) deny(BROKEN);
   const GUARDED = await guardedRepos(cwd);
+  const warnings = [];
+  for (const target of targets) {
+    if (target.unknown && target.repo && !GUARDED.includes(target.repo.toLowerCase())) continue;
+    if (target.unknown && GUARDED.length) deny('this merge does not name its pull request (a variable, a loop or a graphql call), so nobody can check it. Run one `gh pr merge <number>` per pull request, with the number written out.');
+    if (!target.unknown) warnings.push(...await judgeTarget(target, input, cwd, GUARDED));
+  }
+  // Warn mode: the merge goes through and the orchestrator is told what block mode would have refused.
+  if (warnings.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): ${warnings.join(' Also: ')}` } }));
+  process.exit(0);
+}
+
+/** Refuses (and exits) when this merge may not happen; else the warnings, as a list of reasons. */
+async function judgeTarget(target, input, cwd, GUARDED) {
   let pr;
   try {
     pr = readPr(target.number, target.repo, cwd);
   } catch (err) {
     // A named repository outside the guarded list passes without a read; otherwise a merge nobody could check is refused.
-    if (target.repo && !GUARDED.includes(target.repo.toLowerCase())) process.exit(0);
+    if (target.repo && !GUARDED.includes(target.repo.toLowerCase())) return [];
     deny(`could not read the PR to check its review verdicts (${String(err.stderr || err.message).trim().slice(0, 200)}). Fix the gh call and merge again.`);
   }
   // A PR that is already merged or closed is the merge tool's own business.
-  if (!GUARDED.includes(repoOfUrl(pr.url).toLowerCase()) || (pr.state && pr.state !== 'OPEN')) process.exit(0);
+  if (!GUARDED.includes(repoOfUrl(pr.url).toLowerCase()) || (pr.state && pr.state !== 'OPEN')) return [];
+  const no = releaseRefusal(pr, { ...(await roleSetup(cwd)), agent: true }, markerIn((input.tool_input || {}).command));
+  if (no) deny(`${no}${/pull_request_merge$/.test(input.tool_name) ? ' (The merge tool has no place for it: use the gh command.)' : ''}`);
   const r = judgeIn(cwd, pr);
   if (!r.ok) deny(`PR #${pr.number}: ${r.reason}`);
   const bad = (await checkIn(cwd, pr)).filter((c) => !c.ok);
   const block = bad.find((c) => c.mode === 'block');
   if (block) deny(`PR #${pr.number}: ${block.reason}`);
-  // Warn mode: the merge goes through and the orchestrator is told what block mode would have refused.
-  if (bad.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): PR #${pr.number}: ${bad.map((c) => c.reason).join(' Also: ')}` } }));
-  process.exit(0);
+  return bad.map((c) => `PR #${pr.number}: ${c.reason}`);
 }
 
 if (require.main === module) main();
-module.exports = { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos };
+module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos };

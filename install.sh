@@ -121,7 +121,11 @@ items() {
   echo "gate|config/team-setup.env.example|gate/team-setup.env.example"
   echo "gate|project-template/.claude/team-setup.env|gate/project.team-setup.env.example"
   for f in core/hooks/*; do [ -f "$f" ] && echo "hooks|$f|hooks/${f##*/}"; done
+  for f in core/git-hooks/*; do [ -f "$f" ] && echo "hooks|$f|git-hooks/${f##*/}"; done
   for f in $(find vendor/skills -type f 2>/dev/null | sort); do echo "skills|$f|skills/${f#vendor/skills/}"; done
+  # Playbooks: third-party guides that no session loads by itself; playbooks/INDEX.md (ours) says when to open one.
+  for f in $(find vendor/playbooks -type f 2>/dev/null | sort); do echo "skills|$f|playbooks/${f#vendor/playbooks/}"; done
+  echo "skills|core/playbooks/INDEX.md|playbooks/INDEX.md"
   echo "claude|core/rules/CLAUDE.md|CLAUDE.team.md"
   echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
   echo "claude|core/rules/builder-self-check.md|builder-self-check.md"

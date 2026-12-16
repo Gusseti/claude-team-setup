@@ -4,7 +4,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTarget, guardedRepos } = require('./merge-guard.js');
+const { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
 const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
@@ -130,13 +130,68 @@ assert.strictEqual(judgeBody(BODY, null).ok, true, 'added files that git cannot 
 assert.match(judgeBody(BODY, null).reason, /added files not checked/);
 
 // Which tool calls are merges.
-assert.deepStrictEqual(mergeTarget({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'acme/widgets', expectedHeadSha: HEAD } }), { number: 3036, repo: 'acme/widgets' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'cd x && gh pr merge 3038 --merge --match-head-commit abc1234' } }), { number: '3038', repo: '' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge https://github.com/acme/widgets/pull/3038 --merge' } }), { number: '3038', repo: 'acme/widgets' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr merge --merge -R acme/widgets' } }), { number: '', repo: 'acme/widgets' });
-assert.deepStrictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/acme/widgets/pulls/3038/merge -f sha=abc' } }), { number: '3038', repo: 'acme/widgets' });
-assert.strictEqual(mergeTarget({ tool_name: 'Bash', tool_input: { command: 'gh pr view 3038 && gh pr list' } }), null);
-assert.strictEqual(mergeTarget({ tool_name: 'Read', tool_input: {} }), null);
+const one = (input) => { const t = mergeTargets(input); assert.strictEqual(t.length, 1); return t[0]; };
+const targets = (command) => mergeTargets({ tool_name: 'Bash', tool_input: { command } });
+assert.deepStrictEqual(one({ tool_name: 'mcp__t3-code__pull_request_merge', tool_input: { number: 3036, repository: 'acme/widgets', expectedHeadSha: HEAD } }), { number: 3036, repo: 'acme/widgets' });
+assert.deepStrictEqual(one({ tool_name: 'Bash', tool_input: { command: 'cd x && gh pr merge 3038 --merge --match-head-commit abc1234' } }), { number: '3038', repo: '' });
+assert.deepStrictEqual(one({ tool_name: 'Bash', tool_input: { command: 'gh pr merge https://github.com/acme/widgets/pull/3038 --merge' } }), { number: '3038', repo: 'acme/widgets' });
+assert.deepStrictEqual(one({ tool_name: 'Bash', tool_input: { command: 'gh pr merge --merge -R acme/widgets' } }), { number: '', repo: 'acme/widgets' });
+assert.deepStrictEqual(one({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/acme/widgets/pulls/3038/merge -f sha=abc' } }), { number: '3038', repo: 'acme/widgets' });
+assert.deepStrictEqual(targets('gh pr view 3038 && gh pr list'), []);
+// Every merge of a command is judged; one whose number only the shell knows is refused.
+const ask = { number: '', repo: '', unknown: true };
+for (const [command, want] of [
+  ['gh pr merge 11 --merge && gh pr merge 12 --merge', [{ number: '11', repo: '' }, { number: '12', repo: '' }]],
+  ['gh pr merge 11\ngh pr merge 12 -R o/r', [{ number: '11', repo: '' }, { number: '12', repo: 'o/r' }]],
+  ['for n in 11 12; do gh pr merge $n --merge; done', [ask]],
+  ['gh pr merge $N -R o/r', [{ number: '', repo: 'o/r', unknown: true }]],
+  ['gh pr -R o/r merge 12', [{ number: '12', repo: 'o/r' }]],
+  ['gh pr merge "12" --merge', [{ number: '12', repo: '' }]],
+  ['gh pr merge --match-head-commit 1234567 12 2>&1 | tail -3', [{ number: '12', repo: '' }]],
+  ['gh pr merge my-branch --repo=o/r', [{ number: 'my-branch', repo: 'o/r' }]],
+  ['out=$(timeout 60 gh pr merge 12)', [{ number: '12', repo: '' }]],
+  ['gh api -X PUT repos/{owner}/{repo}/pulls/12/merge', [{ number: '12', repo: '' }]],
+  ['gh api -X PUT repos/o/r/pulls/$N/merge', [{ ...ask, repo: 'o/r' }]],
+  ["gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", [ask]],
+  ['git commit -m "docs: gh pr merge 12"', []],
+  ["cat > a.md <<'EOF'\ngh pr merge 12\nEOF", []],
+]) assert.deepStrictEqual(targets(command), want, command);
+assert.deepStrictEqual(mergeTargets({ tool_name: 'Read', tool_input: {} }), []);
+assert.deepStrictEqual(one({ tool_name: 'PowerShell', tool_input: { command: 'gh pr merge 3038 --merge' } }), { number: '3038', repo: '' }, 'PowerShell is guarded too');
+
+// CODEOWNERS (owner 2026-12-16): the last matching line wins, a line without an owner takes the file out again.
+const CO = '# risky files\n/db/migrations/ @Boss\n/src/auth/ @Boss @helper\n/src/auth/README.md\n/docs/* @Boss\n*.sql @Boss # queries\ndeploy/ @Boss\n/src/**/money.ts @Boss\nDockerfile @Boss\n';
+for (const [file, want] of [
+  ['db/migrations/1/up.txt', ['boss']], ['x/db/migrations/up.txt', []], ['src/auth/login.ts', ['boss', 'helper']], ['src/auth/README.md', []],
+  ['docs/a.md', ['boss']], ['docs/sub/a.md', []], ['a/b/q.sql', ['boss']], ['a/deploy/run.sh', ['boss']], ['src/money.ts', ['boss']],
+  ['src/a/b/money.ts', ['boss']], ['api/Dockerfile', ['boss']], ['api/Dockerfile.old', []], ['src/authx/login.ts', []], ['src/page.tsx', []],
+]) assert.deepStrictEqual(codeOwners(CO, file), want, file);
+assert.deepStrictEqual(codeOwners('* @Boss\n', 'any/where.ts'), ['boss']);
+assert.deepStrictEqual(codeOwners('', 'a.ts'), []);
+
+// The owner's approval of risky files in somebody else's PR.
+const rv = (login, state, oid = HEAD) => ({ author: { login }, state, commit: { oid } });
+const byDev = (...reviews) => ({ headRefOid: HEAD, reviews });
+const OLD = '52c5f1470000000000000000000000000000000a';
+assert.strictEqual(judgeOwner(byDev(), 'boss', []).ok, true, 'no risky file: no question');
+assert.strictEqual(judgeOwner(byDev(), 'boss', null).ok, false, 'an unknown file list is not a pass');
+assert.match(judgeOwner(byDev(), 'boss', ['db/a']).reason, /need the approval of boss \(db\/a\), and they have not approved it/);
+assert.strictEqual(judgeOwner(byDev(rv('Boss', 'APPROVED')), 'boss', ['db/a']).ok, true);
+assert.strictEqual(judgeOwner(byDev(rv('dev', 'APPROVED')), 'boss', ['db/a']).ok, false, 'another person cannot approve in their place');
+assert.strictEqual(judgeOwner(byDev(rv('Boss', 'APPROVED'), rv('Boss', 'COMMENTED')), 'boss', ['db/a']).ok, true, 'a later comment keeps the approval');
+assert.match(judgeOwner(byDev(rv('Boss', 'APPROVED'), rv('Boss', 'CHANGES_REQUESTED')), 'boss', ['db/a']).reason, /CHANGES_REQUESTED/);
+assert.strictEqual(judgeOwner(byDev(rv('Boss', 'DISMISSED')), 'boss', ['db/a']).ok, false);
+assert.strictEqual(judgeOwner(byDev(rv('Boss', 'APPROVED', OLD)), 'boss', ['db/a'], () => []).ok, true, 'only other files changed after the approval');
+assert.match(judgeOwner(byDev(rv('Boss', 'APPROVED', OLD)), 'boss', ['db/a'], () => ['db/a']).reason, /changed after it/);
+assert.strictEqual(judgeOwner(byDev(rv('Boss', 'APPROVED', OLD)), 'boss', ['db/a'], () => null).ok, false, 'git cannot compare: refused');
+
+// A merge into the production branch is a release.
+const mainPr = { number: 7, baseRefName: 'main' };
+const setupOf = (role) => ({ role, agent: true, log: '', prod: (r) => r === 'main' });
+assert.strictEqual(releaseRefusal({ number: 7, baseRefName: 'staging' }, setupOf('developer'), ''), '', 'the integration branch is not a release');
+assert.notStrictEqual(releaseRefusal(mainPr, setupOf('developer'), 'release 1.2 is approved'), '', 'a developer never releases, whatever the marker says');
+assert.notStrictEqual(releaseRefusal(mainPr, setupOf('owner'), ''), '', 'the owner is asked for their words');
+assert.strictEqual(releaseRefusal(mainPr, setupOf('owner'), 'release 1.2 is approved'), '');
 
 // sameOwnChange on a throwaway repository: a clean merge of the base adds nothing, a new commit does.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-guard-'));
@@ -196,6 +251,21 @@ try {
   assert.deepStrictEqual(addedFiles(repo, 'base', git('rev-parse', 'HEAD')), ['c.txt'], 'a new file of the PR is an added file');
   assert.strictEqual(addedFiles(repo, 'base', 'deadbeef00'), null, 'an unknown head gives null');
   assert.deepStrictEqual(nonTextSince(repo, 'base', merged, reviewed), null, 'the receipt commit must be an ancestor of the head');
+  // An approval does not cover what came later into an owned folder: a moved file, a name git quotes, a changed binary.
+  const owned = (f) => f.startsWith('owned/');
+  fs.mkdirSync(path.join(repo, 'owned'));
+  write('owned/pic.bin', Buffer.from([0, 1, 2]));
+  git('add', '-A'); git('commit', '-q', '-m', 'approved here');
+  const approved = git('rev-parse', 'HEAD');
+  const after = (msg) => { git('add', '-A'); git('commit', '-q', '-m', msg); return nonTextSince(repo, 'base', approved, git('rev-parse', 'HEAD'), owned); };
+  write('free.txt', 'free\n');
+  assert.deepStrictEqual(after('a free file'), [], 'a change outside the folder keeps the approval');
+  git('mv', 'b.txt', 'owned/b.txt');
+  assert.deepStrictEqual(after('move in'), ['owned/b.txt']);
+  write('owned/ø.md', 'x\n');
+  assert.deepStrictEqual(after('a name git quotes'), ['owned/b.txt', 'owned/ø.md']);
+  write('owned/pic.bin', Buffer.from([0, 1, 3]));
+  assert.ok(after('binary').includes('owned/pic.bin'), 'a changed binary file is seen');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -245,6 +315,40 @@ try {
   } finally {
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     fs.rmSync(d, { recursive: true, force: true });
+  }
+  // The owner's approval as a whole: CODEOWNERS comes from the base branch, the files from git, the skip only for the owner's computer.
+  const w = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-guard-owner-'));
+  try {
+    const bare = path.join(w, 'origin.git');
+    const repo = path.join(w, 'work');
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    execFileSync('git', ['init', '-q', repo]);
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=', ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), text); };
+    const commit = (n) => { git('add', '-A'); git('commit', '-q', '-m', 'x'); git('push', '-q', 'origin', 'HEAD:refs/pull/' + n + '/head'); return git('rev-parse', 'HEAD'); };
+    git('remote', 'add', 'origin', bare);
+    put('.github/CODEOWNERS', '/db/ @Boss\n');
+    put('db/a.sql', 'one\n');
+    commit(1);
+    git('push', '-q', 'origin', 'HEAD:refs/heads/staging');
+    put('src/a.ts', 'free\n');
+    const free = commit(1);
+    put('db/a.sql', 'two\n');
+    put('.github/CODEOWNERS', '# nothing is owned\n');
+    const risky = commit(2);
+    const ask = (number, headRefOid, login, role, reviews = []) => ownerIn(repo, { number, headRefOid, baseRefName: 'staging', url: 'https://github.com/boss/app/pull/' + number, author: { login }, reviews }, { role, ownerLogin: '' });
+    const ok = (sha) => [{ author: { login: 'Boss' }, state: 'APPROVED', commit: { oid: sha } }];
+    assert.strictEqual(ask(1, free, 'kim', 'developer').ok, true, 'no owned file');
+    assert.match(ask(2, risky, 'kim', 'developer').reason, /db\/a\.sql.*not approved/, 'the PR cannot free itself by changing CODEOWNERS');
+    assert.strictEqual(ask(2, risky, 'kim', 'owner').ok, false, 'the same question on the owner\'s computer');
+    assert.strictEqual(ask(2, risky, 'kim', 'developer', ok(risky)).ok, true);
+    assert.strictEqual(ask(2, risky, 'kim', 'developer', ok(free)).ok, false, 'approved before the risky change');
+    assert.strictEqual(ask(2, risky, 'boss', 'owner'), null, 'the owner merges their own PR from their own computer');
+    assert.match(ask(2, risky, 'boss', 'developer').reason, /own computer/);
+    assert.strictEqual(ask(1, free, 'boss', 'developer').ok, true);
+    assert.strictEqual(ask(99, risky, 'kim', 'developer', ok(risky)).ok, false, 'a fetch that fails is no pass');
+  } finally {
+    fs.rmSync(w, { recursive: true, force: true });
   }
   console.log('merge-guard selftest: ok');
 })().catch((err) => { console.error(err); process.exit(1); });

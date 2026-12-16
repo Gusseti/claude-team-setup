@@ -14,6 +14,7 @@
         "hooks": [
           { "type": "command", "command": "node \"$HOME/.claude/hooks/secret-print-guard.js\"" },
           { "type": "command", "command": "node \"$HOME/.claude/hooks/worktree-guard.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/role-guard.js\"" },
           { "type": "command", "command": "node \"$HOME/.claude/hooks/test-queue-wrap.js\"" },
           { "type": "command", "command": "node \"$HOME/.claude/hooks/merge-guard.js\"", "timeout": 60 }
         ]
@@ -22,7 +23,15 @@
         "matcher": "PowerShell",
         "hooks": [
           { "type": "command", "command": "node \"$HOME/.claude/hooks/secret-print-guard.js\"" },
-          { "type": "command", "command": "node \"$HOME/.claude/hooks/worktree-guard.js\"" }
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/worktree-guard.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/role-guard.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/merge-guard.js\"", "timeout": 60 }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/role-guard.js\"" }
         ]
       },
       {
@@ -34,7 +43,8 @@
       {
         "matcher": "mcp__t3-code__t3_thread_launch",
         "hooks": [
-          { "type": "command", "command": "node \"$HOME/.claude/hooks/batch-size-guard.js\"" }
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/batch-size-guard.js\"" },
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/role-guard.js\"" }
         ]
       }
     ],

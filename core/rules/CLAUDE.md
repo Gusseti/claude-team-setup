@@ -12,6 +12,8 @@ Use the `archify` skill only when the user asks for a diagram, a page or an arch
 # agent-team
 - Before you edit anything under `~/.claude`, read `~/.claude/TEAM-SETUP.md`: those files are installed copies of a repository, and a change belongs in that repository.
 - A global agent team lives in `~/.claude/agents/` (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, railway, sentry) with `/orchestrate` and `/team-review` commands. Index of where each rule lives: `~/.claude/AGENT-TEAM.md`.
+- **Owner and developers (owner 2026-12-16).** One person, the owner, releases and approves risky files. `TEAM_ROLE` in `~/.claude/gate/team-setup.env` says whose computer this is; unless it is `owner`, read `~/.claude/orchestrate/developer.md` before you work on an issue. Never write `OWNER_OK_MAIN` without the owner's own answer in this conversation, and never press Approve on a PR in their name unless they ask for that PR.
+- **Playbooks (owner 2026-12-16).** `~/.claude/playbooks/INDEX.md` holds four guides, opened only at their moment: before a new npm package goes into a `package.json` (every agent), before the owner is asked to approve a production release, when the owner asks for a security audit, and when a new person needs the code explained.
 
 # Working style (owner 2026-12-16: these lines replace the start texts of the caveman, ponytail and superpowers plugins)
 - **Words.** Answer first. No greeting, recap, filler or closer; say a thing once. Keep every not, never and only, and every number, path, command and error verbatim. "Caveman style" in these rules means this, with short words and fragments allowed. Anything saved or sent to a person is normal full prose.

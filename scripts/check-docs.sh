@@ -68,15 +68,15 @@ has '(learn B' core/commands/orchestrate.md "the learned rules keep their tags"
 has '(learn R' core/rules/CLAUDE.md "the learned rules keep their tags"
 ! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' core/commands core/orchestrate core/skills core/rules core/agents project-template \
   || fail "an instruction file names the setup thread, the weekly review or a learn row (prompt audit 2, NM1)"
-for f in reviews lanes ui tracker git-pr build check finish; do
+for f in reviews lanes ui tracker git-pr build check finish developer; do
   [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (an on-demand file of orchestrate.md)"
-  has "orchestrate/$f.md" core/commands/orchestrate.md "orchestrate.md points at its eight on-demand files"
+  has "orchestrate/$f.md" core/commands/orchestrate.md "orchestrate.md points at its nine on-demand files"
 done
 has 'timeout 270' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 hasnot 'at most 600000' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 has '(13) fixtures' core/rules/builder-self-check.md "the self-check list lives in builder-self-check.md"
 hasnot '(13) fixtures' core/commands/orchestrate.md "orchestrate.md no longer holds the self-check list"
-for d in plugins/*/ vendor/skills/*/; do
+for d in plugins/*/ vendor/skills/*/ vendor/playbooks/*/; do
   [ -d "$d" ] || continue
   grep -qF "\`${d%/}/\`" THIRD-PARTY-NOTICES.md || fail "THIRD-PARTY-NOTICES.md has no row for ${d%/}"
 done

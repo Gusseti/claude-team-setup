@@ -12,13 +12,14 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
-| `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment) |
+| `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment; `role-guard.js` keeps a release in the owner's hands) |
 | `core/rules/` | `~/.claude/CLAUDE.team.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
 | `learning/` | not installed | a closed record: the proposals of the learn step, which was retired on 2026-12-12 (see "Learning" below) |
 | `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
 | `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `graphify` (the skill only), `code-review-and-quality`, `archify`. Installed like the core skills; a target that is a link is skipped |
+| `vendor/playbooks/`, `core/playbooks/INDEX.md` | `~/.claude/playbooks/` | unmodified copies of four third-party guides (security audit, codebase onboarding, npm package check, pre-release review) and our index that says when to open one and which house rules win. Not skills: no session loads them by itself |
 | `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
@@ -53,6 +54,8 @@ The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `s
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
 
 **A second Claude account on the same computer:** put its config folder in the machine key `TEAM_SECOND_HOMES` (for example `"$HOME/.claude-2"`). Every install and every drift check then covers it too: agents, commands, skills, rules and settings. Hook and gate scripts are not copied; both accounts run the ones in `~/.claude`.
+
+**More people on one project:** [docs/DEVELOPERS.md](docs/DEVELOPERS.md) says how a developer joins, who releases, and which guards are a real lock.
 
 **Drift check** (for a loop or a scheduled task): `bash install.sh --check` prints one line per file that is new or differs from this repo, then `N file(s) differ`, and exits 1 when N is not 0. It prints nothing else, writes nothing and needs no queue slot.
 
@@ -128,6 +131,9 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_RDB_LANES` | machine, else project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
 | `TEAM_SETUP_REPO` | machine | checkout of this repository: the Master runs its `install.sh --check` on every tick to see whether the installed copies still match it | none: that drift check is skipped |
+| `TEAM_ROLE` | machine | `owner` or `developer`: who may release to production (`hooks/role-guard.js`, `docs/DEVELOPERS.md`) | `developer` |
+| `TEAM_OWNER_LOGIN` | machine | GitHub login of the owner, whose approval `hooks/merge-guard.js` asks for on another person's PR that changes their CODEOWNERS files | the owner part of the repository name |
+| `TEAM_CLAIM_LABEL_OWN` | machine | this person's own claim label; wins over `TEAM_CLAIM_LABEL` | none (the project's label) |
 | `TEAM_MASTER_THREAD` | machine | id of the Master thread, the one place to change it at a restart: scheduled tasks read it at run time and the batch template takes its report address from it (no script reads it) | none: the Master falls back to `currentThreadId` of `t3_thread_list` |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 

@@ -62,7 +62,9 @@ export function teamConfig(cwd = process.cwd()) {
   const project = projFile ? parse(projFile, validProject) : {};
   // The project file is checked in to a branch: it beats the machine file only for PROJECT_FIRST keys, fills in FILL_IN keys
   // when the machine file and the environment have none, and is ignored for every other key (same rule as config.sh).
-  const raw = k => (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
+  // TEAM_CLAIM_LABEL_OWN is this person's own claim label and wins over the project's (same as config.sh).
+  const own = machine.TEAM_CLAIM_LABEL_OWN ?? process.env.TEAM_CLAIM_LABEL_OWN;
+  const raw = k => (k === 'TEAM_CLAIM_LABEL' && own ? own : undefined) ?? (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
   const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
   const team = function team(key, fallback = '') {
     if (key === 'TEAM_REPO') return repo || fallback;

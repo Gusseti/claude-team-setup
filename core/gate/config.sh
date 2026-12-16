@@ -58,6 +58,8 @@ fi
 : "${TEAM_REPO:=$_ts_main}" "${TEAM_GH_REPO:=}" "${TEAM_GATE_WORKTREE:=}" "${TEAM_SHARED_INSTALL_WORKTREE:=}" "${TEAM_NITS_ISSUE:=}" "${TEAM_PARKED_ISSUE:=}"
 : "${TEAM_RDB_LANES:=}" "${TEAM_RDB_START_DB:=}" "${TEAM_RDB_START_REDIS:=}" "${TEAM_JT_FIND_HINT:=}"
 : "${TEAM_INTEGRATION_BRANCH:=staging}" "${TEAM_CLAIM_LABEL:=}" "${TEAM_CLAIM_LABEL_CLOUD:=}" "${TEAM_RDB_DB_NAME:=app_test}" "${TEAM_SETUP_REPO:=}"
+# This person's own claim label (machine file) wins, when several people work on the same issues (owner 2026-12-16).
+if [ -n "${TEAM_CLAIM_LABEL_OWN:-}" ]; then TEAM_CLAIM_LABEL="$TEAM_CLAIM_LABEL_OWN"; fi
 : "${TEAM_WORKTREES_DIR:=${TEAM_REPO:+$TEAM_REPO/.claude/worktrees}}"
 : "${TEAM_REPORTS_DIR:=${TEAM_REPO:+$TEAM_REPO/.claude/reports}}"
 if [ -z "${TEAM_TMP_DIR:-}" ]; then
