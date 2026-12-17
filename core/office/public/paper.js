@@ -32,7 +32,7 @@ export function buildPaper(day, t) {
     if (e.start <= t) consider(e.title || 'a task', nameOf(e.id), Math.min(e.end ?? t, t) - e.start);
   }
   for (const d of day.depts || []) {
-    for (const r of d.runs || []) if (r[0] <= t) consider(d.title || 'a task', nameOf(d.id), Math.min(r[1] ?? t, t) - r[0]);
+    for (const r of d.runs || []) if (r[0] <= t) consider(d.work || d.title || 'a task', nameOf(d.id), Math.min(r[1] ?? t, t) - r[0]);
   }
 
   let fight = null;
@@ -69,10 +69,10 @@ export function buildPaper(day, t) {
   let headline;
   if (!depts.length) headline = 'The office is still empty';
   else if (totals.merged > 0) {
-    headline = fill(choose(['{dept} lands {n} merged pull {requests}', 'Busy desks: {total} pull {total_requests} merged today', '{dept} leads the day with {n} merged'], 1), {
-      dept: lead.name, n: lead.merged, requests: plural(lead.merged, 'request', 'requests'), total: totals.merged, total_requests: plural(totals.merged, 'request', 'requests'),
+    headline = fill(choose(['{n} finished {jobs} from {dept}', 'Busy desks: {total} {total_jobs} finished today', '{dept} on top with {n} finished'], 1), {
+      dept: lead.name, n: lead.merged, jobs: plural(lead.merged, 'job', 'jobs'), total: totals.merged, total_jobs: plural(totals.merged, 'job', 'jobs'),
     });
-  } else headline = choose(['A quiet day at the office', 'Nothing merged yet, the desks are humming', 'Deep breath: no merges so far'], 2);
+  } else headline = choose(['A quiet day at the office', 'Nothing finished yet, the desks are humming', 'Deep breath: nothing delivered so far'], 2);
 
   // ---- stories (three of the four, chosen the same way every time for the same day) ----
   const all = [];
@@ -123,11 +123,11 @@ export function buildPaper(day, t) {
   const weather = !allSteps
     ? 'Weather: clear skies, nobody has touched anything yet.'
     : rate < 0.05
-      ? 'Weather: sunny with not a cloud in the test queue.'
+      ? 'Weather: sunny with not a cloud in sight.'
       : rate < 0.12
         ? 'Weather: mostly sunny, a few small clouds over the red lamps.'
         : rate < 0.25
-          ? 'Weather: cloudy, with a good chance of failed tests after lunch.'
+          ? 'Weather: cloudy, with a good chance of red lamps after lunch.'
           : 'Weather: stormy. Bring an umbrella and a lot of patience.';
 
   return {
@@ -136,8 +136,8 @@ export function buildPaper(day, t) {
     headline,
     stories,
     numbers: [
-      ['Pull requests merged', String(totals.merged)],
-      ['Tasks finished', String(totals.done)],
+      ['Jobs finished', String(totals.merged)],
+      ['Helper tasks done', String(totals.done)],
       ['Helpers called in', String(totals.helpers)],
       ['Tokens used', fmtCount(totals.tokens)],
       ['Steps that went wrong', String(failedSteps)],

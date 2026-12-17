@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openDb, createReader, createLive, loadSettings, shortTitle, dayRange, localDay } from '../reader.mjs';
+import { openDb, createReader, createLive, loadSettings, batchNumber, dayRange, localDay } from '../reader.mjs';
 
 const P = 'orchestration_v2_projection_';
 const DAY = '2026-03-10';
@@ -102,7 +102,10 @@ test('departments, helpers, CEO, waits, tokens and pull requests of one day', ()
   assert.equal(byId.ceo.kind, 'ceo');
   assert.equal(byId.dept.kind, 'dept');
   assert.equal(byId.dept.num, 'B101');
-  assert.equal(byId.dept.name, 'Fix the stock count');
+  assert.equal(byId.dept.name, 'The Stock Room'); // named after the subject of its title
+  assert.equal(byId.dept.work, 'Fix the stock count');
+  assert.equal(byId.ceo.name, 'Front office');
+  assert.equal(new Set(d.depts.map((x) => x.name)).size, 3); // no two teams share a name
   assert.equal(byId.dept.model, 'model-x');
   assert.deepEqual(d.projects, [{ id: 'proj1', title: 'Shop' }]);
   // the PR is credited to the department, not the CEO; the open one is not "that day" work unless linked that day
@@ -139,21 +142,20 @@ test('steps: kinds, masking, ok flags, day window, open steps', () => {
   const { reader } = setup();
   const d = reader.readDay(DAY);
   const steps = d.steps.dept;
-  assert.deepEqual(steps.map((s) => s[2]), ['owner', 'run', 'run', 'edit', 'say', 'run']); // checkpoint and yesterday are left out
-  assert.equal(steps[0][3], 'Please fix the count');
+  assert.deepEqual(steps.map((s) => s[2]), ['owner', 'run', 'test', 'edit', 'say', 'run']); // checkpoint and yesterday are left out
+  assert.equal(steps[0][3], 'The boss says: "Please fix the count"');
   assert.ok(!JSON.stringify(d).includes(SECRET), 'a secret reached the answer'); // masked in the command, and the output is not shown
   assert.ok(!JSON.stringify(d).includes('secret output'));
-  assert.equal(steps[1][3], 'deploy --password *** now');
   assert.equal(steps[2][4], false); // npm test failed
-  assert.equal(steps[2][3], 'npm test'); // the leading cd is left out
   assert.equal(steps[1][4], true);
-  assert.equal(steps[3][3], 'src/count.ts');
+  assert.equal(steps[4][3], 'Done with the change.'); // a plain sentence stays as it is
+  for (const s of steps) assert.doesNotMatch(s[3], /npm|deploy|password|\.ts|[\\/]/); // no command and no path reaches the page
   assert.equal(steps[5][1], null); // the build still runs
   assert.deepEqual(new Set(steps.map((s) => s[5])).size, steps.length); // keys are unique
   // the helper's first message is its task
   assert.deepEqual(d.steps.kid ?? d.steps.sub1, d.steps.sub1);
   assert.equal(d.steps.sub1[0][2], 'say');
-  assert.match(d.steps.sub1[0][3], /^Task: Review the fix/);
+  assert.doesNotMatch(d.steps.sub1[0][3], /Review the fix/);
 });
 
 test('days lists only days with work, newest first', () => {
@@ -214,10 +216,16 @@ test('settings: defaults, a good file, a bad file gives a warning and the defaul
   assert.match(loadSettings(dir).warning, /port/);
 });
 
-test('shortTitle: number and short name', () => {
-  assert.deepEqual(shortTitle('Batch B937 C: #4733 Some text'), { num: 'B937', name: 'Some text' });
-  assert.deepEqual(shortTitle('Batch B937: #1, #2 Fix it'), { num: 'B937', name: 'Fix it' });
-  assert.equal(shortTitle('Something else').num, '');
-  assert.ok(shortTitle('x'.repeat(100)).name.length <= 28);
-  assert.ok(!shortTitle('Batch B1234 A: password=hunter2hunter2 now').name.includes('hunter2'));
+test('batchNumber: only a batch title has one', () => {
+  assert.equal(batchNumber('Batch B937 C: #4733 Some text'), 'B937');
+  assert.equal(batchNumber('Batch B937: #1, #2 Fix it'), 'B937');
+  assert.equal(batchNumber('Something else'), '');
+});
+
+test('a name of your own in office.json wins, and no other team gets it', () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.home, 'office.json'), JSON.stringify({ names: { 'B102': 'The Stock Room' } }));
+  const d = createReader({ db: f.db, settings: loadSettings(f.home), homes: [f.home], now: () => NOW }).readDay(DAY);
+  assert.equal(d.depts.find((x) => x.id === 'stale').name, 'The Stock Room');
+  assert.notEqual(d.depts.find((x) => x.id === 'dept').name, 'The Stock Room');
 });

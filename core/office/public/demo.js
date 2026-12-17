@@ -20,22 +20,23 @@ function seeded(seed) {
 }
 
 const DEPTS = [
-  { name: 'Storefront', project: 'p1', model: 'claude-opus-4-7', tasks: ['Fix the rounding of the cart total', 'Add a gift note to the checkout', 'Make the product page load faster'] },
-  { name: 'Mobile app', project: 'p2', model: 'claude-opus-4-7', tasks: ['Remember the last screen after a restart', 'Show a friendly message when offline', 'Tidy the settings screen'] },
-  { name: 'Data pipeline', project: 'p3', model: 'claude-sonnet-4-6', tasks: ['Move the nightly report to the new format', 'Skip rows with empty dates', 'Add a check for duplicate orders'] },
-  { name: 'Search', project: 'p1', model: 'claude-sonnet-4-6', tasks: ['Find products by their old names', 'Rank sold-out items lower', 'Fix the typo suggestions'] },
-  { name: 'Billing', project: 'p4', model: 'claude-opus-4-7', tasks: ['Send receipts in the right language', 'Round tax the same way everywhere', 'Add a retry for failed payments'] },
-  { name: 'Help desk', project: 'p5', model: 'claude-haiku-4-5', tasks: ['Answer common questions from the notes', 'Write the weekly summary', 'Update the help pages'] },
+  { name: 'The Shop Front', project: 'p1', model: 'claude-opus-4-7', tasks: ['Fix the rounding of the cart total', 'Add a gift note to the checkout', 'Make the product page load faster'] },
+  { name: 'The App Team', project: 'p2', model: 'claude-opus-4-7', tasks: ['Remember the last screen after a restart', 'Show a friendly message when offline', 'Tidy the settings screen'] },
+  { name: 'The Data Movers', project: 'p3', model: 'claude-sonnet-4-6', tasks: ['Move the nightly report to the new format', 'Skip rows with empty dates', 'Add a check for duplicate orders'] },
+  { name: 'The Search Party', project: 'p1', model: 'claude-sonnet-4-6', tasks: ['Find products by their old names', 'Rank sold-out items lower', 'Fix the typo suggestions'] },
+  { name: 'The Money Counters', project: 'p4', model: 'claude-opus-4-7', tasks: ['Send receipts in the right language', 'Round tax the same way everywhere', 'Add a retry for failed payments'] },
+  { name: 'Customer Care', project: 'p5', model: 'claude-haiku-4-5', tasks: ['Answer common questions from the notes', 'Write the weekly summary', 'Update the help pages'] },
 ];
 const ROLES = ['builder', 'builder', 'frontend', 'backend', 'tester', 'reviewer', 'explorer', 'checker', 'writer', 'helper', 'migration'];
 const MODELS = ['claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5'];
-const SAY = ['Looking at how this part works.', 'That worked, moving on to the next piece.', 'I will add a small test for this.', 'Checking the notes before I change anything.', 'The result looks right now.', 'Let me try a simpler way.', 'Writing down what I found.'];
-const THINK = ['Which file owns this behaviour?', 'The fix may be smaller than I thought.', 'This needs a test first.', 'Is the old value still used anywhere?'];
-const EDIT = ['Changed src/cart/total.js', 'Added tests/cart/total.test.js', 'Updated docs/notes.md', 'Changed src/search/rank.js', 'Changed src/app/settings.js', 'Added src/billing/retry.js'];
-const RUN = ['git status', 'npm run lint', 'grep -rn "total" src', 'node scripts/build.js', 'ls src', 'git diff --stat', 'npm test'];
-const TEST = ['bash jt.sh tests/cart', 'npx jest tests/search', 'npm test', 'bash heavy.sh npm run build', 'pytest tests/pipeline'];
-const TOOL = ['Read src/cart/total.js', 'Searched for "round"', 'Listed the folder src/app'];
-const WEB = ['Looked up how rounding works', 'Read the library notes'];
+const SAY = ['Looking at how this part works.', 'That worked, moving on to the next piece.', 'Checking my notes before I change anything.', 'The result looks right now.', 'Let me try a simpler way.', 'Writing down what I found.'];
+const THINK = ['Hmm, let me think...', 'This may be easier than I thought.', 'What would the customer want here?', 'What am I missing?'];
+const EDIT = ['Giving the cart some love.', 'Polishing the search page.', 'Tightening a few screws. Then coffee.', 'Working on the receipts.', 'Writing this down so nobody forgets.'];
+const RUN = ['Looking for clues.', 'Saving my work. Better safe than sorry.', 'Who moved my things? Oh, that was me.', 'Putting all the pieces together.', 'Now where did I put that?'];
+const TEST = ['Testing the cart. Fingers crossed!', 'Test time! Nobody breathe.', 'Trying hard to break it, on purpose.'];
+const TEST_BAD = ['Ouch, that one broke. Back to the desk!', 'Red lights! Let me see what went wrong.'];
+const TOOL = ['Reading the small print.', 'Opening my toolbox.', 'Clicking through the app like a customer.'];
+const WEB = ['Looking something up online.', 'Just a quick search. No cat videos.'];
 const PR_TITLES = ['Fix the total', 'Add the new field', 'Tidy up the screen', 'Speed up the page', 'Handle empty rows', 'Retry failed payments', 'Update the help text', 'Rank results better'];
 
 export function demoInfo() {
@@ -66,15 +67,15 @@ export function demoDay() {
       let ok = true;
       let len = between(8, 50) * 1000;
       if (streak && i === 6) failsLeft = 4;
-      if (slow && i === 4) { kind = 'run'; text = 'bash jt.sh tests/slow'; len = between(150, 220) * 1000; ok = rnd() > 0.3; }
-      else if (failsLeft > 0) { kind = 'run'; text = pick(TEST); ok = false; failsLeft--; }
-      else if (kind === 'run') { const test = rnd() < 0.3; text = test ? pick(TEST) : pick(RUN); ok = rnd() > (test ? 0.25 : 0.06); }
+      if (slow && i === 4) { kind = 'test'; text = 'Giving it all a good, long shake.'; len = between(150, 220) * 1000; ok = rnd() > 0.3; }
+      else if (failsLeft > 0) { kind = 'test'; text = pick(TEST_BAD); ok = false; failsLeft--; }
+      else if (kind === 'run') { if (rnd() < 0.3) kind = 'test'; ok = rnd() > (kind === 'test' ? 0.25 : 0.06); text = pick(kind === 'run' ? RUN : ok ? TEST : TEST_BAD); }
       else if (kind === 'edit') text = pick(EDIT);
       else if (kind === 'tool') text = pick(TOOL);
       else if (kind === 'web') text = pick(WEB);
       else if (kind === 'say') text = pick(SAY);
       else if (kind === 'think') text = pick(THINK);
-      else { text = 'The command stopped with an error'; ok = false; }
+      else { text = 'Oops! Let me try that again.'; ok = false; }
       const end = Math.min(b, t + len);
       out.push([Math.round(t), Math.round(end), kind, text, ok, id + ':' + i++]);
       t = end + between(2, manager ? 90 : 40) * 1000;

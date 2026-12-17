@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { oneLine } from './mask.mjs';
+import { mask, oneLine } from './mask.mjs';
+import { friendlyStep, helperTask, plainTitle, teamName } from './friendly.mjs';
 
 const P = 'orchestration_v2_projection_';
 const STALE_MS = 10 * 60 * 1000; // a running row with no sign of life for this long is not running
@@ -86,14 +87,9 @@ export const validDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && localDay(dayRang
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (s) => { const t = s ? Date.parse(s) : NaN; return Number.isNaN(t) ? null : t; };
 
-// "Batch B937 C: #4733 Some text" -> {num:'B937', name:'Some text'}; other titles -> {num:'', name: shortened title}
-export function shortTitle(title) {
-  const t = oneLine(title, 120);
-  const cut = (s) => (s.length > 28 ? s.slice(0, 27).replace(/\s+\S*$/, '') + '…' : s);
-  const m = /^(?:Batch\s+)?([A-Z]{1,3}\d{2,5})\b[^:]{0,12}(?::\s*(.*))?$/.exec(t);
-  if (!m) return { num: '', name: cut(t) };
-  const name = (m[2] || '').replace(/^(?:#\d+[\s,]*)+/, '').trim();
-  return { num: m[1], name: cut(name || m[1]) };
+// "Batch B937 C: #4733 Some text" -> "B937"; other titles -> ""
+export function batchNumber(title) {
+  return /^(?:Batch\s+)?([A-Z]{1,3}\d{2,5})\b[^:]{0,12}(?::|$)/.exec(oneLine(title, 120))?.[1] ?? '';
 }
 
 // ---------- roles of helpers ----------
@@ -148,42 +144,31 @@ function createRoleIndex(homes) {
 // ---------- step rows ----------
 
 const STEP_TYPES = ['assistant_message', 'reasoning', 'user_message', 'command_execution', 'file_change', 'dynamic_tool', 'subagent', 'notification', 'web_search', 'user_input_request', 'approval_request', 'secret_request', 'error'];
-const KIND_OF_TYPE = { assistant_message: 'say', reasoning: 'think', command_execution: 'run', file_change: 'edit', dynamic_tool: 'tool', subagent: 'tool', notification: 'tool', web_search: 'web', user_input_request: 'ask', approval_request: 'ask', secret_request: 'ask', error: 'err', user_message: 'owner' };
 const J = (p) => `json_extract(payload_json,'$.${p}')`;
-// Text is cut to 600 characters in SQL; oneLine masks that part and then cuts to 160.
+// Text is cut to 600 characters in SQL and masked; friendlyStep turns it into a plain sentence.
 const STEP_SELECT = `select ordinal, type, status, updated_at,
   ${J('startedAt')} st, ${J('completedAt')} ct,
   substr(case
     when type in ('assistant_message','reasoning','user_message') then ${J('text')}
     when type = 'command_execution' then coalesce(${J('input')}, ${J('title')})
     when type = 'file_change' then ${J('fileName')}
-    when type = 'dynamic_tool' then ${J('toolName')}
+    when type = 'dynamic_tool' then ${J('title')}
     when type = 'notification' then ${J('summary')}
     when type = 'subagent' then ${J('title')}
-    when type = 'web_search' then coalesce(${J('query')}, ${J('title')})
-    else coalesce(${J('title')}, ${J('message')}, ${J('question')}, ${J('summary')}) end, 1, 600) txt,
-  case when type = 'dynamic_tool' then substr(${J('title')}, 1, 200) end ttl,
+    when type = 'user_input_request' then ${J('questions[0].question')} end, 1, 600) txt,
+  case when type = 'dynamic_tool' then substr(${J('toolName')}, 1, 200) end tool,
   case when type = 'command_execution' then ${J('exitCode')} end exit_code,
   case when type = 'user_message' then ${J('createdBy')} end made_by
   from ${P}turn_items where thread_id = ? and type in (${STEP_TYPES.map((t) => `'${t}'`).join(',')})`;
 
-function stepOf(r, isEmp) {
-  let kind = KIND_OF_TYPE[r.type];
-  let text = r.txt == null ? '' : String(r.txt);
-  if (r.type === 'user_message' && r.made_by !== 'user') {
-    kind = isEmp ? 'say' : 'tool'; // a helper gets its task from the manager
-    text = (isEmp ? 'Task: ' : 'Message: ') + text;
-  } else if (r.type === 'file_change') text = text.split(/[\\/]/).slice(-2).join('/');
-  else if (r.type === 'dynamic_tool' && r.ttl && r.ttl !== text) text = `${text} ${r.ttl}`;
-  else if (r.type === 'subagent') text = 'Delegates: ' + text;
-  // the folder says nothing in a small bubble; the command after it does
-  else if (kind === 'run') text = text.replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|[^\s;&]+)\s*(?:&&|;|\n)\s*/, '');
-  if (kind === 'say' && !text) return null;
+function stepOf(r, isEmp, actor) {
   const start = ms(r.st) ?? ms(r.updated_at);
   const open = ['running', 'pending', 'waiting'].includes(r.status);
   const end = ms(r.ct) ?? (open ? null : ms(r.updated_at));
   const ok = r.status !== 'failed' && r.type !== 'error' && (r.exit_code == null || Number(r.exit_code) === 0);
-  return [start, end, kind, oneLine(text), ok, String(r.ordinal)];
+  const key = String(r.ordinal);
+  const said = friendlyStep({ type: r.type, text: mask(r.txt ?? ''), tool: r.tool, ok, helper: isEmp, fromUser: r.made_by === 'user' }, [actor, key]);
+  return said && [start, end, said[0], oneLine(said[1]), ok, key];
 }
 
 // ---------- the reader ----------
@@ -303,9 +288,11 @@ export function createReader({ db, settings, homes, now = Date.now }) {
           else if (alive(life2)) e = null;
           else { e = Math.max(s, life2); status = 'interrupted'; }
         }
+        const role = roles.roleOf(info.nid, info.title, info.prompt);
         myEmps.push({
-          row: { id: r.subagent_id, dept: id, title: info.title, role: roles.roleOf(info.nid, info.title, info.prompt), model: info.model, start: Math.max(s, from), end: e === null ? null : Math.min(e, to), status },
+          row: { id: r.subagent_id, dept: id, title: helperTask(info.title, role), role, model: info.model, start: Math.max(s, from), end: e === null ? null : Math.min(e, to), status },
           child: r.child_thread_id,
+          hint: plainTitle(info.title),
         });
       }
 
@@ -313,11 +300,10 @@ export function createReader({ db, settings, homes, now = Date.now }) {
       const open = runs.some((r) => r[1] === null) || myEmps.some((x) => x.row.end === null);
       const starts = [...runs.map((r) => r[0]), ...myEmps.map((x) => x.row.start)];
       const ends = [...runs.map((r) => r[1] ?? 0), ...myEmps.map((x) => x.row.end ?? 0)];
-      const { num, name } = shortTitle(th.title);
       const override = settings.names.find(([re]) => re.test(th.title ?? ''));
       projectIds.add(th.project_id);
       const dept = {
-        id, title: oneLine(th.title, 100), num, name: override ? override[1] : name, kind: 'dept', project: th.project_id,
+        id, title: oneLine(th.title, 100), num: batchNumber(th.title), name: '', work: '', ownName: override ? override[1] : '', hints: myEmps.map((x) => x.hint).filter(Boolean).slice(0, 5), kind: 'dept', project: th.project_id,
         model: th.model || '', start: Math.min(...starts), end: open ? null : Math.min(Math.max(...ends), to),
         runs, waits: [], prs: [], tokens: [],
       };
@@ -342,7 +328,7 @@ export function createReader({ db, settings, homes, now = Date.now }) {
           : all(`${STEP_SELECT} and ordinal >= ? order by ordinal`, a.thread, fromOrd);
         const list = [];
         for (const r of rows) {
-          const step = stepOf(r, a.emp);
+          const step = stepOf(r, a.emp, a.id);
           if (!step) continue;
           if (step[0] < from || step[0] >= to) continue;
           if (step[1] === null && (!a.open || t - (ms(r.updated_at) ?? 0) > STEP_STALE_MS)) step[1] = Math.max(step[0], a.end ?? ms(r.updated_at) ?? step[0]);
@@ -409,6 +395,21 @@ export function finishDepts(depts, settings) {
   const seen = new Set();
   for (const d of [...depts].sort((a, b) => (a.kind === 'ceo') - (b.kind === 'ceo'))) {
     d.prs = d.prs.filter((p) => !seen.has(p.url || p.number) && seen.add(p.url || p.number)); // the url holds repository and number
+  }
+  nameDepts(depts, settings);
+}
+
+// A team is named after its work: the thread title, else its pull requests, else what its helpers do.
+// No two teams of a day share a name; the team that opened first keeps it.
+function nameDepts(depts, settings) {
+  const taken = new Set(depts.map((d) => d.ownName).filter(Boolean));
+  for (const d of [...depts].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1))) {
+    const words = plainTitle(d.title);
+    const prs = d.prs.map((p) => plainTitle(p.title)).filter(Boolean);
+    const lead = settings.ceoPattern.test(d.title); // an earlier main thread of the day says nothing about a subject
+    d.work = lead ? 'Keeping an eye on everyone' : words || prs[0] || d.hints[0] || 'A bit of everything';
+    d.name = d.ownName || (d.kind === 'ceo' ? 'Front office' : teamName(lead ? [] : [words, ...prs, ...d.hints], d.id, taken));
+    taken.add(d.name);
   }
 }
 

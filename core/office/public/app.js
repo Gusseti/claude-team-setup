@@ -33,8 +33,7 @@ const ROLE_WORDS = {
   ceo: ['Head of the office', 'Sits in the front office and takes the big questions.'],
 };
 const roleWord = (r) => (ROLE_WORDS[r] ? ROLE_WORDS[r][0] : 'Helper');
-const KIND_WORDS = { say: 'Saying', think: 'Thinking', run: 'Running a command', edit: 'Editing a file', tool: 'Using a tool', web: 'Looking something up', ask: 'Asking a question', err: 'Hit an error', owner: 'Reading your message' };
-const MOOD_WORDS = { sweat: 'Stressed', sleep: 'Sleepy', coffee: 'Waiting for tests' };
+const MOOD_WORDS = { sweat: 'Stressed', sleep: 'Sleepy', coffee: 'On a coffee break' };
 const STATE_WORDS = { working: 'Working', waiting: 'Waiting for your answer', idle: 'Resting between runs', closing: 'Wrapping up' };
 const END_WORDS = { completed: 'Finished', failed: 'Stopped with a problem', cancelled: 'Cancelled', interrupted: 'Interrupted' };
 
@@ -386,10 +385,13 @@ function personFor(id) {
   return { id, kind: mgr ? (info.row.kind === 'ceo' ? 'ceo' : 'manager') : 'employee', role: mgr ? 'manager' : info.row.role, mood: 'ok', hand: false, name: nameOf(id), model: info.row.model };
 }
 
+// the work of a team in plain words, with the batch number to find the thread again
+const workOf = (dept) => (dept.work || dept.title || '-') + (dept.num ? ' (' + dept.num + ')' : '');
+
 function doingOf(p) {
   if (p.leaving) return 'Finished, handing over the notes';
   if (p.hand) return 'Waiting for your answer';
-  if (p.act) return (KIND_WORDS[p.act.kind] || 'Working') + ': ' + p.act.text;
+  if (p.act) return p.act.text;
   return p.kind === 'employee' ? 'Thinking it over' : 'Between steps';
 }
 
@@ -478,15 +480,15 @@ function buildHelp() {
         el('li', { text: 'Hand up: needs an answer from you before it can go on. The tab title shows (!) while this happens.' }),
         el('li', { text: 'Stressed: three or more of the last eight steps went wrong.' }),
         el('li', { text: 'Sleepy: one step has taken over ten minutes, or the team lead has had nothing to do for five.' }),
-        el('li', { text: 'Coffee break: waiting for a long test run or the queue to finish (over a minute and a half).' }))),
+        el('li', { text: 'Coffee break: waiting for a long check to finish (over a minute and a half).' }))),
       el('section', {}, el('h3', { text: 'What happens in the rooms' }), el('ul', { class: 'keys' },
         el('li', { text: 'A team lead hands a paper to a new helper: a helper has started a task.' }),
         el('li', { text: 'A helper carries a paper back and leaves: the task is done.' }),
-        el('li', { text: 'Confetti: a pull request was merged.' }),
-        el('li', { text: 'A red lamp: a test run failed, for about a minute.' }),
+        el('li', { text: 'Confetti: a piece of work is finished and delivered.' }),
+        el('li', { text: 'A red lamp: a check found a problem. It stays on for about a minute.' }),
         el('li', { text: 'A room closes ten minutes after its last activity.' }))),
       el('section', {}, el('h3', { text: 'The time bar' }), el('ul', { class: 'keys' },
-        el('li', { text: 'Green marks: pull requests merged. Red marks: failed tests. Amber marks: questions waiting for you.' }),
+        el('li', { text: 'Green marks: finished work. Red marks: a check found a problem. Amber marks: questions waiting for you.' }),
         el('li', { text: 'The light hills show how busy the office was.' }),
         el('li', { text: 'Live follows the real time. Drag the bar, or pick a day, to watch a replay.' }))),
       el('section', {}, el('h3', { text: 'Keys' }), el('ul', { class: 'keys' },
@@ -512,11 +514,11 @@ function buildDetails() {
   const nodes = [];
 
   const link = (text, id2, m) => el('button', { type: 'button', 'data-key': (m === 'dept' ? 'room:' : '') + id2, text, onclick: () => openDetails(id2, m, { focusWorld: true }) });
-  const prList = () => el('section', {}, el('h3', { text: 'Pull requests' }),
+  const prList = () => el('section', {}, el('h3', { text: 'Finished and on the way' }),
     prs.length
       ? el('ul', { class: 'prs' }, prs.map((p) => el('li', {},
         (p.url || '').startsWith('https://') ? el('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer', text: '#' + p.number + ' ' + p.title }) : '#' + p.number + ' ' + p.title,
-        ' - ' + { merged: 'merged', open: 'open', closed: 'closed' }[p.state])))
+        ' - ' + { merged: 'delivered', open: 'on the way', closed: 'dropped' }[p.state])))
       : el('p', { class: 'muted', text: 'None yet.' }));
 
   if (mode === 'dept') {
@@ -530,10 +532,10 @@ function buildDetails() {
       el('div', { class: 'who-head' }, portrait(mgr, 88), el('div', {}, el('h3', { text: dept.kind === 'ceo' ? 'Front office' : roomLabel(dept) }), el('span', { class: 'muted', text: STATE_WORDS[room?.state] || 'Not in the office right now' }))),
       el('dl', { class: 'facts' },
         el('dt', { text: 'Team lead' }), el('dd', {}, link(mgr.name, dept.id, 'person')),
-        el('dt', { text: 'Task' }), el('dd', { text: dept.title || '-' }),
+        el('dt', { text: 'Task' }), el('dd', { text: workOf(dept) }),
         el('dt', { text: 'Project' }), el('dd', { text: room?.project || dept.project || '-' }),
         el('dt', { text: 'Helpers today' }), el('dd', { text: String(helpers.length) }),
-        el('dt', { text: 'Merged' }), el('dd', { text: String(stats?.merged ?? 0) }),
+        el('dt', { text: 'Delivered' }), el('dd', { text: String(stats?.merged ?? 0) }),
         el('dt', { text: 'Tokens' }), el('dd', { text: fmtCount(stats?.tokens ?? 0) })),
       prList(),
       el('section', {}, el('h3', { text: 'Steps per hour' }),
@@ -565,14 +567,14 @@ function buildDetails() {
     el('div', { class: 'who-head' }, portrait(person, 88), el('div', {}, el('h3', { text: person.name }), el('span', { class: 'muted', text: roleWord(person.role) + ' - ' + modelWords(row.model) }))),
     el('dl', { class: 'facts' },
       el('dt', { text: 'Department' }), el('dd', {}, link(dept.kind === 'ceo' ? 'Front office' : roomLabel(dept), dept.id, 'dept')),
-      el('dt', { text: 'Task' }), el('dd', { text: row.title || '-' }),
+      el('dt', { text: 'Task' }), el('dd', { text: isEmp ? row.title || '-' : workOf(dept) }),
       el('dt', { text: 'Started' }), el('dd', { text: fmtClock(start) }),
       el('dt', { text: 'Time used' }), el('dd', { text: fmtDuration(used) }),
       el('dt', { text: 'Status' }), el('dd', { text: status + (MOOD_WORDS[person.mood] ? ' (' + MOOD_WORDS[person.mood].toLowerCase() + ')' : '') })),
     el('section', {}, el('h3', { text: 'Last steps' }),
       steps.length
         ? el('ol', { class: 'steps' }, steps.map((s) => el('li', {}, el('time', { text: fmtClock(s[0], true) }),
-          el('span', { class: 'text' }, s[4] === false ? el('span', { class: 'failed', text: 'Failed. ' }) : null, (KIND_WORDS[s[2]] || 'Step') + ': ' + s[3]))))
+          el('span', { class: 'text' }, s[4] === false ? el('span', { class: 'failed', text: 'Did not work. ' }) : null, s[3]))))
         : el('p', { class: 'muted', text: 'No steps yet.' })),
     prList());
   return { title: person.name, nodes };
@@ -651,8 +653,8 @@ function onPick(id) {
 function toastFor(ev) {
   const room = roomName(ev.room);
   const texts = {
-    merged: ['merged', 'A pull request was merged', room + (ev.text ? ': ' + ev.text : '')],
-    testfail: ['testfail', 'Tests failed', room],
+    merged: ['merged', 'Finished and delivered!', room + (ev.text ? ': ' + ev.text : '')],
+    testfail: ['testfail', 'A check found a problem', room],
     ask: ['ask', room + ' needs your answer', 'Someone is waiting for you.'],
   };
   const t = texts[ev.type];

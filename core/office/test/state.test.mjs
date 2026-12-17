@@ -99,7 +99,7 @@ test('an employee stays about 20 seconds after finishing, marked as leaving', ()
 });
 
 test('moods: coffee, sleep, sweat and their order', () => {
-  const run = (start, end, text, ok = true, key = 'k' + start) => [at(start), end == null ? null : at(end), 'run', text, ok, key];
+  const run = (start, end, text, ok = true, key = 'k' + start) => [at(start), end == null ? null : at(end), /jt\.sh|jest/.test(text) ? 'test' : 'run', text, ok, key];
   const d = day({
     depts: [dept('a', [[at(10), at(200), 'completed']], { waits: [[at(150), at(160)]] })],
     emps: [emp('c', 'a', 10, 200), emp('s', 'a', 10, 200), emp('w', 'a', 10, 200), emp('both', 'a', 10, 200), emp('plain', 'a', 10, 200)],
@@ -136,7 +136,7 @@ test('alarm burns for 60 seconds after a failed test command; merged and tokens 
       prs: [{ number: 1, title: 'x', state: 'merged', url: 'https://example.com/1', mergedAt: at(40) }, { number: 2, title: 'y', state: 'open', url: 'https://example.com/2', mergedAt: null }],
       tokens: [[at(15), 100], [at(35), 50]],
     })],
-    steps: { a: [[at(30), at(30) + 5000, 'run', 'bash jt.sh tests/', false, 'f1'], [at(31), at(31) + 5000, 'run', 'ls nothing', false, 'f2']] },
+    steps: { a: [[at(30), at(30) + 5000, 'test', 'bash jt.sh tests/', false, 'f1'], [at(31), at(31) + 5000, 'run', 'ls nothing', false, 'f2']] },
   });
   assert.equal(stateAt(d, at(30) + 4000).rooms[0].alarm, false);
   assert.equal(stateAt(d, at(30) + 5000 + 30000).rooms[0].alarm, true);
@@ -171,7 +171,7 @@ test('applyPatch replaces rows and steps by key and keeps visible rooms in place
   const d = day({
     now: at(100),
     depts: [dept('a', [[at(10), null, 'running']]), dept('b', [[at(20), null, 'running']])],
-    steps: { a: [[at(30), null, 'run', 'jt.sh', true, 'k1']] },
+    steps: { a: [[at(30), null, 'test', 'jt.sh', true, 'k1']] },
   });
   indexDay(d);
   const before = slotsOf(stateAt(d, at(100)));
@@ -179,7 +179,7 @@ test('applyPatch replaces rows and steps by key and keeps visible rooms in place
     now: at(101),
     depts: [dept('c', [[at(100), null, 'running']]), { ...d.depts[0], runs: [[at(10), at(95), 'completed']] }],
     emps: [emp('e1', 'c', 100, null)],
-    steps: { a: [[at(30), at(31), 'run', 'jt.sh', false, 'k1'], [at(96), null, 'say', 'new', true, 'k2']] },
+    steps: { a: [[at(30), at(31), 'test', 'jt.sh', false, 'k1'], [at(96), null, 'say', 'new', true, 'k2']] },
   });
   assert.equal(d.now, at(101));
   assert.equal(d.steps.a.length, 2);
@@ -198,7 +198,7 @@ test('eventsBetween lists events in (a, b] in time order', () => {
       prs: [{ number: 1, title: 'x', state: 'merged', url: 'https://example.com/1', mergedAt: at(50) }],
     })],
     emps: [emp('e1', 'a', 12, 40)],
-    steps: { e1: [[at(20), at(21), 'run', 'npm test', false, 'k']] },
+    steps: { e1: [[at(20), at(21), 'test', 'npm test', false, 'k']] },
   });
   const types = (a, b) => eventsBetween(d, at(a), at(b)).map((e) => e.type);
   assert.deepEqual(types(0, 15), ['opened', 'hired']);
@@ -226,7 +226,7 @@ test('stateAt is fast: 350 actors and 24,000 steps in under 2 ms', () => {
   const steps = {};
   const add = (id, n, base) => {
     steps[id] = [];
-    for (let i = 0; i < n; i++) steps[id].push([at(base + i * 0.4), at(base + i * 0.4 + 0.2), 'run', i % 17 === 0 ? 'bash jt.sh x' : 'ls', i % 7 !== 0, id + ':' + i]);
+    for (let i = 0; i < n; i++) steps[id].push([at(base + i * 0.4), at(base + i * 0.4 + 0.2), i % 17 === 0 ? 'test' : 'run', 'ls', i % 7 !== 0, id + ':' + i]);
   };
   for (let r = 0; r < 20; r++) {
     depts.push(dept('d' + r, [[at(60 + r * 5), at(600), 'completed']]));

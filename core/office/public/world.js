@@ -11,10 +11,9 @@ import { layoutFor, rowsForSlot, MIN_ROWS, DOOR, G } from './map.js';
 
 const LADDER = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8]; // zoom steps with the wheel
 const SANS = 'system-ui, "Segoe UI", Roboto, sans-serif';
-const MONO = 'ui-monospace, "Cascadia Mono", Consolas, monospace';
 const WALK = 46;           // art pixels per second at 1x
 const MAX_SCRIPT = 4;
-const BUBBLE_KINDS = { say: 1, think: 1, run: 1, ask: 1, err: 1, owner: 1, web: 1, edit: 1, tool: 1 };
+const BUBBLE_KINDS = { say: 1, think: 1, run: 1, test: 1, ask: 1, err: 1, owner: 1, web: 1, edit: 1, tool: 1 };
 const TYPING = { edit: 90, tool: 130, run: 210, think: 650, web: 380 };
 const INK = '#2f2842', GOLD = '#ffd84a';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -408,7 +407,7 @@ export function createWorld(canvas, opts = {}) {
   const R = (x, y, w, h, f) => { ctx.fillStyle = f; ctx.fillRect(x, y, w, h); };
   // what the monitor shows (14 x 8 art pixels), by what the person is doing
   function screen(x, y, act, asleep) {
-    const t = anim(), kind = act && act.ok === false && (act.kind === 'run' || act.kind === 'tool') ? 'err' : act && act.kind;
+    const t = anim(), kind = !act ? act : act.ok === false && ['run', 'test', 'tool'].includes(act.kind) ? 'err' : act.kind === 'test' ? 'run' : act.kind;
     const f = Math.floor(t / (kind === 'edit' ? 120 : 260)), w = 14, h = 8;
     if (!act || asleep) return;
     if (kind === 'run') {
@@ -599,8 +598,7 @@ export function createWorld(canvas, opts = {}) {
       let text, col, free = false;
       if (g.kind === 'dept') {
         free = !rm;
-        text = rm ? `${rm.d.num == null ? '' : rm.d.num} ${rm.d.name || rm.d.title || ''}`.trim() : 'free';
-        if (S < 0.7 && rm) text = String(rm.d.num == null ? '' : rm.d.num) || text;
+        text = rm ? rm.d.name || rm.d.title || '' : 'free';
         col = shade(g.color, free ? 0.6 : 0.25);
       } else if (g.kind === 'ceo') { text = rm ? (rm.d.name || rm.d.title || 'CEO') : 'CEO is out'; col = '#ffc93c'; free = !rm; if (free) col = shade(col, 0.55); }
       else if (g.kind === 'coffee') { text = 'Coffee corner'; col = '#ffc2ad'; }
@@ -612,7 +610,7 @@ export function createWorld(canvas, opts = {}) {
         let cx = r.x + r.w + Math.round(S * 2.5);
         const chips = [];
         if (rm.d.more > 0) chips.push(['+' + rm.d.more, '#fff', INK]);
-        if (rm.d.merged > 0) chips.push(['PR ' + rm.d.merged, '#c9f2cf', '#235a35']);
+        if (rm.d.merged > 0) chips.push([rm.d.merged + ' done', '#c9f2cf', '#235a35']);
         for (const [s, bg, fg] of chips) {
           const c2 = pill(cx, py0, s, bg, { noDot: true, fg });
           blockers.push(c2); cx += c2.w + Math.round(S * 2);
@@ -647,7 +645,7 @@ export function createWorld(canvas, opts = {}) {
         const sel = p.id === selected;
         const age = sceneT - act.start;
         let alpha = 1;
-        if (act.kind !== 'run' && !sel) { if (age > 8000) continue; if (age > 7000) alpha = (8000 - age) / 1000; }
+        if (act.kind !== 'run' && act.kind !== 'test' && !sel) { if (age > 8000) continue; if (age > 7000) alpha = (8000 - age) / 1000; }
         if (S < 0.75 && !sel) continue;
         const arr = perRoom.get(p.d.room) || []; arr.push({ p, act, sel, alpha }); perRoom.set(p.d.room, arr);
       }
@@ -661,9 +659,8 @@ export function createWorld(canvas, opts = {}) {
       const placed = [];
       for (const c of chosen) {
         const { p, act } = c;
-        const lines = wrap(act.kind === 'run' ? '$ ' + act.text : act.text, S < 1.5 ? 26 : 34);
-        const mono = act.kind === 'run', think = act.kind === 'think';
-        ctx.font = mono ? `600 ${fpx - 1}px ${MONO}` : `${think ? 'italic ' : ''}600 ${fpx}px ${SANS}`;
+        const lines = wrap(act.text, S < 1.5 ? 26 : 34);
+        ctx.font = `${act.kind === 'think' ? 'italic ' : ''}600 ${fpx}px ${SANS}`;
         let tw = 0; for (const l of lines) tw = Math.max(tw, ctx.measureText(l).width);
         const w = Math.round(tw + pad * 2), h = lines.length * lh + pad * 2 - Math.round(lh * 0.25);
         const ax = sx_(p.x + p.offX), top = sy_(p.y - 24) - Math.round(S);
@@ -687,7 +684,7 @@ export function createWorld(canvas, opts = {}) {
           rect = { x: clamp(cands[0].x, 4, Math.max(4, vw - w - 4)), y: Math.max(2, cands[0].y), w, h, tail: true };
         }
         placed.push(rect);
-        const fill = mono ? '#332c4d' : act.kind === 'err' ? '#fbd9d3' : act.kind === 'ask' ? '#ffe08a' : '#fff';
+        const fill = act.kind === 'err' ? '#fbd9d3' : act.kind === 'ask' ? '#ffe08a' : '#fff';
         ctx.save();
         ctx.globalAlpha = c.alpha;
         ctx.shadowColor = 'rgba(40,30,60,.28)'; ctx.shadowBlur = fpx * 0.8; ctx.shadowOffsetY = fpx * 0.25;
@@ -701,7 +698,7 @@ export function createWorld(canvas, opts = {}) {
           const tx = clamp(ax, rect.x + fpx * 1.2, rect.x + w - fpx * 1.2);
           ctx.beginPath(); ctx.moveTo(tx - fpx * 0.55, rect.y + 1); ctx.lineTo(ax, rect.y - fpx * 0.7); ctx.lineTo(tx + fpx * 0.55, rect.y + 1); ctx.fill();
         }
-        ctx.fillStyle = mono ? '#8ff0b5' : INK; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         lines.forEach((l, i) => ctx.fillText(l, rect.x + pad, rect.y + pad - Math.round(lh * 0.1) + i * lh));
         ctx.restore();
       }

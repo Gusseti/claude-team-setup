@@ -11,8 +11,6 @@ const LEAVE_MS = 20000; // an employee stays this long after finishing
 const ALARM_MS = 60000; // the red lamp burns this long after a failed test
 const SEATS = 5; // a department has a manager desk and five employee desks
 const STEP_SHOWN_MS = 20000; // a finished step still counts as "doing" this long
-// Commands that mean "waiting for tests or the queue".
-const TEST_RE = /\b(jt\.sh|heavy\.sh|rdb-lock|land\.sh|check-receipt|npm (run )?test|jest|vitest|pytest)\b/i;
 
 const NAMES = ('Alex Sam Robin Kai Noa Mika Jo Ari Lou Nico Remy Sky Rio Eli Ash Bay Cam Dani Eden Fin Gray Hollis ' +
   'Indy Jules Kit Lane Max Nova Onyx Pax Quin Rue Sage Tate Uma Val Wren Xan Yael Zev Abe Bo Cleo Dev Eve Fay Gus ' +
@@ -165,7 +163,7 @@ export function indexDay(day) {
     const fails = [];
     for (const id of [d.id, ...emps.map((e) => e.id)]) {
       for (const s of (steps.get(id) || NONE).steps) {
-        if (s[2] === 'run' && s[4] === false && TEST_RE.test(s[3])) fails.push(s[1] ?? s[0]);
+        if (s[2] === 'test' && s[4] === false) fails.push(s[1] ?? s[0]);
       }
     }
     fails.sort((a, b) => a - b);
@@ -283,7 +281,7 @@ function buildEvents(rooms, steps) {
     }
     for (const id of [R.id, ...R.emps.map((E) => E.id)]) {
       for (const s of (steps.get(id) || NONE).steps) {
-        if (s[2] === 'run' && s[4] === false && TEST_RE.test(s[3])) ev.push({ t: s[1] ?? s[0], type: 'testfail', room: R.id, person: id, text: s[3] });
+        if (s[2] === 'test' && s[4] === false) ev.push({ t: s[1] ?? s[0], type: 'testfail', room: R.id, person: id, text: s[3] });
       }
     }
   }
@@ -315,7 +313,7 @@ function look(A, t, handUp, idleSleepy) {
   const act = cur && (open || t - cur[1] <= STEP_SHOWN_MS) ? { kind: cur[2], text: cur[3], start: cur[0], ok: cur[4] !== false, key: cur[5] } : null;
   let mood = 'ok';
   if (!handUp) {
-    if (open && cur[2] === 'run' && t - cur[0] > 90000 && TEST_RE.test(cur[3])) mood = 'coffee';
+    if (open && cur[2] === 'test' && t - cur[0] > 90000) mood = 'coffee';
     else if ((open && t - cur[0] > 10 * MIN) || idleSleepy) mood = 'sleep';
     else if (i >= 0 && A.fail[i + 1] - A.fail[Math.max(0, i + 1 - 8)] >= 3) mood = 'sweat';
   }
