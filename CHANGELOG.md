@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Agent Office, owner 2026-12-16.** `/office` opens a local website that shows T3 Code's threads and subagents as a pixel-art office: live, or an earlier day as a replay. It only reads, listens on this computer only and masks secrets. Needs Node.js 24. Not part of the self-test; its own tests are in `core/office/test/`.
 - **graphify removed, owner 2026-12-16**: the skill, its hook `graphify-nav.js` and every rule that named it. Before a rename, move or delete the agents grep the whole repository instead. The installer never deletes a file, so a machine that installed it earlier deletes `~/.claude/skills/graphify/` and `~/.claude/hooks/graphify-nav.js` by hand (and runs `pip uninstall graphifyy` if nothing else uses it).
 - **Skill copies refreshed, owner 2026-12-16**: impeccable 4.8.1 to 4.13.16 (shorter instructions, a launcher that no longer resolves programs from the project folder, engine 0.1.51) and code-review-and-quality to commit 57d90c8b288b (one new page).
 - **More than one person on a project, owner 2026-12-16.** One owner releases; developers work on assigned issues. New machine key `TEAM_ROLE` (unset = developer).

@@ -9,7 +9,8 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | Folder | Installed to | What |
 |---|---|---|
 | `core/agents/` | `~/.claude/agents/` | 11 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, and the read-only helpers railway and sentry) |
-| `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review` |
+| `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review`, `/office` |
+| `core/office/` | `~/.claude/office/` | Agent Office: a local, read-only website that shows the T3 Code threads and subagents as a pixel-art office (`/office`; its own `README.md`) |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
 | `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment; `role-guard.js` keeps a release in the owner's hands) |
