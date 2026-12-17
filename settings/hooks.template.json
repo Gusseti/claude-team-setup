@@ -78,10 +78,10 @@
     ]
   },
   "settings": {
-    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "ARCHIFY_UPDATE_CHECK_DISABLED": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000" },
+    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "ARCHIFY_UPDATE_CHECK_DISABLED": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000" },
     "permissions": { "defaultMode": "auto" },
     "enableWorkflows": true,
-    "autoCompactWindow": 200000,
+    "autoCompactWindow": 400000,
     "skipWorkflowUsageWarning": true
   },
   "enabledPlugins": {

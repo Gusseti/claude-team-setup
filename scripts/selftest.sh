@@ -268,13 +268,13 @@ node -e '
 const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const ok = s.theme === "dark" && s.autoMode.environment[0] === "own" && s.enabledPlugins["mine@local"] === true && s.enabledPlugins["caveman@caveman"] === false
   && s.extraKnownMarketplaces.local && s.extraKnownMarketplaces["claude-kit"] && s.env.OWN === "1" && s.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH === "2"
-  && s.permissions.defaultMode === "auto" && s.autoCompactWindow === 200000 && s.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "200000" && s.enableWorkflows === true;
+  && s.permissions.defaultMode === "auto" && s.autoCompactWindow === 400000 && s.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "400000" && s.enableWorkflows === true;
 process.exit(ok ? 0 : 1);' "$CLAUDE_HOME/settings.json" && [ "$rc" = 0 ] && echo "$out" | grep -q '^settings: merged '
 ok "--apply sets the team values of settings.json and keeps the machine's own keys and entries (owner 2026-11-29)" $?
 node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f,"utf8"));s.autoCompactWindow=5;require("fs").writeFileSync(f,JSON.stringify(s))' "$CLAUDE_HOME/settings.json"
 out="$(I --check --only hooks)"; rc=$?
 I --apply --only hooks >/dev/null; out2="$(I --check --only hooks)"; rc2=$?
-[ "$rc" = 1 ] && echo "$out" | grep -qx 'settings settings.json: set autoCompactWindow = 200000' && [ "$(echo "$out" | tail -1)" = "1 file(s) differ" ] && [ "$rc2" = 0 ] && [ "$out2" = "0 file(s) differ" ]
+[ "$rc" = 1 ] && echo "$out" | grep -qx 'settings settings.json: set autoCompactWindow = 400000' && [ "$(echo "$out" | tail -1)" = "1 file(s) differ" ] && [ "$rc2" = 0 ] && [ "$out2" = "0 file(s) differ" ]
 ok "--check lists a team value that drifted in settings.json, and --apply clears it (owner 2026-11-29)" $?
 
 # 8a2 second accounts (owner 2026-12-16): TEAM_SECOND_HOMES gets the same agents, commands, skills, rules and settings from one run
