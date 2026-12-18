@@ -4,6 +4,7 @@
 #   bash install.sh [--apply] [--force] [--merge-hooks] [--only agents|commands|skills|gate|hooks|claude]
 #   bash install.sh --check [--only SCOPE]
 #   bash install.sh [--apply] --init-project <project folder>
+#   bash install.sh [--apply] --testdeck
 #
 # Default is a DRY RUN: it prints one line per file (new / changed / same) and writes nothing.
 # --apply        write the files. Every file it replaces is first saved under <CLAUDE_HOME>/backup-team-setup-<UTC time>/
@@ -22,6 +23,11 @@
 # --init-project <folder>  write <folder>/.claude/team-setup.env (the project config) and <folder>/.claude/team/*.md (the
 #                project rule overlay: orchestrate.md, agents.md), both checked into that project, from project-template/,
 #                each only when it is missing (dry run without --apply); nothing else is installed.
+# --testdeck     the optional standalone Testdeck app (apps/testdeck, Windows only; owner 2026-12-18): the dry run says what it would do;
+#                --apply builds it with cargo (Rust must be installed: without it the run says what to install and changes nothing),
+#                copies testdeck.exe to %LOCALAPPDATA%\Testdeck and makes a Start menu shortcut. Nothing under <CLAUDE_HOME> is touched.
+#                It refuses to replace an exe that is running (quit Testdeck from its tray icon first). A run without this flag never
+#                builds it and prints one line about it.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
 # Third-party skills: every file under vendor/skills/<name>/ is installed to <CLAUDE_HOME>/skills/<name>/ (scope "skills", same dry run,
 #                backup and --check rules as the core files). When <CLAUDE_HOME>/skills/<name> is a symbolic link or a junction it is
@@ -37,7 +43,7 @@
 set -u
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
-APPLY=0; FORCE=0; MERGE=0; CHECK=0; ONLY=""; INIT=""
+APPLY=0; FORCE=0; MERGE=0; CHECK=0; ONLY=""; INIT=""; TESTDECK=0
 
 usage() { sed -n '2,/^set -u/{/^set -u/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
@@ -46,6 +52,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1 ;;
     --merge-hooks) MERGE=1 ;;
     --check) CHECK=1 ;;
+    --testdeck) TESTDECK=1 ;;
     --init-project) shift; INIT="${1:-}"; [ -n "$INIT" ] || { echo "install: --init-project takes a project folder" >&2; exit 2; } ;;
     --only) shift; ONLY="${1:-}" ;;
     -h|--help) usage; exit 0 ;;
@@ -173,6 +180,60 @@ put() { # put <source> <dest>: temp name, then rename
   mkdir -p "$(dirname "$2")" && cp "$1" "$tmp" && mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
 }
 
+# testdeck_install: build apps/testdeck with cargo and install it for this user (dry run unless --apply). TESTDECK_INSTALL_DIR and
+# TESTDECK_SHORTCUT_DIR move the two targets (the selftest uses them). Never touches <CLAUDE_HOME>, a running queue or any data folder.
+testdeck_install() {
+  local app="$SRC/apps/testdeck" dest="${TESTDECK_INSTALL_DIR:-}" lnkdir="${TESTDECK_SHORTCUT_DIR:-}" tmp exe lnk
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "testdeck: Testdeck is a Windows app; nothing was changed." >&2; return 1 ;; esac
+  if [ -z "$dest" ]; then
+    [ -n "${LOCALAPPDATA:-}" ] || { echo "testdeck: LOCALAPPDATA is not set, so there is no place to install to; nothing was changed." >&2; return 1; }
+    dest="$(cygpath -u "$LOCALAPPDATA")/Testdeck"
+  fi
+  if [ -z "$lnkdir" ]; then
+    [ -n "${APPDATA:-}" ] || { echo "testdeck: APPDATA is not set, so there is no Start menu folder; nothing was changed." >&2; return 1; }
+    lnkdir="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs"
+  fi
+  [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
+  if ! command -v cargo >/dev/null 2>&1; then
+    {
+      echo "testdeck: Rust is not installed, so Testdeck cannot be built. Nothing was changed."
+      echo "  1. Install Rust: open https://rustup.rs and run rustup-init.exe. Accept the defaults; when it offers the Visual Studio C++ Build Tools, let it install them."
+      echo "  2. Open a new terminal and run this again: bash install.sh --testdeck --apply"
+    } >&2
+    return 1
+  fi
+  [ -f "$app/Cargo.toml" ] || { echo "testdeck: $app/Cargo.toml is missing; nothing was changed." >&2; return 1; }
+  exe="$dest/testdeck.exe"; lnk="$lnkdir/Testdeck.lnk"
+  if [ "$APPLY" -ne 1 ]; then
+    echo "testdeck: DRY RUN (nothing is built or written; add --apply)"
+    printf '%-9s %s\n' build "cargo build --release in apps/testdeck (several minutes the first time)"
+    printf '%-9s %s\n' install "$(winpath "$exe")  (quit Testdeck from its tray icon first if it runs from there)"
+    printf '%-9s %s\n' shortcut "$(winpath "$lnk")"
+    echo "testdeck: only one queue can use port 47123: turn off the Testdeck add-on in Toolboks before you start this one (README.md, section Testdeck)."
+    return 0
+  fi
+  echo "testdeck: building (this takes several minutes the first time)..."
+  ( cd "$app" && cargo build --release --locked --target-dir target ) || { echo "testdeck: the build failed; nothing was installed." >&2; return 1; }
+  [ -f "$app/target/release/testdeck.exe" ] || { echo "testdeck: the build made no testdeck.exe; nothing was installed." >&2; return 1; }
+  mkdir -p "$dest" "$lnkdir" || { echo "testdeck: cannot create $dest or $lnkdir." >&2; return 1; }
+  tmp="$exe.new.$$"
+  if ! cp "$app/target/release/testdeck.exe" "$tmp" || ! mv -f "$tmp" "$exe"; then
+    rm -f "$tmp"
+    echo "testdeck: cannot replace $exe. If Testdeck is running, quit it from its tray icon (right-click, Quit) and run this again." >&2
+    return 1
+  fi
+  printf '%-9s %s\n' installed "$exe"
+  if command -v powershell.exe >/dev/null 2>&1; then
+    TD_LNK="$(winpath "$lnk")" TD_EXE="$(winpath "$exe")" powershell.exe -NoProfile -NonInteractive -Command \
+      '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TD_LNK); $s.TargetPath=$env:TD_EXE; $s.WorkingDirectory=Split-Path $env:TD_EXE; $s.Description="Testdeck"; $s.Save()' \
+      && printf '%-9s %s\n' shortcut "$lnk" || echo "testdeck: the exe is installed, but the Start menu shortcut could not be made." >&2
+  else
+    echo "testdeck: the exe is installed; powershell.exe was not found, so no Start menu shortcut was made." >&2
+  fi
+  echo "testdeck: start it from the Start menu. It uses port 47123: turn off the Testdeck add-on in Toolboks first. Start with Windows stays off until you turn it on in Settings."
+}
+if [ "$TESTDECK" -eq 1 ]; then testdeck_install; exit $?; fi
+
 # project files: <folder>/.claude/team-setup.env and <folder>/.claude/team/*.md from project-template/, each only when it is
 # missing (never overwritten); nothing else is installed
 if [ -n "$INIT" ]; then
@@ -293,6 +354,8 @@ fi
 echo "summary: $nnew new, $nchg changed, $nsame same$([ "$nfail" -gt 0 ] && echo ", $nfail failed")"
 [ "$APPLY" -eq 1 ] && [ "$nchg" -gt 0 ] && echo "backup:  $BK"
 [ "$APPLY" -eq 0 ] && echo "dry run: nothing was written. Run again with --apply."
+# The optional standalone Testdeck app is never built here; one line says how (not for a scoped run or a second account).
+[ "$SECOND" = 1 ] || [ -n "$ONLY" ] || echo "testdeck: the optional standalone Testdeck app (Windows) is not part of this run. To build and install it: bash install.sh --testdeck (dry run), then --testdeck --apply."
 while IFS= read -r h; do
   [ -n "$h" ] || continue
   echo

@@ -163,7 +163,21 @@ An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS
 
 ## Test queue, gate and Testdeck
 
-`slots.sh` is a machine-wide queue: two slots, `jt.sh` and `heavy.sh` take one each, `gate.sh` takes both. `freeze.sh` pauses new runs outside the gate. Real-database jest runs also take a lane through `rdb-lock.sh`. Testdeck (a Toolboks add-on) is an optional broker: when it answers on 127.0.0.1, `slots.sh` asks it for a slot first and falls back to the file queue. Testdeck ships its own copies of five of these files; `docs/TESTDECK-PIN.md` proposes how it takes them from a pinned tag of this repo instead.
+`slots.sh` is a machine-wide queue: two slots, `jt.sh` and `heavy.sh` take one each, `gate.sh` takes both. `freeze.sh` pauses new runs outside the gate. Real-database jest runs also take a lane through `rdb-lock.sh`. Testdeck is an optional broker: when it answers on 127.0.0.1:47123, `slots.sh` asks it for a slot first and falls back to the file queue. Testdeck is a small Windows app that lives in `apps/testdeck/` of this repository (it used to be a Toolboks add-on). `docs/TESTDECK-PIN.md` is an older proposal from the add-on days.
+
+### Testdeck app (Windows, optional)
+
+What it is: a window and a tray icon that decide which heavy test and build jobs run now, how many jest workers each gets, and show why a job waits. It listens on `127.0.0.1:47123` only. The scripts in `~/.claude/gate` (`jt.sh`, `heavy.sh`, `slots.sh`) talk to it with no change; without it they use the file queue.
+
+Install (you build it yourself, there is no download):
+
+1. Install Rust from https://rustup.rs (accept the defaults; it offers the Visual Studio C++ Build Tools, let it install them). Open a new terminal afterwards.
+2. `bash install.sh --testdeck` shows what would happen and writes nothing. `bash install.sh --testdeck --apply` builds `apps/testdeck` with `cargo build --release` (several minutes the first time), copies `testdeck.exe` to `%LOCALAPPDATA%\Testdeck` and adds `Testdeck` to the Start menu. Without Rust it says what to install and changes nothing. A normal `bash install.sh` never builds it.
+3. Start it from the Start menu. Closing the window hides it to the tray icon; right-click the icon and choose Quit to end it. Starting with Windows is off; turn it on under Settings or in the tray menu.
+
+Only one queue can use the port. If Testdeck says the port is taken, the Testdeck add-on of Toolboks is still running: open Toolboks, go to Add-ons and turn the Testdeck add-on off (or remove it), then press Try again in the Testdeck window. On the first start Testdeck copies the settings, history, cache and known-red list of the add-on once from `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`; it never changes or deletes them, so you can go back by turning the add-on on again and quitting Testdeck. Its own data lives in `%LOCALAPPDATA%\Testdeck`.
+
+To update after a `git pull`: quit Testdeck from its tray icon, then run `bash install.sh --testdeck --apply` again. More in `apps/testdeck/README.md`.
 
 ## Changing a rule
 
@@ -175,4 +189,4 @@ Three files have a size budget (they are loaded into every session that uses the
 
 1. Update `CHANGELOG.md` and `VERSION` (semver).
 2. Commit, run `node scripts/check.mjs`.
-3. `git tag vX.Y.Z && git push --tags`. Consumers (the Testdeck add-on) pin a tag.
+3. `git tag vX.Y.Z && git push --tags`. Consumers pin a tag.

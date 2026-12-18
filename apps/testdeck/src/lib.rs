@@ -1,0 +1,210 @@
+//! Testdeck: a local queue that decides which heavy test and build jobs run now, and shows them. The broker (HTTP on
+//! 127.0.0.1, the 1 s tick, the guard) runs on its own threads for as long as the process lives; the window only reads
+//! and changes the shared state.
+pub mod app;
+pub mod autostart;
+pub mod broker;
+pub mod cache;
+pub mod config;
+pub mod folders;
+pub mod guard;
+pub mod history;
+pub mod idle;
+pub mod instance;
+pub mod known_red;
+pub mod lanes;
+pub mod migrate;
+pub mod mirror;
+pub mod notify;
+pub mod orphans;
+pub mod others;
+pub mod portcheck;
+pub mod progress;
+pub mod scheduler;
+pub mod scripts;
+pub mod state;
+pub mod style;
+pub mod sysmon;
+pub mod tray;
+pub mod ui;
+pub mod winproc;
+
+use config::Config;
+use history::History;
+use state::{AppState, Deps, Shared};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The pages, in the order of the side bar.
+pub const PAGES: [&str; 4] = ["Overview", "DB lanes", "Cleanup", "Settings"];
+/// The port the scripts use when `TESTDECK_PORT` is not set.
+pub const DEFAULT_PORT: u16 = 47123;
+
+/// `%LOCALAPPDATA%\Testdeck`; `TESTDECK_DATA_DIR` moves it (scratch runs and tests).
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TESTDECK_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("Testdeck"))
+        .unwrap_or_else(|| std::env::temp_dir().join("Testdeck"))
+}
+
+/// Where the first start looks for the data of the Testdeck add-on of Toolboks: `TESTDECK_MIGRATE_FROM` for a scratch
+/// run; the real Toolboks folder only when the data folder is the real one.
+pub fn migrate_source() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("TESTDECK_MIGRATE_FROM") {
+        return Some(PathBuf::from(dir));
+    }
+    if std::env::var_os("TESTDECK_DATA_DIR").is_some() {
+        return None;
+    }
+    migrate::toolboks_folder()
+}
+
+/// What the command line may change.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// `--port N`: instead of the port in config.toml (0 = any free port, for tests).
+    pub port: Option<u16>,
+}
+
+/// The running broker: state, history and why it is not listening, if it is not.
+pub struct Core {
+    pub shared: Shared,
+    pub history: Arc<History>,
+    /// Set by the broker thread when the port could not be bound.
+    pub broker_error: Arc<Mutex<Option<String>>>,
+}
+
+/// The port the broker is going to use, read before anything is changed: the command line, else the new folder's
+/// config.toml, else the one of the folder the data comes from, else the default.
+fn planned_port(opts: &Options, dir: &Path, source: Option<&Path>) -> u16 {
+    let in_file = |folder: &Path| -> Option<u16> {
+        let text = std::fs::read_to_string(folder.join("config.toml")).ok()?;
+        let port = text
+            .parse::<toml::Table>()
+            .ok()?
+            .get("port")?
+            .as_integer()?;
+        u16::try_from(port).ok()
+    };
+    opts.port
+        .or_else(|| in_file(dir))
+        .or_else(|| source.and_then(in_file))
+        .unwrap_or(DEFAULT_PORT)
+}
+
+/// Starts the queue: one copy per data folder, the port check (a taken port stops here, before anything is copied or
+/// created), the one-time copy of the Toolboks add-on's data, config, history and the broker on its own runtime.
+/// Never waits for the port, so the first frame comes at once.
+pub fn start(opts: &Options) -> anyhow::Result<Core> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| anyhow::anyhow!("cannot create {}: {e}", dir.display()))?;
+    if !instance::acquire(&dir) {
+        anyhow::bail!(
+            "Testdeck is already running (look for its icon in the tray area of the taskbar). Only one copy can run."
+        );
+    }
+    let source = migrate_source();
+    if let Some(reason) = portcheck::check(planned_port(opts, &dir, source.as_deref())) {
+        anyhow::bail!(reason);
+    }
+    if let Some(old) = &source {
+        match migrate::first_start(old, &dir) {
+            Ok(migrate::Outcome::Copied { copied, kept }) => eprintln!(
+                "testdeck: copied {} from {} (kept {} the new folder already had)",
+                copied.join(", "),
+                old.display(),
+                kept.len()
+            ),
+            Ok(_) => {}
+            Err(e) => eprintln!(
+                "testdeck: could not copy the old data from {}: {e}",
+                old.display()
+            ),
+        }
+    }
+    let path = Config::default_path();
+    let mut config = Config::load(&path)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e:#}", path.display()))?;
+    if let Some(port) = opts.port {
+        config.port = port;
+    }
+    let history = Arc::new(History::open(&History::path_beside(&path))?);
+    // A scratch run (`TESTDECK_DATA_DIR`, the tests) must not start or stop the machine's lanes.
+    let lane_host: Arc<dyn lanes::Host> = if std::env::var_os("TESTDECK_DATA_DIR").is_some() {
+        Arc::new(lanes::NoLanes)
+    } else {
+        Arc::new(lanes::GateHost)
+    };
+    let deps = Deps {
+        lanes: lane_host,
+        proc_ctl: Arc::new(winproc::WinProc),
+        sink: history.clone(),
+        idle: Arc::new(idle::WinIdle),
+        load: Box::new(sysmon::SysMon::default()),
+        procs: others::ProcSampler::system(),
+    };
+    let shared = AppState::new(config, Some(path), deps);
+    // The usual durations, read once; every job that ends is added in memory.
+    let stats = history.job_averages();
+    shared.lock().job_stats = stats;
+    // Every 30 minutes: the automatic jest folder cleanup (old run folders on by default, the cache cap off).
+    let (s, h) = (shared.clone(), history.clone());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(30 * 60));
+        if let Some(o) = folders::auto_clean(&s, &std::env::temp_dir(), h.job_paths()) {
+            if !o.removed.is_empty() || !o.failed.is_empty() {
+                eprintln!(
+                    "testdeck: disk cleanup freed {} MB in {} folders, {} kept or failed",
+                    o.freed >> 20,
+                    o.removed.len(),
+                    o.failed.len()
+                );
+            }
+        }
+    });
+    lanes::spawn_poller(shared.clone());
+    let broker_error = Arc::new(Mutex::new(None));
+    let (s, err) = (shared.clone(), broker_error.clone());
+    std::thread::spawn(move || {
+        let fail = |e: String| {
+            eprintln!("testdeck: {e}");
+            *err.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
+        };
+        // Two workers serve a loopback broker; one per logical core only costs idle memory.
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => return fail(format!("cannot start the broker runtime: {e}")),
+        };
+        rt.block_on(async move {
+            match broker::start(s).await {
+                Ok(port) => {
+                    eprintln!("testdeck: listening on 127.0.0.1:{port}");
+                    std::future::pending::<()>().await
+                }
+                Err(e) => fail(format!(
+                    "the broker cannot listen: {e:#}. Agents use the file queue until it can."
+                )),
+            }
+        });
+    });
+    Ok(Core {
+        shared,
+        history,
+        broker_error,
+    })
+}
+
+impl Drop for Core {
+    /// The window said quit: running jobs must not keep limits nobody will lift.
+    fn drop(&mut self) {
+        self.shared.lift_limits();
+    }
+}
