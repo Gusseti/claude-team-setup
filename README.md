@@ -76,7 +76,7 @@ claude plugin marketplace add <path or repo>      # the same from a terminal
 
 Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `caveman@caveman`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
 
-**Refreshing a copy to a newer upstream version.** Take the new version from upstream (the release tag or commit named in `THIRD-PARTY-NOTICES.md` shows where it came from), replace the whole folder with it (keep the licence file; add the upstream licence text when the copy has none), update the row in `THIRD-PARTY-NOTICES.md` and the `version` in `.claude-plugin/marketplace.json`, run `bash scripts/selftest.sh`, and commit it as one commit with the subject `vendor(<name>): <old> to <new>`. Never edit a file inside a copy: the next refresh would erase the edit, and the copy would no longer be upstream's. A change you need goes upstream, or into this setup's own rules.
+**Refreshing a copy to a newer upstream version.** Take the new version from upstream (the release tag or commit named in `THIRD-PARTY-NOTICES.md` shows where it came from), replace the whole folder with it (keep the licence file; add the upstream licence text when the copy has none), update the row in `THIRD-PARTY-NOTICES.md` and the `version` in `.claude-plugin/marketplace.json`, run `node scripts/check.mjs`, and commit it as one commit with the subject `vendor(<name>): <old> to <new>`. Never edit a file inside a copy: the next refresh would erase the edit, and the copy would no longer be upstream's. A change you need goes upstream, or into this setup's own rules.
 
 ## Config: two layers
 
@@ -167,14 +167,12 @@ An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS
 
 ## Changing a rule
 
-Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `bash scripts/selftest.sh` (installs into a temp folder and checks it; it takes a few minutes). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
+Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `node scripts/check.mjs` (about half a minute; it also installs into a temp folder and checks that). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
 
-A change that touches only Markdown runs `bash scripts/check-docs.sh` instead of the selftest (about a minute, most of it the secrets scan): it runs the two commit checks, the size budgets and the phrases the selftest asserts on the rule text, and it exits 2 and names the file when the change is not docs-only (then run the selftest).
-
-Three files have a size budget (they are loaded into every session that uses them): `core/commands/orchestrate.md`, `core/skills/master-dispatch/SKILL.md` and `core/rules/builder-self-check.md`. The byte limits are written in one place, the table at the top of `scripts/check-docs.sh` (`bash scripts/check-docs.sh --budget <file>` prints one); `check-docs.sh` and `selftest.sh` both check them.
+Three files have a size budget (they are loaded into every session that uses them): `core/commands/orchestrate.md`, `core/skills/master-dispatch/SKILL.md` and `core/rules/builder-self-check.md`. The byte limits are written in one place, the table at the top of `scripts/check-docs.sh` (`bash scripts/check-docs.sh --budget <file>` prints one); `scripts/check.mjs` runs that script.
 
 ## Releasing a version
 
 1. Update `CHANGELOG.md` and `VERSION` (semver).
-2. Commit, run `bash scripts/selftest.sh`, `bash scripts/check-no-secrets.sh` and `bash scripts/check-generic.sh`.
+2. Commit, run `node scripts/check.mjs`.
 3. `git tag vX.Y.Z && git push --tags`. Consumers (the Testdeck add-on) pin a tag.

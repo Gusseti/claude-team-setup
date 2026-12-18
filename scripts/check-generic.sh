@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check-generic.sh: fail (exit 1, one line per hit: file:line: word) when a tracked file other than CHANGELOG.md holds a word
-# of scripts/generic-deny.txt (a project name that must not leak into this generic setup). Run it by hand, from selftest.sh
+# of scripts/generic-deny.txt (a project name that must not leak into this generic setup). Run it by hand, from check.mjs
 # or as the pre-commit hook (git config core.hooksPath .githooks). The deny file itself is not scanned.
 # plugins/ and vendor/ are skipped: they are unmodified third-party copies, and their text is not ours to reword.
 set -u
