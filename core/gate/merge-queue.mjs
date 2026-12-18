@@ -329,8 +329,13 @@ function commandsFor(group, commits, runId) {
   const named = new Set(group.flatMap((m) => m.ready.packages));
   for (const name of team('TEAM_QUEUE_PACKAGES').split(/\s+/).filter(Boolean)) {
     if (!/^[A-Za-z0-9_]+$/.test(name)) continue;
-    const re = new RegExp(team(`TEAM_QUEUE_PKG_${name}_PATHS`) || `^${name}/`);
-    if (named.has(name) || changed.some((p) => re.test(p))) cmds.push(...team(`TEAM_QUEUE_PKG_${name}_CMDS`).split(' ;; ').map((s) => s.trim()).filter(Boolean));
+    // config.mjs reads only upper-case keys, so a key with the package name in lower case was dropped without a word (2026-12-18).
+    const key = `TEAM_QUEUE_PKG_${name.toUpperCase()}`;
+    const own = team(`${key}_CMDS`).split(' ;; ').map((s) => s.trim()).filter(Boolean);
+    if (!own.length) stopKey = ''; // a settings fault is not remembered: the next run sees the fix
+    if (!own.length) last(1, `STOPPED the package ${name} of TEAM_QUEUE_PACKAGES has no commands: set ${key}_CMDS (upper case); nothing merged`);
+    const re = new RegExp(team(`${key}_PATHS`) || `^${name}/`);
+    if (named.has(name) || changed.some((p) => re.test(p))) cmds.push(...own);
   }
   return { cmds, jtOf, dir, changed };
 }

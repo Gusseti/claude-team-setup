@@ -116,7 +116,7 @@ ready() { node "$T/prs.js" ready "$@"; }   # ready <n> <close,..> <tests,..> [<p
 Q() {
   out="$(cd "$D/repo" && env PATH="$T/bin:$PATH" TEAM_SETUP_ENV="$TW/none.env" TEAM_GH_REPO=o/r TEAM_REPO="$DW/repo" TEAM_WORKTREES_DIR="$DW/wts" TEAM_TMP_DIR="$DW/tmp" TEAM_REPORTS_DIR="$DW/reports" \
     TEAM_QUEUE_RECEIPT="$TW/receipt.sh" TEAM_QUEUE_JT="$TW/jt.sh" TEAM_QUEUE_GUARD="$TW/guard.js" TEAM_LAND_GUARD="$TW/guard.js" TEAM_DIFF_GUARDS=off TEAM_CLAIM_LABEL=mine \
-    TEAM_QUEUE_GUARD_CMDS="echo metaguards >> $DW/state/guard.calls" TEAM_QUEUE_PACKAGES="server" TEAM_QUEUE_PKG_server_CMDS="echo tsc >> $DW/state/pkg.calls" \
+    TEAM_QUEUE_GUARD_CMDS="echo metaguards >> $DW/state/guard.calls" TEAM_QUEUE_PACKAGES="server" TEAM_QUEUE_PKG_SERVER_CMDS="echo tsc >> $DW/state/pkg.calls" \
     ${E[@]+"${E[@]}"} bash "$R/core/gate/merge-queue.sh" "$@" 2>&1)"; rc=$?; lastline="$(printf '%s\n' "$out" | tail -1)"
 }
 staging_has() { git --git-dir="$D/origin.git" cat-file -e "staging:$1" 2>/dev/null; }
@@ -255,6 +255,15 @@ fresh t; mkpr 11 a.txt A; ready 11 "" a.test.ts; mkdir -p "$D/lad/Temp"
 E=(TEAM_MERGE_QUEUE=on TEAM_TMP_DIR= LOCALAPPDATA="$DW/lad"); Q run --no-window
 [ "$lastline" = "QUEUE: DONE; merged #11" ] && ls "$D"/lad/Temp/merge-queue/*/tests.txt >/dev/null 2>&1; ok "queue: without TEAM_TMP_DIR the test list lands in the machine temp folder of config.sh" $?
 ) > "$T/res.T" 2>&1 &
+# U. the package commands come from the machine FILE (config.mjs reads only upper-case keys), and a package without commands stops
+(
+fresh u; mkpr 11 server/a.ts A; ready 11 "" a.test.ts
+printf 'TEAM_MERGE_QUEUE="on"\nTEAM_QUEUE_PACKAGES="server"\nTEAM_QUEUE_PKG_server_CMDS="echo lower >> %s/state/pkg.calls"\n' "$DW" > "$D/m.env"
+E=(TEAM_SETUP_ENV="$DW/m.env" TEAM_QUEUE_PKG_SERVER_CMDS=); Q run --no-window
+[ "$rc" = 1 ] && [[ "$lastline" == "QUEUE: STOPPED the package server of TEAM_QUEUE_PACKAGES has no commands"* ]] && ! staging_has server/a.ts; ok "queue: a listed package without commands stops the run and merges nothing" $?
+sed -i 's/PKG_server_/PKG_SERVER_/; s/echo lower/echo fromfile/' "$D/m.env"; Q run --no-window
+[ "$lastline" = "QUEUE: DONE; merged #11" ] && [ "$(calls pkg.calls)" = fromfile ]; ok "queue: the commands of a touched package are read from the machine file" $?
+) > "$T/res.U" 2>&1 &
 wait
 cat "$T"/res.* 2>/dev/null; n=$(grep -c . "$T/cnt"); bad=0; grep -q "^FAIL" "$T"/res.* 2>/dev/null && bad=1
 [ $bad = 0 ] && echo "queue-selftest: $n checks passed" || exit 1
