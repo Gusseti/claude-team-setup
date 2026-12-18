@@ -62,6 +62,7 @@ if [ -n "${F_FOREIGN:-}" ] && [ ! -e "$GH_STATE/foreign.done" ]; then   # a comm
   printf 'l1\nl2\nforeign\n' > "$GH_MERGE/shared.txt"; git -C "$GH_MERGE" commit -qam foreign; git -C "$GH_MERGE" push -q origin staging
 fi
 lines=""; fail=0
+printf '%s\n' "$@" > "$GH_STATE/cmds.$(grep -c . "$GH_STATE/receipt.calls")"
 for c in "$@"; do
   o="$(bash -c "$c" 2>&1)"; r=$?
   if [ $r = 0 ]; then lines="$lines- PASS: \`$c\`: $(printf '%s' "$o" | tail -1)"$'\n'
@@ -77,6 +78,7 @@ f=""; while [ $# -gt 0 ]; do case "$1" in --files-from) f="$2"; shift ;; esac; s
 echo "$(tr '\n' ' ' < "$f")" >> "$GH_STATE/jt.calls"
 c="$(grep -c . "$f")"
 if [ -n "${F_STRICT:-}" ]; then while read -r t; do [ -z "$t" ] || [ -e "$t" ] || { echo "FAIL $t > no such file: it did not run"; echo "Tests: 1 failed, $c total"; exit 1; }; done < "$f"; fi
+if [ -n "${F_FLAKE:-}" ] && [ ! -e "$GH_STATE/flake.done" ]; then touch "$GH_STATE/flake.done"; echo "FAIL $(head -1 "$f") > a flake"; echo "Tests: 1 failed, $c total"; exit 1; fi
 if [ -e ../BAD ]; then echo "FAIL $(grep . "$f" | tail -1) > the bad test: it broke"; echo "Tests: 1 failed, $c total"; exit 1; fi
 echo "Tests: $c passed, $c total"
 X
@@ -188,6 +190,19 @@ Q run
 Q run
 [ "$rc" = 0 ] && [[ "$lastline" == "QUEUE: STOPPED unchanged since the last stopped run"* ]] && [ "$(calls receipt.calls | wc -l | tr -d ' ')" = 1 ]; ok "queue: the next tick with the same input stops at once and runs no check" $?
 ) > "$T/res.S" 2>&1 &
+# S2. staging was red at the start of the run and moved during it: no stop, no owner question, the next run judges the new tip
+(
+fresh s2; ( cd "$D/seed" && git fetch -q origin && git checkout -q staging && git reset -q --hard origin/staging && echo x > BAD && git add BAD && git commit -q -m red && git push -q origin staging )
+mkpr 11 a.txt A; ready 11 "" a.test.ts
+E=(TEAM_MERGE_QUEUE=on F_FOREIGN=1); Q run
+[ "$rc" = 0 ] && [[ "$lastline" == "QUEUE: WAITING staging was red at "*"moved to"* ]] && ! staging_has a.txt && [ ! -e "$D/tmp/merge-queue/stopped.json" ]; ok "queue: staging that was red and moved during the run is no stop" $?
+) > "$T/res.S2" 2>&1 &
+# S3. a flake: the second check of the same group gets the same command texts, so check-receipt.sh keeps the passes
+(
+fresh s3; mkpr 11 a.txt A; ready 11 "" a.test.ts
+E=(TEAM_MERGE_QUEUE=on F_FLAKE=1); Q run
+[ "$lastline" = "QUEUE: DONE; merged #11" ] && [ "$(calls receipt.calls | wc -l | tr -d ' ')" = 2 ] && [ -s "$D/state/cmds.1" ] && cmp -s "$D/state/cmds.1" "$D/state/cmds.2"; ok "queue: after a flake the same group is checked with the same command texts" $?
+) > "$T/res.S3" 2>&1 &
 # L. one run at a time
 (
 fresh l; mkpr 11 a.txt A; ready 11 "" a.test.ts

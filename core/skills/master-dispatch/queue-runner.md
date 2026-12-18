@@ -12,10 +12,11 @@ Off: set the key to anything but `on` (or delete the line) and delete the schedu
 
 ```
 Run the merge queue once. Do exactly this and nothing else.
-1. Run `bash ~/.claude/gate/merge-queue.sh run` with run_in_background true, then wait for it with t3_background_wait. Read only the last 60 lines of its output file.
+1. Run `bash ~/.claude/gate/merge-queue.sh run` with run_in_background true and timeout 7200000 (the default of 30 minutes kills a long run in the middle), then wait for it with t3_background_wait. Read only the last 60 lines of its output file.
 2. For each block from `RELAY-BEGIN batch=<B-number> pr=<n>` to `RELAY-END`: find the batch thread with t3_thread_list whose title holds that B-number, and send the text of the block to it with t3_thread_send, mode queue. If no thread is found, send the block to the Master thread instead; its id is the value of TEAM_MASTER_THREAD, read with `grep '^TEAM_MASTER_THREAD=' ~/.claude/gate/team-setup.env`.
 3. If a PR merged or went red in this run, or the last output line starts with `QUEUE: STOPPED` and does not contain the word `unchanged`, send the Master thread ONE line about it (which PRs merged or went red, or the STOPPED line itself), mode queue.
 4. If the last output line starts with `QUEUE: IDLE`, `QUEUE: WAITING`, `QUEUE: BUSY` or `QUEUE: OFF`, do nothing more and end.
+5. If a person asks for the status in this thread, never answer from an earlier run: say whether your own run is still going, give its last output line with its time, and point to the Master thread for the rest.
 Never merge anything, never edit any file, never run any other command, never read any other file.
 ```
 

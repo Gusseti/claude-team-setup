@@ -317,8 +317,10 @@ members = fetched;
 if (!members.length) finish();
 
 // 5. The check commands of a group: the union of the lists, the guards once, each touched package once.
-function commandsFor(group, commits, runId) {
-  const dir = `${TMP}/merge-queue/${runId}`; fs.mkdirSync(dir, { recursive: true });
+// The folder of the lists is named by the tip of the group, not by the run: check-receipt.sh keeps a pass only for the same head and the same command text,
+// so after a flake only the commands that were red run again (2026-12-18: a run id in the path made every list run twice).
+function commandsFor(group, commits, suffix = '') {
+  const dir = `${TMP}/merge-queue/h-${commits[commits.length - 1].slice(0, 16)}${suffix}`; fs.mkdirSync(dir, { recursive: true });
   const uniq = (xs) => [...new Set(xs)];
   const tests = uniq(group.flatMap((m) => m.ready.tests)); const rdb = uniq(group.flatMap((m) => m.ready.rdb));
   const cmds = []; const jtOf = {};
@@ -347,7 +349,7 @@ if (o.dry) {
   plan(`group base origin/${BASE} at ${short(qbase)}; ${members.length} ready PR(s) in order: ${members.map((m) => `#${m.number} (${batchOf(m, m.ready)}, head ${short(m.head)})`).join(', ')}`);
   for (const x of b.bad) kick(x.m, x.m.ready, 'conflict', `This PR does not merge into ${BASE} plus the PRs before it in the group. Files: ${x.files.join(', ')}.`);
   if (b.ok.length) {
-    const c = commandsFor(b.ok, b.commits, `${runId}-dry`);
+    const c = commandsFor(b.ok, b.commits, '-dry');
     plan(`would build ${b.ok.length} merge commit(s) in the worktree ${WT_NAME} (${fs.existsSync(WT) ? 'exists' : 'would be created'}), then run ONE group check:`);
     plan(`  bash check-receipt.sh --group ${b.ok.map((m) => m.number).join(',')}${team('TEAM_RELATED_TESTS_CMD') ? ' --with-related' : ''} with ${c.cmds.length} command(s):`);
     for (const x of c.cmds) plan(`    ${x}`);
@@ -397,7 +399,7 @@ for (let round = 0; round <= members.length + 1 && group.length; round++) {
   }
   if (dropped) continue;
   if (!checkout(b.commits[b.commits.length - 1])) last(1, 'STOPPED could not check out the group in the worktree of the queue');
-  const c = commandsFor(group, b.commits, runId);
+  const c = commandsFor(group, b.commits);
   const outF = `${REPORTS}/queue-${runId}-receipt.txt`; const errF = `${REPORTS}/queue-${runId}-check.log`;
   plan(`round ${round}: group check of ${group.map((m) => `#${m.number}`).join(' ')} at ${short(b.commits[b.commits.length - 1])}: ${c.cmds.length} command(s); log ${errF}`);
   const argsC = [RECEIPT, '--group', group.map((m) => m.number).join(','), ...(team('TEAM_RELATED_TESTS_CMD') ? ['--with-related'] : []), ...c.cmds];
@@ -448,7 +450,13 @@ for (let round = 0; round <= members.length + 1 && group.length; round++) {
   if (full === null) last(1, 'STOPPED could not check out a commit of the group');
   const baseRed = runItems(0);
   if (baseRed === null) last(1, 'STOPPED could not check out a commit of the group');
-  if (baseRed === false) { say(`the failing items are red on ${BASE} itself (${short(qbase)}):\n${failText}`); last(1, `STOPPED red on ${BASE} without any PR of the group: nothing merged; the owner decides`); }
+  if (baseRed === false) {
+    // The tip was read when the run started. When the branch moved since then, the red may be fixed already: the next tick judges the new tip.
+    git(ROOT, ['fetch', '-q', 'origin', `+refs/heads/${BASE}:refs/remotes/origin/${BASE}`]);
+    const tip = git(ROOT, ['rev-parse', `origin/${BASE}`]).out.trim();
+    if (tip && tip !== qbase) last(0, `WAITING ${BASE} was red at ${short(qbase)} but moved to ${short(tip)} during the run: the next run checks the new tip`);
+    say(`the failing items are red on ${BASE} itself (${short(qbase)}):\n${failText}`); last(1, `STOPPED red on ${BASE} without any PR of the group: nothing merged; the owner decides`);
+  }
   let lo = 0; let hi = n;
   while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); const green = runItems(mid); if (green === null) last(1, 'STOPPED could not check out a commit of the group'); if (green) lo = mid; else hi = mid; }
   const culprit = group[hi - 1];
