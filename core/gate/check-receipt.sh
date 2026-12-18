@@ -327,6 +327,16 @@ if [ -n "$withrel" ]; then
   [ -z "${TEAM_RELATED_RDB_PATTERN:-}" ] || grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" >> "$run/related-rdb.txt"
   [ -z "${TEAM_RELATED_RDB_GREP:-}" ] || ( cd "$wdir" 2>/dev/null && grep -vxFf "$run/related-rdb.txt" "$run/related.txt" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$TEAM_RELATED_RDB_GREP" 2>/dev/null ) >> "$run/related-rdb.txt"
   grep -vxFf "$run/related-rdb.txt" "$run/related.txt" > "$run/related-plain.txt"
+  # A file that a plain `cd <run folder> && bash <jt.sh> [--rdb] --files-from <file>` command of this call already runs is not
+  # added again (2026-12-18: the first queue group ran about 450 files twice). Any other form of the command (a filter, a
+  # shard, a longer line) drops nothing, and the guard after the run still names a related file that did not run.
+  for wc in "${cmds[@]}"; do
+    [[ "$wc" =~ ^cd\ \"?${wdir//./\\.}\"?\ \&\&\ bash\ [^\ \;\&\|]*jt\.sh\"?(\ --rdb)?\ --files-from[\ =][^\ \;\&\|]+$ ]] || continue
+    wk=plain; [ -z "${BASH_REMATCH[1]}" ] || wk=rdb
+    wl="$(list_file "$wc")" || continue
+    tr -d '\r' < "$wl" | sed 's/^\.\///' | grep . > "$run/listed.txt" || continue
+    grep -vxFf "$run/listed.txt" "$run/related-$wk.txt" > "$run/left.txt"; mv "$run/left.txt" "$run/related-$wk.txt"
+  done
   wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gate/jt.sh\"}"; nrel=0
   for wk in plain rdb; do
     wf="$run/related-$wk.txt"; wn="$(grep -c . "$wf")"; [ "$wn" -gt 0 ] || continue

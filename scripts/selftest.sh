@@ -621,6 +621,12 @@ out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith.sh" TEAM_RELA
 [ "$rc" = 0 ] && echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb b.real.test.ts 1 total'; ok "check-receipt --with-related adds the related files the guard lists, real-DB ones with --rdb, under the run folder (learn R261)" $?
 FAKE_PR_HEAD="$crh" cr --with-related --dry-run 7 'true' >/dev/null; rc=$?
 [ "$rc" = 2 ]; ok "check-receipt --with-related is refused without TEAM_RELATED_TESTS_CMD (learn R261)" $?
+# a file that a --files-from command of the call already runs is not added again; a real-DB file in a plain list still runs with --rdb
+mkdir -p "$T/listed"; cp "$T/relrun.sh" "$T/listed/jt.sh"; printf 'a.test.ts\nb.real.test.ts\n' > "$T/listed/l.txt"
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith.sh" TEAM_RELATED_RUN_CMD="bash $T/relrun.sh" TEAM_RELATED_RUN_DIR=tests TEAM_RELATED_RDB_PATTERN='\.real\.' TEAM_RELATED_TESTS_MODE=warn cr --with-related --dry-run 7 "cd tests && bash $T/listed/jt.sh --files-from $T/listed/l.txt" 2>&1)"
+echo "$out" | grep -q 'Tests: plain a.test.ts b.real.test.ts 1 total' && ! echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb b.real.test.ts 1 total'; ok "check-receipt --with-related does not add a file the call already runs from a list" $?
+out="$(FAKE_PR_HEAD="$crh" TEAM_RELATED_TESTS_CMD="bash $T/relwith.sh" TEAM_RELATED_RUN_CMD="bash $T/relrun.sh" TEAM_RELATED_RUN_DIR=tests TEAM_RELATED_RDB_PATTERN='\.real\.' TEAM_RELATED_TESTS_MODE=warn cr --with-related --dry-run 7 "cd tests && bash $T/listed/jt.sh --files-from $T/listed/l.txt -t one" 2>&1)"
+echo "$out" | grep -q 'Tests: plain a.test.ts 1 total' && echo "$out" | grep -q 'Tests: rdb b.real.test.ts 1 total'; ok "check-receipt --with-related still adds every file when the listed run is filtered" $?
 # learn B794-3, B807-1: a related file that holds the real-database marker runs with --rdb although its path matches no pattern
 printf 'import { db } from "../support/real-db";\n' > "$T/cr/tests/c.test.ts"; printf 'it("p", () => 1);\n' > "$T/cr/tests/a.test.ts"
 printf '%s\n' 'printf "RELATED TESTS not in the run (2 of 2):\n  tests/a.test.ts\n  tests/c.test.ts\n" >&2; exit 1' > "$T/relwith2.sh"
