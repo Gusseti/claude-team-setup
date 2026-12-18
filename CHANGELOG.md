@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Temp folder cleanup, owner 2026-12-18**: `clean-worktrees.sh` now ends with the new `clean-temp.mjs`, which removes jest caches of worktrees that are gone, jest file maps older than 6 hours and browser profiles in agent scratchpads older than 48 hours. `symbol-tests.mjs` removes its own temp folder (1,238 had piled up).
 - **The selftest is gone, owner 2026-12-18**: it took 10 to 15 minutes and held up every change. `node scripts/check.mjs` replaces it and takes about half a minute. `install.sh` takes about 3 seconds instead of 14 (one Node pass finds linked skill folders, not one PowerShell start per skill).
 - **Compaction at 400,000 tokens, owner 2026-12-17** (was 200,000): a session keeps more of its own history before it is summarised. Agents that name a lower window keep it.
 - **Agent Office in plain words, owner 2026-12-17.** The speech bubbles, the panels and the newspaper say what an agent does in everyday words, with some personality, and no longer show commands, paths or test names (`core/office/friendly.mjs`). Each batch becomes a team with a name that comes from its subject.

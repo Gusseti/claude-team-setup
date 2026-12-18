@@ -16,4 +16,7 @@ args=(-NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$HERE/clean-worktr
 [ -n "$apply" ] && args+=("$apply")
 [ -n "$pushed" ] && args+=("$pushed")
 [ ${#names[@]} -gt 0 ] && args+=(-Names "$(IFS=,; echo "${names[*]}")")
-exec powershell.exe "${args[@]}"
+powershell.exe "${args[@]}"; rc=$?
+# Leftovers in the temp folder (old jest caches, browser profiles in scratchpads): never changes the exit code.
+node "$(cygpath -w "$HERE/clean-temp.mjs")" ${apply:+--apply} || true
+exit "$rc"
