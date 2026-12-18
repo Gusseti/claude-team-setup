@@ -18,7 +18,7 @@
 #   lanes-idle.sh stop <lane 0-3>    stop that lane now under its lock (Testdeck's Stop); exit 1 while a run holds it
 #   lanes-idle.sh used <lane 0-3>    record a use of the lane now
 #   lanes-idle.sh watch              start the watcher unless one runs: every 60 s a stop-idle pass, until no lane answers
-#   lanes-idle.sh stop-idle          one pass: stop each lane that answers, is not locked and is idle; it holds the lane
+#   lanes-idle.sh stop-idle          one pass: stop each lane that answers, is not locked, has no client and is idle; it holds the lane
 #                                    lock while it stops the server, so no run can take the lane meanwhile
 # Servers and the watcher start detached (Windows: Win32_Process Create, the way start-lanes-detached.ps1 does), so they
 # outlive the agent session or job that started them (learn R178). LANES_DETACH=inline runs them as plain background
@@ -128,6 +128,10 @@ case "${1:-}" in
       [ -f "$u" ] || { date +%s > "$u"; continue; }
       last=$(cat "$u" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=$now ;; esac
       [ $(( now - last )) -ge $(( IDLE_MIN * 60 )) ] || continue
+      # A live check's server uses the lane without its lock (owner 2026-12-18: a local check lost its database). Two
+      # threads are the event scheduler and this question; more means somebody is connected, which counts as a use.
+      thr=$(timeout 5 "$TEAM_RDB_MYSQLADMIN" -h127.0.0.1 -P"${MPORTS[$i]}" -uroot status 2>/dev/null | sed -n 's/.*Threads: \([0-9]*\).*/\1/p')
+      [ "${thr:-0}" -gt 2 ] && { echo "$now" > "$u"; continue; }
       mkdir "${LOCKS[$i]}" 2>/dev/null || continue   # a run holds the lane (or another stop does)
       stop_lane "$i" "after $(( (now - last) / 60 )) min without a run"
     done ;;
