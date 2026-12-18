@@ -31,7 +31,7 @@ if git -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
 else
   git -C "$REPO" worktree add -q -b "$branch" "$WT" "$base" || exit 2
 fi
-for pkg in "" server client admin tests; do
+for pkg in "" server client admin tests landing; do
   s="$SRC${pkg:+/$pkg}/node_modules"; t="$WT${pkg:+/$pkg}/node_modules"
   [ -d "$s" ] || { echo "skip ${pkg:-root}: no shared install at $s"; continue; }
   [ -e "$t" ] && { echo "skip ${pkg:-root}: $t exists"; continue; }
