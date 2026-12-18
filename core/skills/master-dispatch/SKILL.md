@@ -30,7 +30,7 @@ At most 4 `Batch` threads at once (owner 2026-11-20; the two sweep threads are r
 | normal | other bugs, features, tech-debt, tests | `claude-sonnet-5-5` |
 | small | `type: docs`, `type: chore`, copy, one-file fix | `claude-haiku-5-5` |
 
-Effort: Opus and Sonnet threads high, Haiku medium. **Trial (owner 2026-12-16):** the next 10 `normal` batches that should end on review path S run as Sonnet at `medium`, marked `EFFORT=medium` in the ledger. After the tenth compare cost per issue, fix rounds and bugs found after the merge with the high batches of 2 to 16 December, show the owner the numbers, and change this line only on their word. A trial batch that gets stuck goes on at high and counts as a failure. One severity per batch (ledger and titles use `C` for severe and high). Builders inside follow "Sonnet first" in `~/.claude/commands/orchestrate.md`.
+Effort (owner 2026-12-18, after a trial of 10 medium batches: 0 stuck, 1 rework, about half the cost): `normal` batches run as Sonnet at `medium`; batches that touch stock, login, company data, the database (schema, migrations, owner scripts) or money, and large builds, run at `high`. A medium batch that gets stuck goes on at high. Haiku helpers stay at medium. One severity per batch (ledger and titles use `C` for severe and high). Builders inside follow "Sonnet first" in `~/.claude/commands/orchestrate.md`.
 
 ## Dispatch
 
