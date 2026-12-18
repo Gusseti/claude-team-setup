@@ -1,0 +1,4 @@
+# Link the C runtime statically so the exe is self-contained (no VC++ redistributable), and restrict implicit DLL loads
+# to System32.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

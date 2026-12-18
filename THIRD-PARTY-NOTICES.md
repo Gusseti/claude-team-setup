@@ -1,6 +1,6 @@
 # Third-party notices
 
-This repository holds unmodified copies of third-party plugins and skills, so one `git clone` rebuilds the whole setup. Each copy keeps its own licence file inside its folder. The copies are not ours: never edit one by hand (see `CLAUDE.md`). Dates are the day the copy was taken from the machine the setup was packaged on.
+This repository holds unmodified copies of third-party plugins and skills (and one modified copy, `apps/testdeck/`, marked in its row), so one `git clone` rebuilds the whole setup. Each copy keeps its own licence file inside its folder. The copies are not ours: never edit one by hand (see `CLAUDE.md`). Dates are the day the copy was taken from the machine the setup was packaged on.
 
 ## Copied
 
@@ -18,6 +18,7 @@ This repository holds unmodified copies of third-party plugins and skills, so on
 | codebase-onboarding (playbook) | no version; upstream file `engineering/engineering-codebase-onboarding-engineer.md` at commit dca2ec4dfad6 | https://github.com/msitarzewski/agency-agents | MIT (`LICENSE`) | 2026-12-16 | `vendor/playbooks/codebase-onboarding/` | unmodified copy | 0.01 MB |
 | npm-supply-chain-check (playbook) | V22.5.0 (commit 2c1b87b3dadf; upstream folder `skills/npm-supply-chain-check`, author salemalem) | https://github.com/sickn33/agentic-awesome-skills | MIT for code, CC BY 4.0 for text (`LICENSE`, `LICENSE-CONTENT`) | 2026-12-16 | `vendor/playbooks/npm-supply-chain-check/` | unmodified copy | 0.01 MB |
 | pre-release-review (playbook) | V22.5.0 (commit 2c1b87b3dadf; upstream folder `skills/pre-release-review`, author chaunsin, from https://github.com/chaunsin/agent-skills) | https://github.com/sickn33/agentic-awesome-skills | Apache-2.0 (`LICENSE` added, see below) | 2026-12-16 | `vendor/playbooks/pre-release-review/` | unmodified copy plus the added `LICENSE` | 0.03 MB |
+| testdeck (app source) | 1.0.2 (tag `testdeck-v1.0.2` of the Toolboks add-ons repository, folder `addons/testdeck`) | the Toolboks add-ons repository (not published here) | MIT (`apps/testdeck/LICENSE`, copyright line kept as upstream wrote it) | 2026-12-18 | `apps/testdeck/` | modified: the Toolboks add-on runtime replaced by a window, a tray icon and a start with Windows; data folder, port check, first-start copy and queue admission changed (see `apps/testdeck/README.md`) | 0.6 MB |
 
 **Licence files.** `caveman`, `ponytail`, `superpowers` and `archify` shipped their own `LICENSE`. For `savvy-progress`, `impeccable`, `github-issues` and `code-review-and-quality` the copy had none, so the upstream licence text was added as `LICENSE` in the folder (fetched from the upstream repository's licence file through the GitHub API). That one file is the only addition to any copy. The playbooks are single files or folders out of larger repositories: the licence files of the repository they come from lie next to them (`pre-release-review` carries the one of its first author, whose licence it names).
 

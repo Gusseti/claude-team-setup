@@ -1,0 +1,51 @@
+# Testdeck
+
+A local queue for the heavy jobs of one Windows PC: jest runs, type checks, builds and release gates. Every such job
+asks Testdeck for a turn (HTTP on `127.0.0.1:47123`, loopback only). Testdeck decides how many jobs run at once and how
+many jest workers each gets, from the cores and RAM that are free, and the window shows what runs, what waits and why.
+
+The scripts of this repository (`core/gate/jt.sh`, `heavy.sh`, `slots.sh`, `testdeck-client.sh`) are its clients and
+need no change. Without Testdeck they use the file queue.
+
+## Build and install
+
+From the repository root: `bash install.sh --testdeck --apply` (dry run without `--apply`). It needs Rust
+(https://rustup.rs) and builds this folder with `cargo build --release`. Details and the switch-over from the Toolboks
+add-on are in the root `README.md`, section "Testdeck app".
+
+By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release/testdeck.exe`.
+
+## What it does
+
+- **Pages:** Overview (running jobs, the queue with the reason each job waits, the machine rail), DB lanes (the local
+  database lanes that real-database jest runs use), Cleanup (leftover processes, orphans, jest folders) and Settings.
+- **Tray:** closing the window hides it; the tray icon opens it again and has Pause queue, User mode, the answers to a
+  waiting gate, Start with Windows (off by default) and Quit.
+- **Command line:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
+  uses another port (0 = any free one).
+- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`). The environment
+  variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
+- **First start:** copies the settings, history, cache and known-red list of the Testdeck add-on of Toolboks once from
+  `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`. It only reads that folder and never overwrites a file the new
+  folder already has. A config that still holds the old defaults (0.75 GB per worker, 8 workers per run) gets the new
+  ones once.
+- **One queue per PC:** when the port is taken (the Toolboks add-on, another copy, another program) the window says what
+  holds it and what to turn off, and Testdeck starts no second queue.
+
+## How a job is admitted
+
+A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). The cores kept
+for the owner, the CPU limit for new jobs and the RAM reserve are set on the Settings page (the Test load presets set
+all four at once). Workers per jest run: the setting "Workers per jest run, at most" (16 by default), the number of test
+files, the free cores and the free RAM (0.5 GB per worker by default) decide; a real-database run (`rdb`) shares one
+lane and gets at most 8 unless it names a number. A job that does not fit does not hold back a smaller one behind it for
+the first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
+
+## Checks
+
+`cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` in this folder. The protocol tests start the real exe
+headless on a free port with a scratch data folder; they never touch the real data or port 47123.
+
+## Licence
+
+MIT, see `LICENSE`. The code started as the Testdeck add-on 1.0.2 of the Toolboks add-ons repository (same licence).

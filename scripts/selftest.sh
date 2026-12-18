@@ -20,6 +20,7 @@ parts_of() {
       core/gate/nit*|core/gate/issue-*|core/gate/late-log.sh|core/gate/own-prisma-client.sh|core/gate/gate.sh) p="$p tools" ;;
       core/gate/land.sh|core/gate/railway-read.sh|core/gate/sentry-read.sh|scripts/land-selftest.sh) p="$p install" ;;
       core/gate/merge-queue.*|scripts/queue-selftest.sh|core/gate/new-worktree.sh) p="$p install" ;;
+      apps/testdeck/*) p="$p install" ;;   # its Rust code is tested by cargo test; the install part runs the --testdeck cases
       *.md|config/team-setup.env.example) p="$p install" ;;
       *) echo "$PARTS"; return ;;
     esac
@@ -1430,6 +1431,25 @@ printf 'mentions %s here\n' "$word" >> "$cdo/docs/b-note.md"; out="$(cdx)"; rc=$
 
 ob=1; for f in reviews lanes ui tracker git-pr build check finish developer; do [ -f "$CLAUDE_HOME/orchestrate/$f.md" ] || ob=0; grep -q "orchestrate/$f.md" "$CLAUDE_HOME/commands/orchestrate.md" || ob=0; done; [ "$ob" = 1 ]; ok "orchestrate.md points at its nine on-demand files and they are installed (owner 2026-12-07)" $?
 grep -q 'run_in_background' "$CLAUDE_HOME/hooks/test-queue-wrap.js" && grep -q 'timeout 270' "$CLAUDE_HOME/CLAUDE.team.md" && ! grep -q 'at most 600000' "$CLAUDE_HOME/CLAUDE.team.md"; ok "the waiting rule caps one wait at 270 s and the test hook backgrounds heavy commands (owner 2026-12-07)" $?
+fi
+
+# Testdeck app (owner 2026-12-18): --testdeck is a dry run unless --apply, says what to install when Rust is missing, builds and
+# installs with --apply, and a normal run never builds it and prints one line about it. Runs on a copy of install.sh and the
+# Cargo.toml in a temp folder with a fake cargo, so nothing is built and the real apps/testdeck/target is never written.
+if part install; then
+td="$T/tdrepo"; mkdir -p "$td/apps/testdeck" "$T/tdfake" "$T/nohome"
+cp "$R/install.sh" "$td/"; cp "$R/apps/testdeck/Cargo.toml" "$td/apps/testdeck/"
+printf '#!/usr/bin/env bash\necho ran >> "%s/ran"\nmkdir -p target/release && echo exe > target/release/testdeck.exe\n' "$T/tdfake" > "$T/tdfake/cargo"; chmod +x "$T/tdfake/cargo"
+tdi() { TESTDECK_INSTALL_DIR="$T/tdinst" TESTDECK_SHORTCUT_DIR="$T/tdlnk" PATH="$T/tdfake:$PATH" bash "$td/install.sh" "$@" 2>&1; }
+out="$(tdi --testdeck)"; rc=$?
+[ $rc = 0 ] && echo "$out" | grep -q 'DRY RUN' && echo "$out" | grep -q 'testdeck.exe' && [ ! -e "$T/tdinst" ] && [ ! -e "$T/tdlnk" ] && [ ! -e "$T/tdfake/ran" ] && [ ! -e "$td/apps/testdeck/target" ]; ok "--testdeck without --apply prints the plan and builds and writes nothing" $?
+out="$(TESTDECK_INSTALL_DIR="$T/tdinst" TESTDECK_SHORTCUT_DIR="$T/tdlnk" HOME="$T/nohome" PATH="/usr/bin:/bin" bash "$td/install.sh" --testdeck --apply 2>&1)"; rc=$?
+[ $rc = 1 ] && echo "$out" | grep -q 'Rust is not installed' && echo "$out" | grep -q 'rustup.rs' && echo "$out" | grep -q 'Nothing was changed' && [ ! -e "$T/tdinst" ] && [ ! -e "$T/tdlnk" ]; ok "--testdeck --apply without Rust says what to install and changes nothing" $?
+out="$(tdi --testdeck --apply)"; rc=$?
+[ $rc = 0 ] && [ "$(cat "$T/tdinst/testdeck.exe" 2>/dev/null)" = exe ] && [ "$(wc -l < "$T/tdfake/ran" | tr -d ' ')" = 1 ] && { ! command -v powershell.exe >/dev/null 2>&1 || [ -f "$T/tdlnk/Testdeck.lnk" ]; } && [ ! -e "$CLAUDE_HOME/testdeck.exe" ]; ok "--testdeck --apply builds once, installs the exe and makes the Start menu shortcut" $?
+tdi --testdeck --apply >/dev/null; [ $? = 0 ] && [ -z "$(ls "$T/tdinst" | grep -v '^testdeck.exe$')" ]; ok "--testdeck --apply again replaces the exe and leaves no temp file" $?
+rm -f "$T/tdfake/ran"; out="$(tdi)"
+[ ! -e "$T/tdfake/ran" ] && [ "$(echo "$out" | grep -c '^testdeck:')" = 1 ] && echo "$out" | grep -q 'bash install.sh --testdeck'; ok "a normal install run never builds Testdeck and prints one line about it" $?
 fi
 
 if part install; then echo "part-sizes orchestrate.md=$sz1 B, SKILL.md=$sz2 B, builder-self-check.md=$sz3 B"; fi
