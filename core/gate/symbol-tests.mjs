@@ -80,6 +80,7 @@ if (process.argv[1] && /symbol-tests\.mjs$/.test(process.argv[1])) {
   const byName = new Map();
   let out = '';
   try { out = git(['-C', top, 'grep', '-o', '-w', '-F', '-f', pf, ...inTree]); } catch { out = ''; }
+  fs.rmSync(pf.slice(0, -'/names'.length), { recursive: true, force: true });
   for (const line of out.split('\n')) {
     const at = line.lastIndexOf(':');
     if (at < 0) continue;
