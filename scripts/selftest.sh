@@ -1184,6 +1184,11 @@ acq() { grep '^/acquire ' "$T/td10.rec" | head -1; }
 seq -f 'x/%g.test.js' 1 100 > "$T/jt100.txt"
 err="$(JT_MIN_WORKERS_WAIT=6 JT_MIN_WORKERS_POLL=1 jtt --files-from "$T/jt100.txt")"
 echo "$err" | grep -q '^jt: 3 worker(s) for 100 suites is too few; asking again' && [ "$(grep -c '^/release .*75' "$T/td10.rec")" -ge 1 ] && echo "$err" | grep -q '^jt: --maxWorkers=3$'; ok "jt.sh: a long run granted too few workers asks again, then takes what it gets" $?
+acq | grep -q '"suites":100.*"max_workers":16'; ok "jt.sh: a long run asks the broker for up to 16 workers, not the broker's own 8 (owner 2026-12-18)" $?
+mkdir -p "$T/jtrun/many/sub"; for n in $(seq 1 21); do : > "$T/jtrun/many/sub/f$n.test.js"; done; : > "$T/jtrun/many/helper.js"
+jtt many/ >/dev/null; acq | grep -q '"suites":21.*"max_workers":16'; ok "jt.sh: a folder pattern counts its test files (owner 2026-12-18)" $?
+jtt --rdb many/ >/dev/null; a="$(acq)"; echo "$a" | grep -q '"suites":21' && ! echo "$a" | grep -q '"max_workers"'; ok "jt.sh: a real-DB run names no larger worker count, it shares one database lane" $?
+rm -rf "$T/jtrun/many"
 err="$(jtt a.test.js)"; ! echo "$err" | grep -q 'too few'; ok "jt.sh: a short run takes any worker count" $?
 err="$(jtt a.test.js sub/b.test.js)"; a="$(acq)"
 echo "$a" | grep -q '"label":"a.test.js sub/b.test.js"' && echo "$a" | grep -q '"suites":2' && ! echo "$a" | grep -q '"max_workers"' && ! echo "$a" | grep -q '"rdb"' \

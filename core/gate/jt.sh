@@ -213,7 +213,10 @@ if [ -z "$JT_NESTED" ]; then
   elif [ -n "$JT_PATTERNS" ]; then
     TD_SUITES=0
     while IFS= read -r _a; do
-      case "$_a" in '') ;; *.test.*|*.spec.*) TD_SUITES=$((TD_SUITES + 1)) ;; *) TD_SUITES=""; break ;; esac
+      # A folder ("meta/") counts its test files: without a count the broker gave a run of 107 files 2 workers (owner 2026-12-18).
+      case "$_a" in '') ;; *.test.*|*.spec.*) TD_SUITES=$((TD_SUITES + 1)) ;;
+        */) if [ -d "$_a" ]; then TD_SUITES=$((TD_SUITES + $(find "$_a" -name node_modules -prune -o -type f \( -name '*.test.*' -o -name '*.spec.*' \) -print | grep -c .))); else TD_SUITES=""; break; fi ;;
+        *) TD_SUITES=""; break ;; esac
     done <<< "$JT_PATTERNS"
   fi
   TD_MAX_WORKERS=""
@@ -221,19 +224,24 @@ if [ -z "$JT_NESTED" ]; then
     *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
     *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
   esac
+  _jt_callerw="$TD_MAX_WORKERS"
+  # Without a number the broker stops at 8 workers a job, so half of a 32-thread PC stayed idle (owner 2026-12-18). A long run
+  # names JT_BIG_WORKERS (16); the broker still grants no more than the free cores and RAM carry. Not for a real-DB run: its
+  # workers share one database lane.
+  if [ -z "$TD_MAX_WORKERS" ] && [ -z "$TD_RDB" ] && [ "${TD_SUITES:-0}" -ge 20 ]; then TD_MAX_WORKERS="${JT_BIG_WORKERS:-16}"; fi
 fi
 _jt_ts=$(date +%s%3N)
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
 # Jest cannot change its worker count once it runs, so a long run granted 2 workers in a short RAM dip kept 2 for 23
 # minutes (owner 2026-12-10; 8 workers: 6). A run of 100 suites or more that got under JT_MIN_WORKERS (4) gives its
 # place back and asks again, for at most JT_MIN_WORKERS_WAIT seconds (300).
-if [ -z "$JT_NESTED" ] && [ "${TD_SUITES:-0}" -ge 100 ] && [ -z "$TD_MAX_WORKERS" ]; then
+if [ -z "$JT_NESTED" ] && [ "${TD_SUITES:-0}" -ge 100 ] && [ -z "$_jt_callerw" ]; then
   _jt_until=$((SECONDS + ${JT_MIN_WORKERS_WAIT:-300}))
   while [ -n "${TD_TICKET:-}" ] && [ "${TD_WORKERS:-9}" -lt "${JT_MIN_WORKERS:-4}" ] && [ "$SECONDS" -lt "$_jt_until" ]; do
-    echo "jt: $TD_WORKERS worker(s) for $TD_SUITES suites is too few; asking again in 30 s" >&2
+    echo "jt: $TD_WORKERS worker(s) for $TD_SUITES suites is too few; asking again in ${JT_MIN_WORKERS_POLL:-10} s" >&2
     td_release 75
     unset JT_SLOT_HELD
-    sleep "${JT_MIN_WORKERS_POLL:-30}"
+    sleep "${JT_MIN_WORKERS_POLL:-10}"
     TD_REQUEUE_OK=1 slot_take
   done
 fi
