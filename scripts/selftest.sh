@@ -19,6 +19,7 @@ parts_of() {
       core/gate/jt*|core/gate/rdb-lock*|core/gate/lanes-idle.sh) p="$p jt td" ;;
       core/gate/nit*|core/gate/issue-*|core/gate/late-log.sh|core/gate/own-prisma-client.sh|core/gate/gate.sh) p="$p tools" ;;
       core/gate/land.sh|core/gate/railway-read.sh|core/gate/sentry-read.sh|scripts/land-selftest.sh) p="$p install" ;;
+      core/gate/merge-queue.*|scripts/queue-selftest.sh|core/gate/new-worktree.sh) p="$p install" ;;
       *.md|config/team-setup.env.example) p="$p install" ;;
       *) echo "$PARTS"; return ;;
     esac
@@ -145,6 +146,7 @@ node "$CLAUDE_HOME/hooks/batch-size-guard.selftest.js" >/dev/null 2>&1; ok "batc
 node "$CLAUDE_HOME/hooks/helper-only.selftest.js" >/dev/null 2>&1; ok "helper-only self-check (a read helper runs its one script and text filters, nothing else; owner 2026-12-16)" $?
 for a in railway sentry; do grep -q "hooks/helper-only.js.* $a-read.sh" "$CLAUDE_HOME/agents/$a.md" && grep -qx 'tools: Bash' "$CLAUDE_HOME/agents/$a.md" && grep -q 'OWNER-OK' "$CLAUDE_HOME/agents/$a.md"; ok "the $a helper is locked to its read script and asks for the owner's yes on production" $?; done
 out="$(bash "$R/scripts/land-selftest.sh" 2>&1)"; rc=$?; [ $rc = 0 ] || echo "$out"; ok "land.sh, railway-read.sh and sentry-read.sh self-check (owner 2026-12-16)" $rc
+out="$(bash "$R/scripts/queue-selftest.sh" 2>&1)"; rc=$?; [ $rc = 0 ] || echo "$out"; ok "merge-queue.sh self-check: a green group, a conflict, a red group that bisects, a migration PR refused, a dry run, ready (owner 2026-12-18)" $rc
 node "$CLAUDE_HOME/hooks/group-lookups.selftest.js" >/dev/null 2>&1; ok "group-lookups self-check (two single look-ups in a row get the note, grouped ones do not; owner 2026-12-11)" $?
 node "$CLAUDE_HOME/hooks/delivery-check.selftest.js" >/dev/null 2>&1; ok "delivery-check self-check (unpushed, wrong head, uncommitted edit)" $?
 : > "$T/empty.gitconfig"; GIT_CONFIG_GLOBAL="$T/empty.gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$CLAUDE_HOME/gate/clean-worktrees.selftest.js" >/dev/null 2>&1; ok "clean-worktrees self-check (locked and held worktrees are skipped whole; Windows only)" $?
@@ -544,6 +546,12 @@ FAKE_PR_HEAD="$crh" cr 7 'true' >/dev/null; rc=$?
 [ "$rc" = 0 ] && [ "$(head -1 "$T/cr.posted")" = "Check: PASS (head $crh)" ]; ok "check-receipt posts the receipt when every command passes" $?
 rm -f "$T/cr.posted"; out="$(FAKE_PR_HEAD="$crh" cr 7 'true' 'exit 3')"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$T/cr.posted" ] && echo "$out" | grep -q '^- FAIL (exit 3): `exit 3`'; ok "check-receipt posts nothing when a command fails" $?
+# 8c-group --group (owner 2026-12-18, the merge queue): HEAD is no PR head, no PR is read, nothing is posted, the receipt goes to stdout
+rm -f "$T/cr.posted"; out="$(FAKE_PR_HEAD="not-the-head" cr --group 7,8 'echo "Tests:       3 passed, 3 total"')"; rc=$?
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "Check: PASS (head $crh)" ] && echo "$out" | grep -q '^- PASS: `echo .*Tests:       3 passed' && [ ! -e "$T/cr.posted" ]; ok "check-receipt --group prints the group receipt for the worktree HEAD, reads no PR and posts nothing" $?
+out="$(FAKE_PR_HEAD="not-the-head" cr --group 7,8 'true' 'exit 3')"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/cr.posted" ] && echo "$out" | grep -q '^Check: FAIL' && echo "$out" | grep -q '^- FAIL (exit 3): `exit 3`'; ok "check-receipt --group fails the group receipt when a command fails" $?
+out="$(cr --group 7,x 'true')"; rc=$?; [ "$rc" = 2 ]; ok "check-receipt --group refuses a group that is no list of PR numbers" $?
 # 8c2 the receipt's diff guard line (owner 2026-11-29): a shortcut on an added line fails it, warn only reports it
 crdg() { GIT_CONFIG_GLOBAL="$T/cr.gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$T/crd" "$@"; }
 mkdir -p "$T/crd"; crdg init -q -b main; printf 'export const a = 1;\n' > "$T/crd/a.ts"; crdg add a.ts; crdg commit -q -m base; crdg update-ref refs/remotes/origin/main HEAD

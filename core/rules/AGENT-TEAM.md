@@ -45,7 +45,7 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
 - `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
 - `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
-- `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs), `land.sh` (check, merge into the integration branch, deploy wait and issue close in one command). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
+- `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs), `land.sh` (check, merge into the integration branch, deploy wait and issue close in one command), `merge-queue.sh` (optional merge queue, off by default: batches call `ready`, a scheduled runner checks and merges a group of up to 5 PRs; `gate/README.md`, "Merge queue"). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
 
 ## Settings worth knowing
 - `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in `~/.claude/settings.json` caps nesting at 2 layers (lead -> agent -> one more layer).

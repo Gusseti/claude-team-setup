@@ -43,6 +43,8 @@ fs.appendFileSync(process.env.LOG, "guard\n");
 if (process.env.F_NO_REVIEW) { console.log("REFUSE #5: no review verdict names the head"); process.exit(1); }
 console.log("PASS #5: approved");
 if (!fs.existsSync(process.env.RECEIPT)) { console.log("REFUSE #5 check: no check receipt"); process.exit(1); }
+if (process.env.F_CRASH) process.exit(1);
+if (process.env.F_STALE) { console.log("REFUSE #5 stale: a file changed on origin/staging"); process.exit(1); }
 X
 chmod +x "$T"/bin/*
 export PATH="$T/bin:$PATH" LOG="$T/log" RECEIPT="$T/has-receipt" F_MERGE="$merge" F_LIVE="$merge" F_VERSION="$later"
@@ -69,6 +71,12 @@ E=(F_LIVE="$before"); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == "LAND: ME
 E=(F_DEP=FAILED); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == *"api is FAILED"* ]] && ! grep -q 'issue close' "$LOG"; ok "land: a failed deployment closes nothing" $?
 E=(F_VERSION="$before"); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == *"version address shows"* ]]; ok "land: an old version address is not live" $?
 bash "$T/gate/freeze.sh" on 5 test >/dev/null; E=(A=1); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at freeze:"* ]] && ! merged; ok "land: a release freeze stops it" $?; bash "$T/gate/freeze.sh" off >/dev/null
+E=(F_STALE=1); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge guard:"*"stale"* ]] && ! merged; ok "land: a stale head is refused" $?
+E=(F_STALE=1); L 5 --stale-ok --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as"* ]] && merged; ok "land --stale-ok: the queue's own stale-head check replaces the guard's (owner 2026-12-18)" $?
+E=(F_CRASH=1 F_STALE=1); L 5 --stale-ok -- t; [ $rc = 1 ] && ! merged; ok "land --stale-ok: a guard that crashes without a REFUSE line never passes" $?
+E=(F_NO_REVIEW=1); L 5 --stale-ok -- t; [ $rc = 1 ] && ! merged; ok "land --stale-ok still refuses every other guard question" $?
+E=(F_STATE=MERGED); L 5 --merged "$merge" --close 7 --note "Queued."; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as"* ]] && ! merged && grep -q 'issue close 7 .*Merged in #5 .*Queued' "$LOG" && ! grep -q '^receipt\|^guard' "$LOG"; ok "land --merged: waits for the deploy and closes the issues, merges and checks nothing (owner 2026-12-18)" $?
+E=(F_STATE=OPEN); L 5 --merged "$merge" --close 7; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at state:"* ]] && ! grep -q 'issue close' "$LOG"; ok "land --merged: a PR that is not merged is refused" $?
 E=(A=1); L 5 --dry-run -- t; [ $rc = 0 ] && ! merged && ! grep -q ^receipt "$LOG"; ok "land: --dry-run runs no check and merges nothing" $?
 
 rr() { : > "$LOG"; out="$(cd "$T/repo" && bash "$T/gate/railway-read.sh" "$@" 2>&1)"; rc=$?; }

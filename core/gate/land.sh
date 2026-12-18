@@ -10,6 +10,10 @@
 #                    must name the issue. Leave out an issue that still needs a live check or that the PR fixes only partly.
 #   --no-wait        do not wait for the deploy (issues are closed right after the merge).
 #   --dry-run        run the questions that come before the check and stop.
+#   --stale-ok       (the merge queue only, owner 2026-12-18) do not count the merge guard's "stale head" refusal: the queue checked this
+#                    PR together with what arrived on the integration branch and left a PR whose files overlap a later commit to the next group.
+#   --merged <sha>   (the merge queue only) the PR is already merged as <sha>: skip the check and the merge, wait for the deploy and
+#                    close the issues, exactly as after a merge of this script.
 # It never does more than a person may do by the rules:
 #   - only an open PR that is not a draft, whose base is TEAM_INTEGRATION_BRANCH; a base named main, master, production, prod or
 #     release is refused even when the config names it, so it can never release;
@@ -30,7 +34,7 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/config.sh"
 stop() { echo "LAND: STOPPED at $1: $2"; exit 1; }
-pr=""; closes=(); note=""; wait_deploy=1; dry=0; related=(); cmds=()
+pr=""; closes=(); note=""; wait_deploy=1; dry=0; related=(); cmds=(); stale_ok=0; merged_sha=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --close) shift; case "${1:-}" in ""|*[!0-9]*) stop arguments "--close takes an issue number" ;; esac; closes+=("$1") ;;
@@ -38,6 +42,8 @@ while [ $# -gt 0 ]; do
     --with-related) related=(--with-related) ;;
     --no-wait) wait_deploy=0 ;;
     --dry-run) dry=1 ;;
+    --stale-ok) stale_ok=1 ;;
+    --merged) shift; merged_sha="${1:-}"; case "$merged_sha" in ""|*[!0-9a-f]*) stop arguments "--merged takes a commit sha" ;; esac ;;
     --) shift; cmds=("$@"); break ;;
     [0-9]*) case "$1" in *[!0-9]*) stop arguments "'$1' is not a PR number" ;; esac; pr="$1" ;;
     *) stop arguments "unknown argument '$1' (check commands go after --)" ;;
@@ -50,6 +56,17 @@ guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 [ -r "$guard" ] || stop config "hooks/merge-guard.js is missing"
 
 # ---- questions before the check ---------------------------------------------------------------------------------------
+if [ -n "$merged_sha" ]; then
+  info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,baseRefName,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
+  field() { printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(String(j[process.argv[1]]??""))' "$1"; }
+  [ "$(field state)" = MERGED ] || stop state "PR #$pr is not merged"
+  base="$(field baseRefName)"; body="$(field body)"; merge="$merged_sha"
+  if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr is merged as ${merged_sha:0:9}; the issues would be closed"; exit 0; fi
+  [ "$base" = "$TEAM_INTEGRATION_BRANCH" ] || stop base "PR #$pr went to $base, not to $TEAM_INTEGRATION_BRANCH"
+  for n in "${closes[@]}"; do
+    printf '%s' "$body" | grep -qE "#$n([^0-9]|$)" || stop issues "the body of PR #$pr does not name #$n"
+  done
+else
 info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,headRefOid,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
 field() { printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(String(j[process.argv[1]]??""))' "$1"; }
 state="$(field state)"; base="$(field baseRefName)"; head="$(field headRefOid)"; body="$(field body)"
@@ -67,7 +84,15 @@ done
 frozen() { bash "$here/freeze.sh" status 2>/dev/null | grep -q '^freeze: ON'; }
 if frozen; then stop freeze "a release freeze is on"; fi
 # Before the long check only the missing receipt may be open: a missing verdict, body line or a stale head stops here.
-judge() { node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1; }
+judge() {
+  local o r; o="$(node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1)"; r=$?
+  # Only when the guard refused with at least one stale-head line and nothing else: a guard that crashed prints no REFUSE line and never passes.
+  if [ $r -eq 1 ] && [ "$stale_ok" = 1 ]; then
+    local ref; ref="$(printf '%s\n' "$o" | grep -E '^(REFUSE|merge-guard:)')"
+    if [ -n "$ref" ] && ! printf '%s\n' "$ref" | grep -qvE '^REFUSE #[0-9]+ stale: '; then r=0; fi
+  fi
+  printf '%s\n' "$o"; return $r
+}
 verdict="$(judge)"; jrc=$?
 if [ $jrc -ne 0 ]; then
   other="$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | grep -vE '^REFUSE #[0-9]+ check: ' | head -2)"
@@ -91,6 +116,7 @@ if frozen; then stop freeze "a release freeze is on"; fi
 merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || stop merge "$merge"
 case "$merge" in ""|*[!0-9a-f]*) stop merge "GitHub gave no merge commit: $merge" ;; esac
 echo "merged #$pr as ${merge:0:9}"
+fi
 
 # ---- wait for the deploy -------------------------------------------------------------------------------------------------
 # holds <commit>: the commit is the merge or comes after it
