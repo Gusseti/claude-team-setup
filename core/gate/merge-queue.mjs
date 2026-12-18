@@ -37,7 +37,9 @@ const here = fwd(path.dirname(fileURLToPath(import.meta.url)));
 const REPO = team('TEAM_GH_REPO');
 const BASE = team('TEAM_INTEGRATION_BRANCH', 'staging');
 const ROOT = fwd(team('TEAM_REPO'));
-const TMP = fwd(team('TEAM_TMP_DIR') || process.env.TMPDIR || '/tmp');
+// The same default as config.sh. Never `/tmp` on Windows: node writes it to <drive>:\tmp while Git Bash reads another folder, and the
+// missing test list then looks red on staging itself (2026-12-18, the first real run).
+const TMP = fwd(team('TEAM_TMP_DIR') || (process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}/Temp` : process.env.TMPDIR || '/tmp'));
 const REPORTS = fwd(team('TEAM_REPORTS_DIR') || path.join(ROOT || '.', '.claude', 'reports'));
 const ENABLED = team('TEAM_MERGE_QUEUE') === 'on';
 const MAX = Math.min(5, Math.max(1, parseInt(team('TEAM_QUEUE_MAX', '5'), 10) || 5));

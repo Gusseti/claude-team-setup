@@ -249,6 +249,12 @@ E=(A=1); RQ 11 11; [ "$rc" = 3 ] && [[ "$out" == "READY: OFF"* ]]; ok "queue rea
 fresh r3; mkpr 11 a.txt A; E=(TEAM_MERGE_QUEUE=on); ( cd "$D/seed" && git checkout -q pr11 && echo late > late.txt && git add late.txt && git commit -q -m late ); RQ 11 11; [ "$rc" = 1 ] && [[ "$out" == *"not the pushed head"* ]]; ok "queue ready: a local HEAD that is not the pushed head is refused" $?
 
 ) > "$T/res.G" 2>&1 &
+# T. without TEAM_TMP_DIR the test list goes to the folder config.sh uses, never to /tmp (node and Git Bash read two folders there)
+(
+fresh t; mkpr 11 a.txt A; ready 11 "" a.test.ts; mkdir -p "$D/lad/Temp"
+E=(TEAM_MERGE_QUEUE=on TEAM_TMP_DIR= LOCALAPPDATA="$DW/lad"); Q run --no-window
+[ "$lastline" = "QUEUE: DONE; merged #11" ] && ls "$D"/lad/Temp/merge-queue/*/tests.txt >/dev/null 2>&1; ok "queue: without TEAM_TMP_DIR the test list lands in the machine temp folder of config.sh" $?
+) > "$T/res.T" 2>&1 &
 wait
 cat "$T"/res.* 2>/dev/null; n=$(grep -c . "$T/cnt"); bad=0; grep -q "^FAIL" "$T"/res.* 2>/dev/null && bad=1
 [ $bad = 0 ] && echo "queue-selftest: $n checks passed" || exit 1
