@@ -38,9 +38,9 @@ The tag is the only thing a person edits; the hashes are written by the sync scr
 
 **Config.** The scripts now read `~/.claude/gate/team-setup.env` through `config.sh`. The six files above need none of it (they name no project), so Testdeck can install them without the env file. `gate.sh`, `rdb-lock.sh` and friends stay out of the pin.
 
-**Bumping.** In this repo: change the script, `bash scripts/selftest.sh`, update `CHANGELOG.md` and `VERSION`, tag `vX.Y.Z`. In the add-on: edit `tag` in `gate-pin.json`, run `sync-gate.sh`, review the diff of the vendored files, run the add-on's tests (the queue tests in `addons/testdeck/tests`, plus one `jt.sh` run against a fake jest), release a new add-on version. The add-on version notes name the tag it carries.
+**Bumping.** In this repo: change the script, `node scripts/check.mjs`, update `CHANGELOG.md` and `VERSION`, tag `vX.Y.Z`. In the add-on: edit `tag` in `gate-pin.json`, run `sync-gate.sh`, review the diff of the vendored files, run the add-on's tests (the queue tests in `addons/testdeck/tests`, plus one `jt.sh` run against a fake jest), release a new add-on version. The add-on version notes name the tag it carries.
 
-**Compatibility.** Pin only on tags whose `slots.sh` still honours `TESTDECK_DISABLE`, the `td_*` function names and the exit codes 3 (cancelled) and 4 (freeze). Add a small contract test in this repo (`selftest.sh`) for those three before the first pinned tag.
+**Compatibility.** Pin only on tags whose `slots.sh` still honours `TESTDECK_DISABLE`, the `td_*` function names and the exit codes 3 (cancelled) and 4 (freeze). Add a small contract test in this repo for those three before the first pinned tag.
 
 ## Open points
 

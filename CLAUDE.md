@@ -9,11 +9,11 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 ## Changing a rule file, script, hook or agent
 
 1. Edit it here (under `core/`, `project-template/`, `settings/`, `config/`, `scripts/`, `docs/`).
-2. Run the three checks: `bash scripts/check-no-secrets.sh`, `bash scripts/check-generic.sh`, `bash scripts/selftest.sh` (it runs the parts that cover the files changed against `origin/main`, all at the same time; `--all` runs every part, about 10 minutes on a busy machine; owner 2026-12-15). A change that touches only Markdown runs `bash scripts/check-docs.sh` instead (owner 2026-12-13). Reason: the selftest tests the scripts, the hooks and the installer, which rule text cannot break; the fast check runs the first two checks itself and what the selftest asserts about the text (the size budgets, the phrases and the links). It exits 2 and names the file when the change is not docs-only: a file that is not `.md`, a `.md` file added or removed under `core/`, `vendor/` or `plugins/`, or a changed front matter there (front matter is configuration of an agent, command or skill, not text). Then run the selftest.
+2. Run the one check: `node scripts/check.mjs` (about half a minute, everything at once: syntax, the tests the hooks bring themselves, secrets, project names, rule text and one real install into a temporary folder). It does not run the gate scripts for real: try a changed script once by hand on the case you changed and say so in the commit. Only for a change of `land.sh` or `merge-queue.mjs`, which merge code by themselves: also `bash scripts/land-selftest.sh` or `bash scripts/queue-selftest.sh`, once. Reason: the old selftest took 10 to 15 minutes and held up every change, so the owner had it removed (2026-12-18); do not build it again.
 3. Commit and push.
 4. `bash install.sh` (dry run: read it), then `bash install.sh --apply`.
 
-A new machine-wide check that can turn a green run red (a log scan, a stricter exit code) ships in warn mode first, or only after one full run of the project suites under it is clean (learn R119): the selftest of this repository does not run a project's suites.
+A new machine-wide check that can turn a green run red (a log scan, a stricter exit code) ships in warn mode first, or only after one full run of the project suites under it is clean (learn R119): the check of this repository does not run a project's suites.
 
 Never edit the installed copy and leave it. Reason: the next `--apply` replaces it (the old file goes to a backup folder) and your edit is gone.
 

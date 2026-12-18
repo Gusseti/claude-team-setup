@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # land-selftest.sh: land.sh, railway-read.sh and sentry-read.sh with stand-ins for gh, railway, curl, the receipt and the merge
-# guard (no network, nothing outside a temp folder). Called by selftest.sh; prints one FAIL line per red case.
+# guard (no network, nothing outside a temp folder). Run it by hand after a change of one of them; prints one FAIL line per red case.
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

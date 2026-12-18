@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # queue-selftest.sh: merge-queue.sh (owner order 2026-12-18) with real git repositories and stand-ins for gh, the merge guard,
 # the receipt script and jt.sh (no network, nothing outside a temp folder). land.sh runs for real, so the head-SHA merge, the
-# --stale-ok and --merged paths are covered too. Called by selftest.sh; prints one FAIL line per red case.
+# --stale-ok and --merged paths are covered too. Run it by hand after a change of merge-queue.mjs; prints one FAIL line per red case.
 set -u
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

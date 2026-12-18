@@ -140,17 +140,13 @@ items() {
   # Agent Office (/office): the local website. Its tests stay in the repository.
   for f in $(find core/office -type f -not -path '*/test/*' 2>/dev/null | sort); do echo "claude|$f|office/${f#core/office/}"; done
 }
-# linked_elsewhere <dir>: true when <dir> is a symbolic link or an NTFS junction (its real place differs from its path)
-linked_elsewhere() {
-  local d="$1" real exp
-  [ -L "$d" ] && return 0
-  [ -d "$d" ] || return 1
-  real="$(cd -P "$d" 2>/dev/null && pwd)"; exp="$(cd -P "$(dirname "$d")" 2>/dev/null && pwd)/$(basename "$d")"
-  [ -n "$real" ] && [ "$real" != "$exp" ] && return 0
-  if command -v cygpath >/dev/null 2>&1 && command -v powershell.exe >/dev/null 2>&1; then
-    [ -n "$(powershell.exe -NoProfile -Command "(Get-Item -LiteralPath '$(cygpath -w "$d")' -Force).LinkType" 2>/dev/null | tr -d '\r')" ] && return 0
-  fi
-  return 1
+# linked_skills: the names of the vendored skills whose folder under $CLAUDE_HOME/skills is a symbolic link or an NTFS junction.
+# One node pass for all of them (owner 2026-12-18: one PowerShell start per skill took 11 of the 14 s of an install).
+linked_skills() {
+  node -e '
+const fs = require("fs"), path = require("path"), [src, home] = process.argv.slice(1);
+let names = []; try { names = fs.readdirSync(path.join(src, "vendor", "skills")); } catch {}
+for (const n of names) { try { if (fs.lstatSync(path.join(home, "skills", n)).isSymbolicLink()) console.log(n); } catch {} }' "$(winpath "$SRC")" "$(winpath "$CLAUDE_HOME")"
 }
 # statuses <apply 0|1>: reads scope|source|destination lines and adds |new, |same or |changed (line endings ignored) and a
 # result: empty, `backupfail` or `writefail`. With 1 it writes each new or changed file (a changed one is first copied to
@@ -262,14 +258,11 @@ mode="DRY RUN (nothing is written; add --apply)"; [ "$APPLY" -eq 1 ] && mode="AP
 # vendored skills whose target folder is a link: skipped, one line each (on stderr under --check, which prints only the count on stdout)
 LINKED=" "
 if want skills; then
-  for sd in "$SRC"/vendor/skills/*/; do
-    [ -d "$sd" ] || continue
-    sn="$(basename "$sd")"
-    if linked_elsewhere "$CLAUDE_HOME/skills/$sn"; then
-      LINKED="$LINKED$sn "
-      if [ "$CHECK" -eq 1 ]; then echo "linked   skills/$sn  (linked elsewhere, skipped)" >&2; else printf '%-8s %s  (linked elsewhere, skipped)\n' linked "skills/$sn"; fi
-    fi
-  done
+  while IFS= read -r sn; do
+    sn="${sn%$'\r'}"; [ -n "$sn" ] || continue
+    LINKED="$LINKED$sn "
+    if [ "$CHECK" -eq 1 ]; then echo "linked   skills/$sn  (linked elsewhere, skipped)" >&2; else printf '%-8s %s  (linked elsewhere, skipped)\n' linked "skills/$sn"; fi
+  done < <(linked_skills)
 fi
 
 # selected: the items of the chosen scope, without vendored skills whose folder is linked elsewhere
