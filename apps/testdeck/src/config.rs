@@ -17,6 +17,10 @@ const OLD_MAX_WORKERS_PER_JOB: u32 = 8;
 /// 1: RAM per worker 0.5 GB and no cap of 8 workers per jest run.
 const DEFAULTS_VERSION: u32 = 1;
 
+fn no_defaults_version() -> u32 {
+    0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -78,8 +82,9 @@ pub struct Config {
     /// Keep the jest caches under `disk_cache_cap_gb` by deleting the oldest unused cache folder first.
     pub disk_cache_cap_enabled: bool,
     pub disk_cache_cap_gb: f32,
-    /// Which set of defaults this file was last upgraded to (0 = a config from before the numbering). Written by
-    /// `load`; see `DEFAULTS_VERSION`.
+    /// Which set of defaults this file was last upgraded to; a file without the field is from before the numbering,
+    /// so 0 (not the current number). Written by `load`; see `DEFAULTS_VERSION`.
+    #[serde(default = "no_defaults_version")]
     pub defaults_version: u32,
 }
 

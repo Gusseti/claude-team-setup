@@ -13,6 +13,10 @@ fn run_key() -> PCWSTR {
 }
 
 fn name() -> PCWSTR {
+    // The tests use a value of their own: they never touch the real one.
+    #[cfg(test)]
+    return w!("Testdeck-test");
+    #[cfg(not(test))]
     w!("Testdeck")
 }
 
@@ -61,5 +65,23 @@ pub fn is_enabled() -> bool {
             None,
             None,
         ) == ERROR_SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_is_off_until_turned_on_and_turns_off_again() {
+        super::set(false).unwrap();
+        assert!(
+            !super::is_enabled(),
+            "off by default: nothing writes the value at start"
+        );
+        super::set(true).unwrap();
+        assert!(super::is_enabled());
+        super::set(false).unwrap();
+        assert!(!super::is_enabled());
+        // Turning off twice is not an error.
+        super::set(false).unwrap();
     }
 }

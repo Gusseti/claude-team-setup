@@ -462,7 +462,7 @@ mod tests {
         let (s, port, _stop) = admission("e3", 64.0).await;
         tokio::task::spawn_blocking(move || {
             for _ in 0..3 {
-                let r = ask(port, r#"{"kind":"jest"}"#);
+                let r = ask(port, r#"{"kind":"jest","max_workers":8}"#);
                 assert_eq!(r["status"], "granted", "{r}");
             }
             let st = s.status_json();
@@ -510,9 +510,12 @@ mod tests {
     async fn e7_the_new_fields_are_optional_and_cap_the_workers() {
         let (_s, port, _stop) = admission("e7", 64.0).await;
         tokio::task::spawn_blocking(move || {
-            // An old client's body: the grant stays within what jt.sh runs.
+            // An old client's body: the grant stays within the setting (16 workers per run).
             let old = ask(port, r#"{"kind":"jest","command":"jest"}"#);
-            assert!((1..=8).contains(&old["workers"].as_u64().unwrap()), "{old}");
+            assert!(
+                (1..=16).contains(&old["workers"].as_u64().unwrap()),
+                "{old}"
+            );
             let one = ask(
                 port,
                 r#"{"kind":"jest","suites":1,"label":"meta/a.test.ts","rdb":true}"#,

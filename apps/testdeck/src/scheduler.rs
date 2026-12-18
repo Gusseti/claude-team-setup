@@ -23,9 +23,10 @@ pub const RAM_PROMISE_SECS: Secs = 60.0;
 pub const MAX_RUNNING: u32 = 12;
 /// Cores a running job reserves at least, also while it does next to nothing.
 const MIN_JOB_CORES: f32 = 0.5;
-/// A real-database run shares one database lane between its workers: with no number of its own (`max_workers`) it
-/// gets at most this many. Any other request has no cap but the setting, its files, the free cores and the free RAM.
-const RDB_WORKER_CAP: u32 = 8;
+/// With no number of its own (`max_workers`), a real-database run, which shares one database lane between its workers,
+/// and a build or another job that has no use for many cores get at most this many. A jest run has no cap but the
+/// setting, its files, the free cores and the free RAM.
+const OTHER_WORKER_CAP: u32 = 8;
 /// A job that does not fit lets a smaller one behind it start, but only while it has waited less than this long: a
 /// first job is never starved. The same time as `STARVATION_SECS`, where the first job gets its grant.
 pub const BACKFILL_SECS: Secs = 120.0;
@@ -214,13 +215,10 @@ fn worker_cap(cfg: &Config, req: &Request) -> u32 {
         return 1;
     }
     let suites = req.suites.filter(|_| req.kind == Kind::Jest);
+    let open = req.kind == Kind::Jest && !crate::history::is_rdb(req.rdb, &req.command);
     let own = req
         .max_workers
-        .unwrap_or(if crate::history::is_rdb(req.rdb, &req.command) {
-            RDB_WORKER_CAP
-        } else {
-            u32::MAX
-        });
+        .unwrap_or(if open { u32::MAX } else { OTHER_WORKER_CAP });
     cfg.max_workers_per_job
         .min(own)
         .min(suites.unwrap_or(u32::MAX))
@@ -1073,6 +1071,11 @@ mod tests {
         assert_eq!(first(big(false, None)), 16, "the setting (16) decides");
         assert_eq!(first(big(true, None)), 8, "a database run shares one lane");
         assert_eq!(first(big(true, Some(12))), 12, "unless it names a number");
+        let build = Request {
+            command: "next build".into(),
+            ..req(Kind::Build)
+        };
+        assert_eq!(first(build), 8, "a build has no use for more");
         let small = Request {
             suites: Some(5),
             ..req(Kind::Jest)

@@ -213,7 +213,7 @@ fn load(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
     number(
         ui,
         "Workers per jest run, at most",
-        "A script that sends no cap of its own gets at most this; a real-database run gets at most 8.",
+        "A jest run that sends no cap of its own gets at most this; a real-database run or a build gets at most 8.",
         &mut d.max_workers_per_job,
         1..=64,
         "",

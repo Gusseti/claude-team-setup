@@ -37,8 +37,8 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). The cores kept
 for the owner, the CPU limit for new jobs and the RAM reserve are set on the Settings page (the Test load presets set
 all four at once). Workers per jest run: the setting "Workers per jest run, at most" (16 by default), the number of test
-files, the free cores and the free RAM (0.5 GB per worker by default) decide; a real-database run (`rdb`) shares one
-lane and gets at most 8 unless it names a number. A job that does not fit does not hold back a smaller one behind it for
+files, the free cores and the free RAM (0.5 GB per worker by default) decide; a real-database run (`rdb`), which shares one
+lane, and a build or another job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for
 the first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
 
 ## Checks
