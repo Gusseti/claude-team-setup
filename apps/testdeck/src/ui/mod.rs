@@ -79,11 +79,12 @@ pub(crate) struct Snapshot {
     pub foreign_busy: u32,
     pub cores_usable: u32,
     pub cores_owner: u32,
-    /// Cores the whole PC keeps busy (10 s average).
-    pub cpu_busy: f32,
+    /// Cores the test databases use, and the ones everything else keeps busy: the sum of `others`.
+    pub cores_db: f32,
+    pub cores_other: f32,
     pub ram_free_gb: f32,
     pub ram_total_gb: f32,
-    /// The other programs by group, agents first.
+    /// Who uses `cores_other`, agents first; Windows last.
     pub others: Vec<crate::others::Group>,
     pub points: Vec<LoadPoint>,
     pub ribbon: Vec<Done>,
@@ -166,10 +167,11 @@ impl Hub {
             foreign_busy: c.foreign_busy,
             cores_usable: capacity.cores_usable,
             cores_owner: capacity.cores_owner,
-            cpu_busy: c.load.cpu_avg / 100.0 * c.cores as f32,
+            cores_db: c.load.others.databases.cores,
+            cores_other: capacity.cores_other,
             ram_free_gb: c.load.ram_free_gb,
             ram_total_gb: c.load.ram_total_gb,
-            others: c.load.others.clone(),
+            others: c.load.others.lines(capacity.cores_other),
             points: c.load.history.iter().copied().collect(),
             ribbon: c.ribbon.iter().cloned().collect(),
             guard_log: c.guard_log.iter().cloned().collect(),
@@ -405,6 +407,7 @@ mod tests {
                 ram_mb: 780.0,
                 up_secs: 4360,
             }),
+            redis: None,
             cpu_history: vec![0.1, 0.4],
             used_unix: None,
             stops_in_secs: Some(660),
@@ -461,21 +464,24 @@ mod tests {
             last_poll: 0.0,
             why: "Needs 3.0 GB free above the reserve; 2.8 GB is free.".into(),
         });
-        c.load.others = vec![
+        c.load.others.groups = vec![
             crate::others::Group {
                 name: "Claude".into(),
                 cores: 1.5,
                 ram_gb: 2.5,
+                ..Default::default()
             },
             crate::others::Group {
                 name: "msedge".into(),
                 cores: 0.7,
                 ram_gb: 3.5,
+                ..Default::default()
             },
             crate::others::Group {
                 name: "Everything else".into(),
                 cores: 0.3,
                 ram_gb: 1.2,
+                ..Default::default()
             },
         ];
         c.ended.push(Leftover {

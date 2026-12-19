@@ -57,11 +57,6 @@ fn legend(ui: &mut Ui, color: Option<Color32>, words: &str, number: String) {
     });
 }
 
-fn mysqld_cores(snap: &Snapshot) -> f32 {
-    let lanes = snap.lanes.lanes.iter();
-    lanes.filter_map(|l| l.mysqld.as_ref()?.cores).sum()
-}
-
 fn mysqld_ram_mb(snap: &Snapshot) -> f32 {
     let lanes = snap.lanes.lanes.iter();
     lanes.filter_map(|l| Some(l.mysqld.as_ref()?.ram_mb)).sum()
@@ -82,11 +77,9 @@ fn cpu(ui: &mut Ui, snap: &Snapshot) {
         })
         .collect();
     let of_jobs: f32 = users.iter().map(|u| u.2).sum();
-    let of_lanes = mysqld_cores(snap);
-    let other = (snap.cpu_busy - of_jobs - of_lanes).max(0.0);
-    users.push((LANES, "DB lanes (mysqld)".into(), of_lanes));
-    users.push((OTHER, "Other programs".into(), other));
-    let used = of_jobs + of_lanes + other;
+    users.push((LANES, "Test databases".into(), snap.cores_db));
+    users.push((OTHER, "Other programs".into(), snap.cores_other));
+    let used = of_jobs + snap.cores_db + snap.cores_other;
     card(ui, |ui| {
         heading(
             ui,
@@ -201,7 +194,7 @@ fn figures(ui: &mut Ui, name: impl FnOnce(&mut Ui), cores: RichText, gb: RichTex
     });
 }
 
-/// Who the other programs are: the agents, then the largest programs by name, then the rest (`others.rs`).
+/// Who the other programs are (`others.rs`); the cores add up to the "Other programs" line of the CPU card.
 fn others(ui: &mut Ui, snap: &Snapshot) {
     if snap.others.is_empty() {
         return;

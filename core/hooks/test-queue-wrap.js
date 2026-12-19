@@ -1,5 +1,5 @@
 // PreToolUse(Bash): machine-wide test queue (owner rule 2026-11-17).
-// A raw heavy command (jest, next build, tsc, eslint, npm test/typecheck/build/lint) is rewritten to run inside
+// A raw heavy command (jest, next build, tsc, eslint, playwright test, npm test/typecheck/build/lint/smoke:browser) is rewritten to run inside
 // ~/.claude/gate/heavy.sh, so it waits for a queue slot; raw jest also gets the queue's worker count.
 // Every other command goes through unchanged: the hook prints nothing.
 // Hook decides (Testdeck, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
@@ -9,7 +9,9 @@
 // its turn (owner 2026-12-11; its cache lives 1 hour). Testdeck down: as before.
 const http = require('http');
 
-const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+typecheck:\S+)/;
+const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
+// A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
+const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
 const SKIP = /jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 
@@ -30,7 +32,7 @@ function segmentsOf(cmd) {
 function wrap(cmd) {
   if (SKIP.test(cmd)) return null;
   const segments = segmentsOf(cmd);
-  if (!segments.some((s) => HEAVY.test(s))) return null;
+  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s))) return null;
   let inner = cmd;
   if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
   return `bash ~/.claude/gate/heavy.sh bash -c '${inner.replace(/'/g, "'\\''")}'`;
@@ -106,6 +108,9 @@ if (require.main === module && process.argv[2] === '--self-test') {
   const t = (c, want) => { const got = wrap(c); if (!!got !== want) { console.error('FAIL', c, got); process.exitCode = 1; } };
   t('npx jest foo', true); t('cd tests && npx jest foo', true); t('npm run typecheck', true); t('cd client && npx next build', true);
   t('git status', false); t('bash ~/.claude/gate/jt.sh foo', false); t('git commit -m "run npx jest"', false); t('npx jest --listTests', false);
+  t('npx playwright test a.pw.ts', true); t('cd tests && npm run smoke:browser', true); t('cd tests && E2E_X=1 npm run smoke:browser:local -- --mode extended', true);
+  t('npm run smoke:browser:local -- --hold', false); t('npm run build && npm run smoke:browser:local -- --build --hold', false); t('npx playwright test --ui', false);
+  t('node my-recording.mjs', false); t('npx playwright install chromium', false); t('grep -n "npx playwright test" README.md', false);
   if (!wrap('npx jest a').includes('--maxWorkers=${JT_WORKERS:-2}')) { console.error('FAIL workers'); process.exitCode = 1; }
   const g = (c, want) => { if (callsGate(c) !== want) { console.error('FAIL callsGate', c); process.exitCode = 1; } };
   g('bash ~/.claude/gate/jt.sh foo', true); g('cd tests && timeout 120 bash ~/.claude/gate/jt.sh x', true); g('X=1 bash heavy.sh npx tsc', true);

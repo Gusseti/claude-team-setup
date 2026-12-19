@@ -169,6 +169,12 @@ pub struct Env {
     pub gate_ask: bool,
     /// Logical CPU cores of this PC.
     pub cores: u32,
+    /// Cores the jobs and the test databases used over the same 10 s as `cpu_avg`, with the jobs that ended in them.
+    pub jobs_avg: f32,
+    /// Cores the test databases use now.
+    pub db_cores: f32,
+    /// Cores of the other programs that have a name (`others.rs`).
+    pub named_cores: f32,
 }
 
 /// What is free right now.
@@ -178,10 +184,12 @@ pub struct Capacity {
     pub cores_owner: u32,
     /// All cores but those.
     pub cores_usable: u32,
-    /// Cores the Testdeck jobs reserve.
+    /// Cores the Testdeck jobs and their databases reserve.
     pub cores_jobs: f32,
-    /// Cores other programs keep busy.
+    /// Cores everything else keeps busy, Windows included.
     pub cores_other: f32,
+    /// The part of `cores_other` no program accounts for: Windows and short-lived processes.
+    pub cores_windows: f32,
     pub cores_free: f32,
     /// RAM reserved for young jobs that they do not use yet.
     pub ram_promised_gb: f32,
@@ -351,21 +359,38 @@ impl Scheduler {
         }
     }
 
-    /// What is free right now. Cores: all but the owner's, minus what the jobs reserve, minus what other programs
-    /// keep busy (the machine's average minus the measured jobs). RAM: free, minus the reserve and the promises.
+    /// What is free right now. Cores: all but the owner's, minus what the jobs and their databases reserve, minus what
+    /// other programs keep busy (the machine's average minus the jobs' average over the same seconds). Programs with a
+    /// name count in full. Windows and short-lived processes count only above the cores that are set aside anyway: the
+    /// ones kept for the owner, where no job runs, and the ones a young job has reserved and does not use yet, at most
+    /// as many as it uses, since a job that uses nothing causes no such work either. So the cores that are busy now plus
+    /// the workers of the next job never pass the cores of the PC.
+    /// RAM: free, minus the reserve and the promises.
     pub fn capacity(&self, cfg: &Config, env: &Env) -> Capacity {
         let cores_owner = owner_cores(cfg, env.user_mode, env.cores);
         let cores_usable = env.cores - cores_owner;
-        let reserved: f32 = self
-            .running
-            .iter()
-            .map(|r| reserved_cores(r, env.now))
-            .sum();
-        let cores_jobs = reserved + env.stale_jobs as f32 * MIN_JOB_CORES;
-        let measured: f32 = self.running.iter().filter_map(|r| r.used_cores).sum();
+        let (mut reserved, mut unused, mut unused_rdb, mut own_windows) = (0.0, 0.0, 0.0, 0.0);
+        for r in &self.running {
+            let used = r.used_cores.unwrap_or(0.0);
+            let keeps = reserved_cores(r, env.now);
+            reserved += keeps;
+            unused += keeps - used;
+            own_windows += used.min(keeps - used);
+            if crate::history::is_rdb(r.req.rdb, &r.req.command) {
+                unused_rdb += keeps - used;
+            }
+        }
+        // A young real-database run has reserved the cores its database uses.
+        let db_inside = env.db_cores.min(unused_rdb);
+        let cores_jobs =
+            reserved + env.db_cores - db_inside + env.stale_jobs as f32 * MIN_JOB_CORES;
         let busy = env.cpu_avg / 100.0 * env.cores as f32;
-        let cores_other = (busy - measured).max(0.0);
-        let cores_free = (cores_usable as f32 - cores_jobs - cores_other).max(0.0);
+        let cores_other = (busy - env.jobs_avg).max(env.named_cores);
+        let cores_windows = cores_other - env.named_cores;
+        let set_aside = cores_owner as f32 + own_windows.min(unused - db_inside);
+        let windows_counted = (cores_windows - set_aside).max(0.0);
+        let cores_free =
+            (cores_usable as f32 - cores_jobs - env.named_cores - windows_counted).max(0.0);
         let ram_promised_gb: f32 = self
             .running
             .iter()
@@ -385,6 +410,7 @@ impl Scheduler {
             cores_usable,
             cores_jobs,
             cores_other,
+            cores_windows,
             cores_free,
             ram_promised_gb,
             ram_free_gb,
@@ -760,6 +786,8 @@ mod tests {
             cpu_avg,
             ram_free_gb,
             cores: 32,
+            // All of it belongs to programs with a name.
+            named_cores: cpu_avg / 100.0 * 32.0,
             ..Env::default()
         }
     }
@@ -816,13 +844,18 @@ mod tests {
             r.used_cores = Some(used);
         }
         // Young: 8 + 8 + 12 (it uses more than granted) + 6. 14 measured of 16 busy: 2 belong to other programs.
-        let young = s.capacity(&cfg(), &env(1019.0, 50.0, 100.0));
+        let at = |now| Env {
+            jobs_avg: 14.0,
+            named_cores: 2.0,
+            ..env(now, 50.0, 100.0)
+        };
+        let young = s.capacity(&cfg(), &at(1019.0));
         assert_eq!((young.cores_jobs, young.cores_other), (34.0, 2.0));
-        assert!(s.admit(&cfg(), &env(1019.0, 50.0, 100.0)).is_empty());
+        assert!(s.admit(&cfg(), &at(1019.0)).is_empty());
         // Floor 0.5 for the idle one: 1 + 0.5 + 12 + 1.
-        let old = s.capacity(&cfg(), &env(1020.0, 50.0, 100.0));
+        let old = s.capacity(&cfg(), &at(1020.0));
         assert_eq!((old.cores_jobs, old.cores_free), (14.5, 13.5));
-        assert_eq!(workers(&mut s, &cfg(), &env(1020.0, 50.0, 100.0)), [8]);
+        assert_eq!(workers(&mut s, &cfg(), &at(1020.0)), [8]);
     }
 
     #[test]
@@ -835,6 +868,90 @@ mod tests {
         s.running[0].phase = Some("run".into());
         s.running[0].run_since = Some(2000.0);
         assert_eq!((held(&s, 2019.0), held(&s, 2020.0)), (8.0, 0.5));
+    }
+
+    /// `busy` cores of 32, of which the jobs used `jobs` and named programs `named`; the rest is Windows.
+    fn load(now: Secs, busy: f32, jobs: f32, named: f32) -> Env {
+        Env {
+            jobs_avg: jobs,
+            named_cores: named,
+            ..env(now, busy / 32.0 * 100.0, 100.0)
+        }
+    }
+
+    #[test]
+    fn e5_the_test_databases_count_with_the_jobs_and_not_as_other_programs() {
+        let rdb = Request {
+            rdb: true,
+            max_workers: Some(4),
+            ..req(Kind::Jest)
+        };
+        let mut s = Scheduler::new();
+        s.enqueue(rdb, 1000.0, true);
+        s.admit(&cfg(), &env(1000.0, 0.0, 100.0));
+        s.running[0].used_cores = Some(1.0);
+        // The run uses 1 core, its MySQL 2, a game 5.
+        let at = |now| Env {
+            db_cores: 2.0,
+            ..load(now, 8.0, 3.0, 5.0)
+        };
+        // Young: its 4 reserved cores hold the database too. Later: what both use.
+        let young = s.capacity(&cfg(), &at(1010.0));
+        assert_eq!((young.cores_jobs, young.cores_other), (4.0, 5.0));
+        assert_eq!(young.cores_free, 21.0);
+        let old = s.capacity(&cfg(), &at(1030.0));
+        assert_eq!((old.cores_jobs, old.cores_other), (3.0, 5.0));
+        // Another kind of job reserves nothing for a database.
+        s.running[0].req.rdb = false;
+        assert_eq!(s.capacity(&cfg(), &at(1010.0)).cores_jobs, 6.0);
+    }
+
+    #[test]
+    fn e6_windows_work_first_fills_the_cores_that_are_set_aside_and_programs_count_in_full() {
+        let s = Scheduler::new();
+        let free = |s: &Scheduler, e: Env| s.capacity(&cfg(), &e).cores_free;
+        // 30 usable, 2 kept for the owner.
+        assert_eq!(free(&s, load(1000.0, 10.0, 0.0, 10.0)), 20.0, "a game");
+        assert_eq!(free(&s, load(1000.0, 10.0, 0.0, 0.0)), 22.0, "Windows");
+        let both = s.capacity(&cfg(), &load(1000.0, 10.0, 0.0, 6.0));
+        assert_eq!((both.cores_other, both.cores_windows), (10.0, 4.0));
+        assert_eq!(both.cores_free, 22.0);
+        // A young job with 8 workers uses 3 cores: 3 of the 7 Windows cores are its own work, 2 fit on the owner's
+        // cores, 2 count.
+        let mut s = queued(&[Kind::Jest]);
+        s.admit(&cfg(), &env(1000.0, 0.0, 100.0));
+        s.running[0].used_cores = Some(3.0);
+        assert_eq!(free(&s, load(1010.0, 10.0, 3.0, 0.0)), 20.0);
+        // One that has not started yet causes none of it, and neither does one past its first 20 s.
+        s.running[0].used_cores = None;
+        assert_eq!(free(&s, load(1010.0, 7.0, 0.0, 0.0)), 17.0);
+        s.running[0].used_cores = Some(3.0);
+        assert_eq!(free(&s, load(1030.0, 10.0, 3.0, 0.0)), 22.0);
+    }
+
+    #[test]
+    fn e6_the_busy_cores_and_the_new_workers_never_pass_the_cores_of_the_pc() {
+        for kind in [Kind::Jest, Kind::Build] {
+            for used in [0.0, 1.0, 4.0, 8.0] {
+                for (named, windows) in [(0.0, 0.0), (0.0, 12.0), (9.0, 6.0), (20.0, 3.0)] {
+                    for age in [5.0, 60.0] {
+                        let mut s = queued(&[kind]);
+                        s.admit(&cfg(), &env(1000.0, 0.0, 100.0));
+                        s.running[0].used_cores = Some(used);
+                        for _ in 0..4 {
+                            s.enqueue(req(Kind::Jest), 1000.0 + age, true);
+                        }
+                        let busy = used + named + windows;
+                        let e = load(1000.0 + age, busy, used, named);
+                        let new: u32 = workers(&mut s, &cfg(), &e).iter().sum();
+                        assert!(
+                            busy + new as f32 <= 32.0,
+                            "{kind:?} used {used}, named {named}, Windows {windows}, age {age}: {new} new workers"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

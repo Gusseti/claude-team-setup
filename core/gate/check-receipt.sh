@@ -289,6 +289,18 @@ rdb_quiet() {
         !j.foreign_busy && ((j.load || {}).ram_free_gb || 0) >= Number(process.argv[1]);
       process.exit(q ? 0 : 1) } catch (e) { process.exit(1) } })' "${TEAM_RDB_SPLIT_RAM_GB:-8}"
 }
+# related_guard <cap> <run list>: the project's related-tests guard, in a queue turn of 1 worker (owner 2026-12-19: its jest
+# lookup keeps one core busy for over a minute and the broker booked it as another program). This script holds no turn itself,
+# so the guard never waits for a turn of its own call; under a gate or another holder heavy.sh takes none. The guard's own exit
+# code comes back through a file, because heavy.sh also exits by itself (3 cancelled in the queue, 4 release freeze) and 3 from
+# the guard means "capped": a guard that never ran is exit 1.
+related_guard() {
+  rm -f "$run/guard.rc"
+  TEAM_RELATED_TESTS_CAP="$1" TD_KIND=lint TD_MAX_WORKERS=1 TD_LABEL="related tests lookup" JT_WORKERS=1 bash "$gate/heavy.sh" \
+    bash -c "( $TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\" ); echo \$? > \"\$2\"" _ "$2" "$run/guard.rc" 2>&1
+  [ -s "$run/guard.rc" ] || { echo "related tests guard did not run: the test queue gave it no turn"; return 1; }
+  return "$(cat "$run/guard.rc")"
+}
 cmds=("$@")
 direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
 # --with-related (owner 2026-12-06, learn R261): the related-tests guard is run first with an empty run list, and the test
@@ -299,7 +311,7 @@ direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
 if [ -n "$withrel" ]; then
   [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
   : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
-  wout="$(TEAM_RELATED_TESTS_CAP="${TEAM_RELATED_TESTS_CAP:-300}" bash -c "$TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\"" _ "$wl" 2>&1)"; wrc=$?
+  wout="$(related_guard "${TEAM_RELATED_TESTS_CAP:-300}" "$wl")"; wrc=$?
   wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
   printf '%s\n' "$wout" | sed 's/\x1b\[[0-9;]*m//g' \
     | awk -v pre="$wpre" '/^RELATED TESTS .*not in the run/ { on = 1; next } on && /^  [^ ]/ { sub(/^  /, ""); sub(/  \(.*$/, ""); if (pre != "" && index($0, pre) == 1) $0 = substr($0, length(pre) + 1); print; next } { on = 0 }' \
@@ -497,7 +509,7 @@ if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed"
   # The label names the limit in use, so a value that is no positive whole number counts as 300 (learn B654).
   [[ $rcap =~ ^[1-9][0-9]*$ ]] || { echo "check-receipt: TEAM_RELATED_TESTS_CAP=$rcap is not a positive integer; using 300" >&2; rcap=300; }
   # Captured first, then copied to stderr: tee /dev/stderr reopens stderr and empties a log file it is redirected to.
-  rout="$(TEAM_RELATED_TESTS_CAP="$rcap" bash -c "$TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\"" _ "$rl" 2>&1)"; rrc=$?
+  rout="$(related_guard "$rcap" "$rl")"; rrc=$?
   printf '%s\n' "$rout" >&2
   rm -f "$ranf"
   rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"

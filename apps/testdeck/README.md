@@ -41,6 +41,25 @@ files, the free cores and the free RAM (0.5 GB per worker by default) decide; a 
 lane, and a build or another job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for
 the first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
 
+Free cores are the cores of the PC, minus:
+
+1. **The cores kept for you.** No job but a gate runs on them.
+2. **The jobs.** In its first 20 seconds, and while it waits for a database lane, a job reserves one core per worker;
+   after that it counts with the cores it is measured to use. MySQL and Redis of the test lanes count with the jobs; a
+   young real-database run has already reserved the cores its database uses.
+3. **Other programs with a name** (a browser, a game, the agents, test work without a ticket): in full.
+4. **Windows and short-lived processes:** only what does not fit on cores that are set aside anyway. Those are the cores
+   kept for you, and the cores a job in its first seconds has reserved and does not use yet, at most as many as it uses:
+   much of this work (file system, virus scanner, processes that start and end) is caused by the jobs, and their
+   reservation has paid for it. The cores that are busy at the grant plus the workers of the new job never pass the cores
+   of the PC.
+
+"Other programs" is what the PC does minus what the jobs do, both averaged over the same 10 seconds, so the work of a
+job that has just ended is not booked as another program. Its lines on the Overview add up to the number: the agents,
+"Agents' browsers" (headless or script-driven Chrome), "No ticket: jest in wB12" (a `jest`, `next build`, `tsc`, `eslint` or
+`cargo` process that did not ask for a turn, with the folder of its checkout: that is a leak to close), the four
+largest programs, and "Windows and short-lived".
+
 ## Checks
 
 `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` in this folder. The protocol tests start the real exe

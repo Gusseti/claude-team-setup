@@ -533,6 +533,13 @@ pub fn listening_mysqld(port: u16) -> Option<Mysqld> {
         .then_some(figures)
 }
 
+/// Pid of the `redis-server.exe` listening on `port`; None when nothing or another program listens there.
+pub fn listening_redis(port: u16) -> Option<u32> {
+    let pid = listener_pid(port)?;
+    let image = image_path(pid)?.to_ascii_lowercase();
+    image.ends_with("\\redis-server.exe").then_some(pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
