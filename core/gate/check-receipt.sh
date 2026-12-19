@@ -35,7 +35,7 @@
 # Testdeck broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
 # TEAM_RDB_SPLIT_RAM_GB (default 8) GB free RAM, the largest `jt.sh --rdb --files-from <file>` command whose file
 # names at least TEAM_RDB_SPLIT_MIN (default 60; 0 turns the split off) test files runs as 2 shards at the same time,
-# each with half of the files (every second line) and --maxWorkers=4 (one 8-worker run of RAM in all); rdb-lock gives
+# each with half of the files (every second line); the test broker sizes both (owner 2026-12-19); rdb-lock gives
 # each shard its own lane. The other --rdb commands of the call start at once beside them.
 # Not split: --serial, a command that names its own workers, --shard or RDB_FORCE_LANE, or a busy machine or a
 # broker that does not answer. Each shard is its own receipt line with its own Tests line,
@@ -208,10 +208,11 @@ stop_other() {
 # stop_mark <index> <phase of the failed command>: the exit code word of a stopped command, for its receipt line.
 stop_mark() { if [ "${phase[$1]:-}" = "$2" ]; then echo stopped; else echo stopped-other; fi > "$run/$1.stopped"; }
 # start_command <command> <output file>: starts it in the background (its pid in $!). A plain command goes through
-# heavy.sh for its own admission (see "All at once" above); the others queue themselves.
+# heavy.sh for its own admission (see "All at once" above); the others queue themselves. A script that starts jt.sh itself
+# belongs to the others: inside a place of 1 worker its 91 test files ran one by one for 9 to 12 minutes (owner 2026-12-19).
 start_command() {
   local kind=lint mb="" w=""
-  case "$1" in *jt.sh*|*heavy.sh*|*rdb-lock.sh*|*gate.sh*) bash -c "$1" > "$2" 2>&1 & return ;; esac
+  case "$1" in *jt.sh*|*heavy.sh*|*rdb-lock.sh*|*gate.sh*|*core-set.mjs*) bash -c "$1" > "$2" 2>&1 & return ;; esac
   case "$1" in
     *"next build"*) kind=build ;;
     *tsc*|*typecheck*) kind=tsc ;;
@@ -389,11 +390,11 @@ if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$s
     if [ -n "$par" ] || rdb_quiet; then
       grep -vE '^[[:space:]]*(#|$)' "$bf" | awk -v a="$run/shard1.txt" -v b="$run/shard2.txt" 'NR % 2 { print > a; next } { print > b }'
       c="${cmds[$best]}"; n2=${#cmds[@]}; lf="${c#*--files-from}"; lf="${lf#[ =]}"; lf="${lf%%[ ;&|]*}"
-      cmds[$n2]="${c/"$lf"/"$run/shard2.txt --maxWorkers=4"}"; cmds[$best]="${c/"$lf"/"$run/shard1.txt --maxWorkers=4"}"
-      label[$best]="$c"; note[$best]=" (shard 1/2: $(grep -c . "$run/shard1.txt") of $bn files, 4 workers)"
-      label[$n2]="$c"; note[$n2]=" (shard 2/2: $(grep -c . "$run/shard2.txt") of $bn files, 4 workers)"
+      cmds[$n2]="${c/"$lf"/"$run/shard2.txt"}"; cmds[$best]="${c/"$lf"/"$run/shard1.txt"}"
+      label[$best]="$c"; note[$best]=" (shard 1/2: $(grep -c . "$run/shard1.txt") of $bn files)"
+      label[$n2]="$c"; note[$n2]=" (shard 2/2: $(grep -c . "$run/shard2.txt") of $bn files)"
       order=(); for i in "${!cmds[@]}"; do [ "$i" = "$n2" ] && continue; order+=("$i"); [ "$i" = "$best" ] && order+=("$n2"); done
-      split=1; phase[$n2]=rdb; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards of 4 workers on 2 lanes (owner decision 234)" >&2
+      split=1; phase[$n2]=rdb; echo "check-receipt: quiet machine: the real-DB list of [$best] ($bn files) runs as 2 shards on 2 lanes (owner decision 234)" >&2
     else
       echo "check-receipt: machine busy or test broker silent: the real-DB list is not split" >&2
     fi
