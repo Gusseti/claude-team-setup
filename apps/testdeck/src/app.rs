@@ -1,11 +1,9 @@
-//! The window: a side bar with the four pages, the page itself, and what makes it a tray app: closing hides the window,
+//! The window: a bar with the four pages and the test load, the page itself, and what makes it a tray app: closing hides the window,
 //! `--hidden` starts it hidden, and a failed start (a taken port) is explained in the window with a Try again button.
 use crate::tray;
 use crate::{ui, Core, Options, PAGES};
-use egui::{Color32, RichText};
-
-/// Width of the side bar.
-const NAV: f32 = 168.0;
+use egui::{vec2, Align, Align2, Id, Layout, Role, Sense, Ui, UiBuilder, WidgetInfo};
+use ui::theme::{self, Weight};
 
 pub struct App {
     opts: Options,
@@ -60,64 +58,73 @@ impl App {
         }
     }
 
-    fn nav(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new("Testdeck")
-                .size(16.0)
-                .strong()
-                .color(crate::style::TEXT),
-        );
-        ui.label(
-            RichText::new(status_line(self.core.as_ref()))
-                .small()
-                .color(crate::style::MUTED),
-        );
-        ui.add_space(12.0);
+    /// The bar: the name, the pages and, when there is room, the test load.
+    fn bar(&mut self, ui: &mut Ui) {
+        let p = theme::palette(ui);
+        let narrow = ui.available_width() < theme::NARROW - 32.0;
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        let word = theme::line(ui, "Testdeck", 21.0, Weight::Extra, p.ink, 200.0);
+        let word_size = word.size();
+        if narrow {
+            let size = vec2(word_size.x, 28.0);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            theme::put(ui, rect.min, Align2::LEFT_TOP, word);
+            ui.horizontal(|ui| self.nav(ui, 15.0, 20.0));
+            return;
+        }
+        ui.horizontal(|ui| {
+            let size = vec2(word_size.x + 30.0, theme::PRESS);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, word);
+            self.nav(ui, 16.0, 24.0);
+            let Some(core) = &self.core else { return };
+            let rest = UiBuilder::new()
+                .max_rect(ui.available_rect_before_wrap())
+                .layout(Layout::right_to_left(Align::Center));
+            let mut ui = ui.new_child(rest);
+            let before = core.shared.lock().config.clone();
+            let mut config = before.clone();
+            ui::load_select(&mut ui, "test-load", &mut config, 97.0);
+            ui.add_space(10.0);
+            ui.label(theme::text("Test load", 15.0, Weight::Regular, p.mut_));
+            if config != before {
+                if let Err(e) = core.shared.set_config(config) {
+                    eprintln!("testdeck: cannot save config.toml: {e:#}");
+                }
+            }
+        });
+    }
+
+    fn nav(&mut self, ui: &mut Ui, size: f32, gap: f32) {
+        let p = theme::palette(ui);
         for (i, name) in PAGES.iter().enumerate() {
-            let selected = self.page == i;
-            let text = RichText::new(*name).color(if selected {
-                Color32::WHITE
-            } else {
-                crate::style::TEXT
-            });
-            let button = egui::Button::new(text)
-                .fill(if selected {
-                    crate::style::SELECTED_BG
-                } else {
-                    Color32::TRANSPARENT
-                })
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    if selected {
-                        crate::style::ACCENT
-                    } else {
-                        Color32::TRANSPARENT
-                    },
-                ))
-                .min_size(egui::vec2(ui.available_width(), 30.0));
-            if ui.add(button).clicked() {
+            let on = self.page == i;
+            let (weight, ink) = match on {
+                true => (Weight::Semi, p.ink),
+                false => (Weight::Regular, p.mut_),
+            };
+            let galley = theme::line(ui, name, size, weight, ink, 200.0);
+            let width = galley.size().x;
+            let space = if i + 1 < PAGES.len() { gap } else { 0.0 };
+            let (rect, _) = ui.allocate_exact_size(vec2(width, theme::PRESS), Sense::hover());
+            ui.add_space(space);
+            let r = ui.interact(rect, Id::NULL.with(("page", i)), Sense::click());
+            r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, *name));
+            theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, galley);
+            if on || r.hovered() {
+                let mut line = rect;
+                line.set_top(rect.bottom() - 6.0);
+                line.set_bottom(rect.bottom() - 3.0);
+                let color = if on { p.btn } else { p.line };
+                ui.painter().rect_filled(line, 1.5, color);
+            }
+            theme::focus_ring(ui, &r, 8);
+            if r.clicked() {
                 self.page = i;
+                ui.ctx().request_repaint();
             }
         }
     }
-}
-
-/// "2 running, 1 queued" for the side bar.
-fn status_line(core: Option<&Core>) -> String {
-    let Some(core) = core else {
-        return "Not running".into();
-    };
-    let c = core.shared.lock();
-    let mut line = format!(
-        "{} running, {} queued",
-        c.sched.running.len(),
-        c.sched.queue.len()
-    );
-    if c.sched.paused {
-        line.push_str(", paused");
-    }
-    line
 }
 
 impl eframe::App for App {
@@ -138,44 +145,52 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let nav_frame = egui::Frame::new()
-            .fill(crate::style::BAR_BG)
-            .inner_margin(egui::Margin::symmetric(10, 8));
-        egui::Panel::left("nav")
-            .exact_size(NAV)
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        if let Some(core) = &self.core {
+            let look = core.shared.lock().config.look;
+            crate::style::set_look(ui.ctx(), look);
+        }
+        let p = theme::palette(ui);
+        let narrow = ui.available_width() < theme::NARROW;
+        let side = if narrow { 16 } else { 28 };
+        let margin = egui::Margin {
+            left: side,
+            right: side,
+            top: if narrow { 10 } else { 14 },
+            bottom: 0,
+        };
+        let bar = egui::Frame::new().fill(p.bg).inner_margin(margin);
+        egui::Panel::top("bar")
             .resizable(false)
-            .frame(nav_frame)
-            .show(ui, |ui| self.nav(ui));
-        let page_frame = egui::Frame::new()
-            .fill(crate::style::WINDOW_BG)
-            .inner_margin(egui::Margin::same(14));
+            .show_separator_line(false)
+            .frame(bar)
+            .show(ui, |ui| self.bar(ui));
+        let margin = egui::Margin {
+            top: if narrow { 10 } else { 14 },
+            ..margin
+        };
+        let page = egui::Frame::new().fill(p.bg).inner_margin(margin);
         let mut retry = false;
-        egui::CentralPanel::default()
-            .frame(page_frame)
-            .show(ui, |ui| {
-                if let Some(e) = &self.error {
-                    retry = ui::error_card(ui, e);
-                    return;
-                }
-                let Some(core) = &self.core else { return };
-                let broker_error = core.broker_error.lock().ok().and_then(|e| e.clone());
-                let (shared, history) = (core.shared.clone(), core.history.clone());
-                let page = self.page;
-                let app = self
-                    .pages
-                    .get_or_insert_with(|| ui::TestdeckApp::new(shared, history));
-                app.show(ui, page, broker_error.as_deref());
-                if let Some(p) = app.take_page() {
-                    self.page = p;
-                }
-            });
+        egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            if let Some(e) = &self.error {
+                retry = ui::error_card(ui, e);
+                return;
+            }
+            let Some(core) = &self.core else { return };
+            let broker_error = core.broker_error.lock().ok().and_then(|e| e.clone());
+            let (shared, history) = (core.shared.clone(), core.history.clone());
+            let page = self.page;
+            let app = self
+                .pages
+                .get_or_insert_with(|| ui::TestdeckApp::new(shared, history));
+            app.show(ui, page, broker_error.as_deref());
+            if let Some(p) = app.take_page() {
+                self.page = p;
+            }
+        });
         if retry {
             self.start();
             ui.ctx().request_repaint();
         }
-        // The side bar's counts follow the queue once a second.
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
     }
 }

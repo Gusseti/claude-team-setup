@@ -21,6 +21,16 @@ fn no_defaults_version() -> u32 {
     0
 }
 
+/// The colours of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    #[default]
+    Windows,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -82,6 +92,8 @@ pub struct Config {
     /// Keep the jest caches under `disk_cache_cap_gb` by deleting the oldest unused cache folder first.
     pub disk_cache_cap_enabled: bool,
     pub disk_cache_cap_gb: f32,
+    /// Light, dark, or what Windows uses.
+    pub look: Look,
     /// Which set of defaults this file was last upgraded to; a file without the field is from before the numbering,
     /// so 0 (not the current number). Written by `load`; see `DEFAULTS_VERSION`.
     #[serde(default = "no_defaults_version")]
@@ -122,6 +134,7 @@ impl Default for Config {
             disk_auto_clean_jt: true,
             disk_cache_cap_enabled: false,
             disk_cache_cap_gb: 10.0,
+            look: Look::Windows,
             defaults_version: DEFAULTS_VERSION,
         }
     }

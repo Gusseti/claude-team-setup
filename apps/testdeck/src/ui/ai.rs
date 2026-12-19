@@ -1,8 +1,7 @@
-//! The AI setup section of Settings: whether the scripts agents run are there and current, and the instruction text
+//! "Scripts of the agents" in Settings: whether the scripts agents run are there and current, and the instruction text
 //! for CLAUDE.md. The scripts belong to claude-team-setup; nothing here writes them.
-use super::theme;
+use super::theme::{self, Button, Weight};
 use crate::scripts::{self, Dirs, Script, Status};
-use egui::{Align, Layout, RichText};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
@@ -52,72 +51,61 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, script_seen: Option<u32>) 
             Err(_) => ui.ctx().request_repaint_after(Duration::from_secs(1)),
         }
     }
-    super::cleanup::section(ui, theme::card(), |ui| {
-        super::cleanup::heading(ui, "AI setup", |ui| {
-            if ui
-                .add_enabled(st.pending.is_none(), egui::Button::new("Check again"))
-                .clicked()
-            {
-                st.refresh();
-                ui.ctx().request_repaint();
-            }
-        });
-        super::cleanup::muted(
-            ui,
-            "The scripts agents run come from the claude-team-setup repository. Testdeck only checks that they are \
-             there and talk to this broker.",
-        );
-        for s in st.scripts.iter().flatten() {
-            let (word, color, why) = match s.status {
-                Status::Present => ("Present", theme::GREEN, None),
-                Status::Missing => ("Missing", theme::RED, Some("Not found.")),
-                Status::Older(why) => ("Older than the broker", theme::AMBER, Some(why)),
-                Status::Unregistered => (
-                    "Not registered",
-                    theme::AMBER,
-                    Some("settings.json does not run it before Bash commands."),
-                ),
-            };
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(theme::mono(&s.name));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(word).color(color));
+    theme::group(
+        ui,
+        "Scripts of the agents",
+        "from claude-team-setup",
+        |ui| {
+            let p = theme::palette(ui);
+            for s in st.scripts.iter().flatten() {
+                let (word, color, why) = match s.status {
+                    Status::Present => ("Present", p.btn, None),
+                    Status::Missing => ("Missing", p.late, Some("Not found.")),
+                    Status::Older(why) => ("Older than the broker", p.short, Some(why)),
+                    Status::Unregistered => (
+                        "Not registered",
+                        p.short,
+                        Some("settings.json does not run it before Bash commands."),
+                    ),
+                };
+                let help = why.map_or(String::new(), |why| {
+                    format!("{why} Update claude-team-setup and run its install.sh.")
                 });
-            });
-            if let Some(why) = why {
-                let text = format!("{why} Update claude-team-setup and run its install.sh.");
-                ui.add(egui::Label::new(RichText::new(text).small().color(theme::TEXT2)).wrap());
+                let word = theme::line(ui, word, 15.0, Weight::Semi, color, 200.0);
+                theme::row(ui, &s.name, &help, word.size().x, |ui, _| {
+                    ui.add(egui::Label::new(word));
+                });
             }
-        }
-        if st.scripts.is_none() {
-            super::cleanup::muted(ui, "Checking.");
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Last request from a script");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let seen = script_seen.map_or_else(|| "-".into(), super::hhmm);
-                ui.label(theme::mono(seen));
+            let seen = script_seen.map_or_else(|| "-".into(), super::hhmm);
+            theme::value_row(ui, "Last request from a script", "", &seen);
+            let help = "Testdeck only looks whether they are there and talk to this version.";
+            let looking = st.pending.is_some();
+            let name = if looking { "Looking" } else { "Look again" };
+            theme::row(ui, "Check the scripts", help, 120.0, |ui, _| {
+                if Button::new(name).enabled(!looking).clicked(ui, "ai-check") {
+                    st.refresh();
+                    ui.ctx().request_repaint();
+                }
             });
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Copy CLAUDE.md lines").clicked() {
-                ui.ctx().copy_text(SNIPPET.into());
-            }
+            let help = "Tells an agent how to ask for a turn; put them in CLAUDE.md.";
+            theme::row(ui, "Lines for CLAUDE.md", help, 74.0, |ui, _| {
+                if Button::new("Copy").clicked(ui, "ai-copy") {
+                    ui.ctx().copy_text(SNIPPET.into());
+                }
+            });
             let gate = st.dirs().gate;
-            if ui
-                .link("Gate folder")
-                .on_hover_text(gate.display().to_string())
-                .clicked()
-            {
-                st.error = open_folder(&gate).err();
-            }
-        });
-        if let Some(e) = &st.error {
-            ui.label(RichText::new(e).color(theme::RED));
-        }
-    });
+            let error = st.error.clone();
+            let help = match &error {
+                Some(e) => (&**e, p.late),
+                None => (&*gate.display().to_string(), p.mut_),
+            };
+            theme::row_colored(ui, "Folder of the scripts", help, 78.0, |ui, _| {
+                if Button::new("Open").clicked(ui, "ai-folder") {
+                    st.error = open_folder(&gate).err();
+                }
+            });
+        },
+    );
 }
 
 fn open_folder(dir: &std::path::Path) -> Result<(), String> {

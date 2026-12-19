@@ -15,6 +15,7 @@ pub mod known_red;
 pub mod lanes;
 pub mod migrate;
 pub mod mirror;
+pub mod naming;
 pub mod notify;
 pub mod orphans;
 pub mod others;
@@ -35,8 +36,8 @@ use state::{AppState, Deps, Shared};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// The pages, in the order of the side bar.
-pub const PAGES: [&str; 4] = ["Overview", "DB lanes", "Cleanup", "Settings"];
+/// The pages, in the order of the bar.
+pub const PAGES: [&str; 4] = ["Jobs", "Databases", "Cleanup", "Settings"];
 /// The port the scripts use when `TESTDECK_PORT` is not set.
 pub const DEFAULT_PORT: u16 = 47123;
 
@@ -150,7 +151,14 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     let shared = AppState::new(config, Some(path), deps);
     // The usual durations, read once; every job that ends is added in memory.
     let stats = history.job_averages();
-    shared.lock().job_stats = stats;
+    let recent = history.recent(shared.to_unix(0.0) - state::RIBBON_SECS, 100);
+    {
+        let mut c = shared.lock();
+        c.job_stats = stats;
+        for job in recent {
+            c.push_done(state::Done::of(Arc::new(job), shared.to_unix(0.0)));
+        }
+    }
     // Every 30 minutes: the automatic jest folder cleanup (old run folders on by default, the cache cap off).
     let (s, h) = (shared.clone(), history.clone());
     std::thread::spawn(move || loop {

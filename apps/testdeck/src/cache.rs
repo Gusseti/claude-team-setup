@@ -141,9 +141,8 @@ fn answered(s: &Shared, joined: bool) {
         core.push_done(Done {
             start: now,
             end: now,
-            requester: String::new(),
-            label: String::new(),
             outcome: Outcome::Cached,
+            job: None,
         });
     }
     s.repaint();

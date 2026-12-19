@@ -20,14 +20,14 @@ It schedules by the real load of one PC across many agents' worktrees, and it kn
 
 ## Operating Context
 
-- A standalone app: its own window with a side bar, fonts (Segoe UI, Consolas) and the colour tokens of `src/style.rs`.
+- A standalone app: its own window with a top bar, the packed font Onest (Segoe UI as the fallback, Consolas for commands) and the colour tokens of `src/style.rs`, light and dark.
 - Jobs have a kind (`jest`, `tsc`, `build`, `gate`), a requester (an agent worktree name such as `wB470`), a command, a ticket number and, for real-database runs, a lane.
 - Real-database lanes A to D each run their own mysqld on fixed ports; lanes start on demand and stop when idle.
 - Agents also read `/status`, so any reason shown in the UI must be plain text the broker can send too.
 
 ## Capabilities and Constraints
 
-- Four pages: Overview, DB lanes, Cleanup (leftovers, orphans, jest folders), Settings (with AI setup). History and Agents were not used and are gone.
+- Four pages: Jobs, Databases, Cleanup (leftovers, orphans, jest folders), Settings (with AI setup). History and Agents were not used and are gone.
 - The scripts agents run belong to the claude-team-setup repository. Testdeck writes nothing under `~/.claude`.
 - Keep a thin ribbon of recently finished jobs; drop the slot timeline.
 - Leftover processes after a job: shown, killed only on request; automatic kill is an opt-in setting.
@@ -41,7 +41,8 @@ It schedules by the real load of one PC across many agents' worktrees, and it kn
 1. Every number explains a decision: show cores and GB, never a percent of 32 threads.
 2. A waiting or idle job always says why, in words an agent can also read.
 3. The owner's PC comes first; tests use what is free.
-4. Dense and calm: many jobs fit on one screen without scrolling.
+4. Calm and plain: a sentence first, everyday words ("Database tests", not `jt.sh --rdb`), the exact command one click away.
+5. Never a number the app does not know: a job without a usual time shows no fill and no time left.
 
 ## Accessibility & Inclusion
 
