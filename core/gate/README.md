@@ -19,8 +19,8 @@ Prisma client: the first jest run may need `npx prisma generate` in `server`, a 
 ## Use
 ```bash
 bash ~/.claude/gate/gate.sh prepare feat/a fix/b      # merges, or reports MERGE-CONFLICT with files
-bash ~/.claude/gate/gate.sh jest                      # lane A, Haiku `check` agent 1
-bash ~/.claude/gate/gate.sh build                     # lane B, Haiku `check` agent 2 (runs at the same time)
+bash ~/.claude/gate/gate.sh jest                      # lane A, a Haiku agent
+bash ~/.claude/gate/gate.sh build                     # lane B, a second Haiku agent (runs at the same time)
 ```
 Both lanes print a compact `PASS` / `FAIL` list. A red result goes back to the owning builder with the failing items.
 To attribute a failure to a branch: run `prepare` with only that branch and rerun the failing lane.

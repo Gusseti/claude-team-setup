@@ -37,12 +37,19 @@ has 'TEAM-SETUP.md' core/rules/CLAUDE.md "CLAUDE.team.md points agents to TEAM-S
 has '.claude/team/orchestrate.md' core/commands/orchestrate.md "pointer to the project overlay"
 has '.claude/team/orchestrate.md' core/skills/master-dispatch/SKILL.md "pointer to the project overlay"
 has '.claude/team/agents.md' core/rules/CLAUDE.md "pointer to the project overlay"
-for a in core/agents/*.md; do has '.claude/team/agents.md' "$a" "pointer to the project overlay"; done
+[ ! -d core/agents ] || fail "core/agents/ is back: there are no predefined agents (owner 2026-12-19)"
+! grep -rnE 'agents/(quick|check|documenter|explorer|frontend|backend|migration|tester|reviewer|railway|sentry)\.md' core project-template settings || fail "a rule names the file of a role that is gone"
+for f in builder-rules review; do has '.claude/team/agents.md' "core/orchestrate/$f.md" "pointer to the project overlay"; done
+for f in builder-rules schema-work ui review log-reads; do
+  [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (the rule file of a job)"
+  has "$f.md" core/commands/orchestrate.md "orchestrate.md names the rule file of each job"
+done
+has 'CRITICAL (review deeply' core/orchestrate/review.md "the list of critical areas lives in review.md"
 ! grep -rqiE 'learn step|learn-queue|learn-ledger|learn-metrics|learning-ledger|nit-ledger|learn-proposals|TEAM_SETUP_THREAD|TEAM_LEARN_LABEL|subagent_type: "learn"' core config project-template settings install.sh \
   || fail "an instruction of the retired learn step is back (grep the words of this line in core/, config/, project-template/, settings/)"
 has '(learn B' core/commands/orchestrate.md "the learned rules keep their tags"
 has '(learn R' core/rules/CLAUDE.md "the learned rules keep their tags"
-! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' core/commands core/orchestrate core/skills core/rules core/agents project-template \
+! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' core/commands core/orchestrate core/skills core/rules project-template \
   || fail "an instruction file names the setup thread, the weekly review or a learn row (prompt audit 2, NM1)"
 for f in reviews lanes ui tracker git-pr build check finish developer; do
   [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (an on-demand file of orchestrate.md)"
@@ -52,7 +59,6 @@ for f in builder-rules archify; do
   [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (CLAUDE.team.md points at it)"
   has "orchestrate/$f.md" core/rules/CLAUDE.md "CLAUDE.team.md points at the rules that moved out of it"
 done
-for a in backend frontend migration tester; do has 'orchestrate/builder-rules.md' "core/agents/$a.md" "a builder reads its rules before the first edit"; done
 has 'timeout 270' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 hasnot 'at most 600000' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 has '(13) fixtures' core/rules/builder-self-check.md "the self-check list lives in builder-self-check.md"

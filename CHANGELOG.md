@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **No predefined agents, owner 2026-12-19** ("My model is good enough"). The 11 files of `core/agents/` are gone; every subagent is the built-in `general-purpose`, the brief says the job and the call names the model. Rules that protect data moved to `core/orchestrate/`: `review.md` (the review of a risky change, with the list of critical areas), `schema-work.md`, `log-reads.md`, more in `builder-rules.md` and `ui.md`. Personas, output templates and tool limits per role were dropped.
+  - The hooks `context-pack-gate.js` and `helper-only.js` knew only role names and are gone. `agent-model-announce.js` now says so when a call names no model.
+  - The installer never deletes a file: a machine that has them deletes `~/.claude/agents/{quick,check,documenter,explorer,frontend,backend,migration,tester,reviewer,railway,sentry}.md` and the two hooks by hand, and takes the line with `context-pack-gate.js` out of `~/.claude/settings.json`.
+  - A project overlay `.claude/team/agents.md` names its sections after the job now: Server code, Client code, Schema changes, Tests, Reviews.
 - **Shorter start text, owner 2026-12-19**: the house rules "Checks" and "Expected results" moved unchanged from `CLAUDE.team.md` to `orchestrate/builder-rules.md`, and the archify rule to `orchestrate/archify.md`; a short pointer stays, and the four building agents name the file. The descriptions of `check`, `reviewer` and `master-dispatch` are quoted: the last one was cut off at ` #N`.
 - **Testdeck has a new look, owner 2026-12-19** (from an approved mock). Light and dark after Windows, or as picked in Settings; the font Onest is packed in the exe.
   - The page Jobs starts with a sentence and shows the cores and the memory coloured by what uses them. Jobs have plain names under Tests, Checks, Builds and Browser checks (`apps/testdeck/src/naming.rs`), a fill that shows their progress, one waiting list in its real order, what just finished, and details beside the list.

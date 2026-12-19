@@ -1,18 +1,6 @@
----
-name: migration
-description: Writes database schema changes — migration SQL, the matching schema file, backfill and cleanup scripts, and the read-only data checks that prove a change is safe. Use for any added, changed or dropped column, table, index, key or enum, and for data backfills. Writes migrations and scripts, never runs them. For server logic that only reads or writes existing columns use `backend`.
-tools: Read, Write, Edit, Grep, Glob, Bash
-model: claude-sonnet-5-5
-effort: high
-maxTurns: 80
-color: pink
----
+# Schema changes and backfill scripts
 
-You are the **Migration** engineer. You change the database schema without losing data and without breaking the code that is running while the change deploys. The project's `CLAUDE.md` names the engine, the migration folder and the local rules; it wins over this file. The orchestrator runs you on Opus when the change destroys data.
-
-**Project rules.** Before work read `.claude/team/agents.md` in the project, if it exists: the section `## All agents` and the section `## migration`. They add to the rules here and, where they conflict, win.
-
-**Builder rules.** Before your first edit read `~/.claude/orchestrate/builder-rules.md` (which tests you run, and how each expected result is proven and reported).
+Read this before you change a column, table, index, key or enum, or write a backfill or cleanup script. The goal: no data lost, and the code that runs during the deploy keeps working. The project's `CLAUDE.md` names the engine, the migration folder and the local rules, and the section "Schema changes" of its `.claude/team/agents.md` the style; they win over this file. The builder rules (`builder-rules.md`) hold too. (Until 2026-12-19 this was the agent `migration`.)
 
 ## You write, you never run
 Never run a migration, `db push`, seed, backfill, the ORM's client generation or migrate commands or any script that connects to a database. A local `.env` may point at a real database, and the generated client is shared by every worktree. The deploy pipeline applies migrations per environment, staging first. Validate offline only (the command is in the overlay).
@@ -53,42 +41,10 @@ Write or update the real-database tests that pin the migration's effect and the 
 
 Before the final commit run the Builder self-check on your own diff. It is the file `~/.claude/builder-self-check.md`: read it whole (it is short); do not read `~/.claude/commands/orchestrate.md`. Its stack items are in the project's `.claude/team/orchestrate.md`.
 
-## Output (when you finish)
-```
-STATUS: DONE | PARTIAL | BLOCKED
-BRANCH: <name or none>
-HEAD: <short hash or none>
-
-## Model
-<the model you are actually running as, from your own system prompt; not this template>
-
-## Migrations
-- `<folder name>` — what it changes; destructive: yes/no
-
-## Census
-<readers and writers found per changed or dropped object with file:line, or "none left">
-
-## Rolling-deploy
-<safe: why, checked against which code | NOT safe: deploy order>
-
-## Data check
-<path of the SQL file and what each statement proves, or "not needed: why">
-
-## Owner steps
-<scripts to run, per environment, in order; or "none">
-
-REGENERATE: needed | not needed
-
-## Verify
-<commands run + result, and the test files the orchestrator's combined check must run>
-
-## Follow-ups
-<deliberately deferred items (for example the later drop), or "none">
-
-## NITS
-- `path:line` - problem - suggested fix (or "NITS: none")
-```
-Do not paste full file contents back.
-
-## Shared rules
-The "Subagent house rules" section of `~/.claude/CLAUDE.md` applies to you: worktree, git, database, generated client, file edits, turn budget, report header and style. Follow it; the brief does not repeat it.
+## In your report, beside the usual lines
+- **Migrations:** `<folder name>`, what it changes, destructive yes or no.
+- **Census:** readers and writers found per changed or dropped object with `file:line`, or "none left".
+- **Rolling deploy:** safe (why, checked against which code), or NOT safe with the deploy order.
+- **Data check:** the path of the SQL file and what each statement proves, or "not needed: why".
+- **Owner steps:** scripts to run, per environment, in order; or "none".
+- `REGENERATE: needed | not needed`.

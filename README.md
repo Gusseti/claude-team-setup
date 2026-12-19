@@ -8,7 +8,6 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 | Folder | Installed to | What |
 |---|---|---|
-| `core/agents/` | `~/.claude/agents/` | 11 subagents (quick, check, documenter, explorer, frontend, backend, migration, tester, reviewer, and the read-only helpers railway and sentry) |
 | `core/commands/` | `~/.claude/commands/` | `/orchestrate`, `/team-review`, `/office` |
 | `core/office/` | `~/.claude/office/` | Agent Office: a local, read-only website that shows the T3 Code threads and subagents as a pixel-art office (`/office`; its own `README.md`) |
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
@@ -32,7 +31,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
 - Plugins: `savvy-progress` is on; `superpowers`, `caveman` and `ponytail` are kept as copies to read from and switched off in the settings since 2026-12-16 (their start texts cost tokens in every session; "Working style" in the rules replaces them). This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
-- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used by the `frontend` agent), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; preloaded into the `reviewer` agent, whose file says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request, or after a yes to the one offer when a multi-step feature is planned; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
+- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used for every UI job), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; `core/orchestrate/review.md` says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request, or after a yes to the one offer when a multi-step feature is planned; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
 
 ## Install
 
@@ -151,7 +150,7 @@ The rule files in `core/` hold only what is true for any project. What names one
 | `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the second reviewer, merge and check commands, brief additions, stack lessons |
 | `.claude/team/agents.md` | every agent: the section `## All agents` and the section of its own role | project tools, commands an agent must never run, tenant key, harness helpers |
 
-The agents, commands and skill are prompts and cannot read a config file: they name project values by key ("the nits issue (`TEAM_NITS_ISSUE`)", "the claim label") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
+The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the nits issue (`TEAM_NITS_ISSUE`)", "the claim label") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
 
 ## Learning (retired)
 

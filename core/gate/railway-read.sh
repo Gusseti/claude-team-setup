@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# railway-read.sh: the Railway CLI, read commands only (owner 2026-12-16). The `railway` agent may run nothing else, and any
+# railway-read.sh: the Railway CLI, read commands only (owner 2026-12-16). An agent that reads logs runs nothing else (orchestrate/log-reads.md), and any
 # thread can use it. Nothing here can change a service, a variable, a volume or a deployment.
 # usage: bash ~/.claude/gate/railway-read.sh [--owner-ok '<when and what the owner allowed>'] <command> -e <environment> [options]
 #   commands: logs | metrics | deployments | services

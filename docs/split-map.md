@@ -8,6 +8,7 @@ The learn step was retired on 2026-12-12 (owner decision): `core/skills/master-d
 - **now:** `core/...:N` is a line in this repository; `overlay .claude/team/...:N` is a line in the project overlay (kept in the project, not here); `project CLAUDE.md:N` is a line of the slimmed project file; `learning/...:N` is a line here. Several places mean the line was split. `dropped` means the text was an exact duplicate of a rule that stays (reason in the note).
 - **note:** `kept` the whole line is unchanged; `moved` unchanged, now in an overlay; `split` its sentences are now in the places listed, some reworded to point at the overlay; other notes say what was reworded.
 - Line numbers are those of the day of the split; later edits move them.
+- `core/agents/` was removed on 2026-12-19 (owner: no predefined agents). Rows that point there are history; the rules that still hold are in `core/orchestrate/` (`builder-rules.md`, `schema-work.md`, `ui.md`, `review.md`, `log-reads.md`).
 
 Totals: 703 rows; 55 with text in an overlay file; 35 with text in the slimmed project CLAUDE.md; 1 dropped.
 

@@ -1,9 +1,9 @@
 ---
-description: Run the reviewer subagent on the current changes (working tree or branch) and report a triaged verdict.
+description: Run one Opus review on the current changes (working tree or branch) and report a triaged verdict.
 argument-hint: "[optional: diff range, e.g. main...HEAD, or a path]"
 ---
 
-Delegate a code review to the `reviewer` subagent.
+Start one `general-purpose` agent with `model: "opus"`, `effort: "high"` and the instruction to read `~/.claude/orchestrate/review.md` first and follow it.
 
 Scope: $ARGUMENTS (if empty, review the current working changes — `git diff` plus staged).
 

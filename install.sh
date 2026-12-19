@@ -121,7 +121,6 @@ md_only() {
 items() {
   local f
   # The repo keeps everything under core/; the installed paths under ~/.claude are the same as in version 0.1.0.
-  for f in core/agents/*.md; do [ -f "$f" ] && echo "agents|$f|agents/${f##*/}"; done
   for f in core/commands/*.md; do [ -f "$f" ] && echo "commands|$f|commands/${f##*/}"; done
   for f in core/skills/master-dispatch/*; do [ -f "$f" ] && echo "skills|$f|skills/master-dispatch/${f##*/}"; done
   for f in core/gate/*; do [ -f "$f" ] && echo "gate|$f|gate/${f##*/}"; done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sentry-read.sh: one read (GET) of the Sentry web API (owner 2026-12-16). The `sentry` agent may run nothing else. It cannot
+# sentry-read.sh: one read (GET) of the Sentry web API (owner 2026-12-16). An agent that reads errors runs nothing else (orchestrate/log-reads.md). It cannot
 # change an issue: the script sends GET only, and the token it uses should be a read-only one.
 # usage: bash ~/.claude/gate/sentry-read.sh '<path below /api/0/>' ['<name>=<value>' ...]
 #   {org} in the path stands for TEAM_SENTRY_ORG. Values are URL-encoded here.

@@ -5,8 +5,7 @@
       {
         "matcher": "Agent",
         "hooks": [
-          { "type": "command", "command": "node \"$HOME/.claude/hooks/agent-model-announce.js\"" },
-          { "type": "command", "command": "node \"$HOME/.claude/hooks/context-pack-gate.js\"" }
+          { "type": "command", "command": "node \"$HOME/.claude/hooks/agent-model-announce.js\"" }
         ]
       },
       {

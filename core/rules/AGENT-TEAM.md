@@ -4,7 +4,6 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 
 | What | Where |
 |---|---|
-| Each agent's role, method and report format | `~/.claude/agents/<name>.md` |
 | Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.team.md` (auto-loaded into every subagent) |
 | How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews and nits, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
 | Which tests a builder runs and how it proves each expected result | `~/.claude/orchestrate/builder-rules.md` (read before the first edit) |
@@ -13,24 +12,16 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
 | Project rule overlay (stack, tools and decisions the generic rules leave open) | `<project>/.claude/team/orchestrate.md` and `agents.md`; they add to the generic rules and win |
 
-## Members (`~/.claude/agents/`)
-Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, `migration`, `tester`, `reviewer` at high; the Haiku helpers at medium.
+## No roles (owner 2026-12-19)
+There are no predefined agents. Every subagent is the built-in `general-purpose`; the brief says the job and names its rule file, and the call names the model.
 
-| Agent | Model | maxTurns | Notes |
-|---|---|---|---|
-| `quick` | claude-haiku-5-5 | 15 | small fully specified edits; escalates anything else |
-| `check` | claude-haiku-5-5 | 20 | runs checks, read-only tools |
-| `documenter` | claude-haiku-5-5 | 25 | docs |
-| `explorer` | claude-haiku-5-5 | 25 | read-only scout, `memory: project` |
-| `frontend` | claude-sonnet-5-5 | 80 | UI; only agent with the `Skill` tool (impeccable) |
-| `backend` | claude-sonnet-5-5 | 80 | server logic; schema changes go to `migration` |
-| `migration` | claude-sonnet-5-5 (Opus override when destructive) | 80 | schema changes, backfill scripts, census and data-check SQL; writes migrations, never runs them |
-| `tester` | claude-sonnet-5-5 | 80 | tests only |
-| `reviewer` | claude-opus-5-5 | 60 | reviews every PR whose diff touches a critical area (owner rules 2026-11-20 and 2026-12-07: one PR per batch; any other PR is read by its orchestrator, path S), no memory, no `Agent` tool, no preloaded skill. A project overlay may name a second reviewer that advises and never blocks (`TEAM_REVIEWERS`) |
-| `railway` | claude-haiku-5-5 | 12 | reads Railway logs, metrics and deployments for its caller; a hook lets it run only `gate/railway-read.sh`; production needs the owner's yes in the brief |
-| `sentry` | claude-haiku-5-5 | 12 | reads Sentry issues the same way, only `gate/sentry-read.sh` (GET only) |
-
-`memory: project` gives explorer Write/Edit for `.claude/agent-memory/<name>/`; their read-only status for project files is prompt-enforced, not tool-enforced.
+| Job | Model | Rule file in `~/.claude/orchestrate/` |
+|---|---|---|
+| look-up, small specified edit, check run, simple docs | Haiku, medium | none; the brief is enough |
+| server code, client code, tests | Sonnet, high | `builder-rules.md`; a screen also `ui.md` |
+| database schema, backfill script | Sonnet, high; Opus when it destroys data | `schema-work.md` and `builder-rules.md` |
+| review of a change in a critical area | Opus, high | `review.md` |
+| Railway and Sentry reads | Haiku, medium | `log-reads.md` |
 
 ## Commands (`~/.claude/commands/`)
 - `/orchestrate <task>`: the lead. Runs in the main session (subagents lack `AskUserQuestion`, `Workflow`, `EnterPlanMode`).
@@ -42,7 +33,6 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `hooks/role-guard.js` (PreToolUse on Bash, PowerShell, Skill and the T3 launch tool; also git's pre-push: `git-hooks/pre-push` for a machine whose global `core.hooksPath` is that folder, or a project's own hook that calls it with `--pre-push`): who may release. A developer's computer cannot push to the production or integration branch, merge into production, tag, release or use the Master; the owner's agent needs `OWNER_OK_MAIN="<the owner's words>"` in the command (owner 2026-12-16). `merge-guard.js` asks it for a merge into `main`, and refuses another person's PR that changes the owner's CODEOWNERS files without their GitHub approval. It judges every merge of a command, so write the PR number, never a variable. Keys: `TEAM_ROLE`, `TEAM_OWNER_LOGIN`. No off switch.
 - `hooks/worktree-guard.js` (PreToolUse on Bash and PowerShell): refuses `git worktree remove` and a recursive delete under the worktrees folder; `gate/clean-worktrees.sh` is the one removal path (learn S49-3). Mode: `TEAM_WORKTREE_GUARD`.
 - `hooks/batch-size-guard.js` (PreToolUse on the T3 launch tool): refuses a batch thread with one issue and no `ALONE: <reason>` line, and every sweep thread (owner 2026-12-16).
-- `hooks/helper-only.js` (front matter of `railway` and `sentry`): the helper may run its one read script and text filters, nothing else.
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
 - `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
 - `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
@@ -53,10 +43,10 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - Agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) are deliberately not used: higher cost, no nesting, no `/resume`.
 
 ## Skills in use
-- `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used by `frontend`; `docs/design.md` stays the design source of truth.
+- `impeccable` (github.com/pbakaus/impeccable; an unmodified copy in the team-setup repository under `vendor/skills/`, installed by its `install.sh`): used for every UI job; `docs/design.md` stays the design source of truth.
 - `github-issues` (github/awesome-copilot): issue creation and labels.
-- `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `reviewer.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
+- `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `orchestrate/review.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
 - Playbooks (`~/.claude/playbooks/`, unmodified copies under `vendor/playbooks/`; `INDEX.md` is ours): npm package check, pre-release review, security audit, codebase onboarding. Not skills: nothing loads them until the index says so (owner 2026-12-16).
 - `archify` (github.com/tt-a1i/archify; an unmodified copy under `vendor/skills/`): interactive diagrams and a static architecture check, on request, and offered once when a multi-step feature is planned (rule in `CLAUDE.team.md`, details in `orchestrate/archify.md`). The companion `archify-pr` is not installed.
 - The caveman, ponytail and superpowers plugins are off (owner 2026-12-16): their start texts went into every session and every subagent. "Working style" in `CLAUDE.team.md` keeps the lines that matter; the full skills stay readable under `plugins/` of the setup repository.
-- The compaction point is 400,000 tokens (owner 2026-12-17): `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `settings.json`; an agent whose file names a lower window keeps the lower one.
+- The compaction point is 400,000 tokens (owner 2026-12-17): `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `settings.json`.

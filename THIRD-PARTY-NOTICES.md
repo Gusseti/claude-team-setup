@@ -25,7 +25,7 @@ This repository holds unmodified copies of third-party plugins and skills (and o
 
 **What was left out.** Only the `.in_use/` folders that Claude Code writes into a running plugin cache (one empty marker file per process; not in any upstream repository). Everything else that the machine's copy held is in the folder; each copy was compared with the upstream file tree at the version above and holds no file that upstream lacks, except the licence files named above and, for impeccable, five files under `agents/` (`impeccable_*.toml`, `openai.yaml`) that the upstream tag also holds under `.agents/skills/impeccable/agents/`.
 
-**code-review-and-quality.** Taken from the upstream repository directly (the raw files at the commit in the table), not from a machine copy. Its text names three other skills of that repository that are not copied (`security-and-hardening`, `performance-optimization`, `constraint-driven-development`); `core/agents/reviewer.md` says which parts of the skill apply and where the house rules win.
+**code-review-and-quality.** Taken from the upstream repository directly (the raw files at the commit in the table), not from a machine copy. Its text names three other skills of that repository that are not copied (`security-and-hardening`, `performance-optimization`, `constraint-driven-development`); `core/orchestrate/review.md` says which parts of the skill apply and where the house rules win.
 
 Every plugin and skill that has a permissive upstream licence (MIT, Apache-2.0) is copied; none was refused.
 

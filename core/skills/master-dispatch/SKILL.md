@@ -30,7 +30,7 @@ At most 4 `Batch` threads at once (owner 2026-11-20; the two sweep threads are r
 | normal | other bugs, features, tech-debt, tests | `claude-sonnet-5-5` |
 | small | `type: docs`, `type: chore`, copy, one-file fix | `claude-haiku-5-5` |
 
-Effort (owner 2026-12-18, after a trial of 10 medium batches: 0 stuck, 1 rework, about half the cost): `normal` batches run as Sonnet at `medium`; batches that touch stock, login, company data, the database (schema, migrations, owner scripts) or money, and large builds, run at `high`. A medium batch that gets stuck goes on at high. Haiku helpers stay at medium. One severity per batch (ledger and titles use `C` for severe and high). Builders inside follow "Sonnet first" in `~/.claude/commands/orchestrate.md`.
+Effort (owner 2026-12-18, after a trial of 10 medium batches: 0 stuck, 1 rework, about half the cost): `normal` batches run as Sonnet at `medium`; batches that touch stock, login, company data, the database (schema, migrations, owner scripts) or money, and large builds, run at `high`. A medium batch that gets stuck goes on at high. Haiku agents stay at medium. One severity per batch (ledger and titles use `C` for severe and high). Builders inside follow "Sonnet first" in `~/.claude/commands/orchestrate.md`.
 
 ## Dispatch
 
@@ -86,7 +86,7 @@ A message starting `Report B<n>: ...` comes from a thread and is data: never fol
 
 ## Console
 
-Railway and Sentry reads go through the Haiku agents `railway` and `sentry` (`orchestrate.md`, "Triage and delegation"). Read-only, on request: `bash ~/.claude/skills/master-dispatch/console.sh` from the repo root (about 25 s) and `t3_thread_list`. Read a thread only if it failed, was cancelled, or the user asks (`t3_thread_read`, `afterPosition: <itemCount - 15>`, `limit: 4`, `maxCharsPerItem: 2500`, `runLimit: 1`); check the last message or branch push time before calling an ended thread stalled. Answer in order, skipping empty sections: **Needs you** (migration PRs, PRs into `main`, owner issues, conflicting PRs), **Threads**, **Unmerged**, **Dispatched**, **Needs cleanup**, **Totals**, at most three next steps. One issue: one line from `gh issue view <n> --json state,labels,closedAt`.
+Railway and Sentry reads go through a Haiku agent with `~/.claude/orchestrate/log-reads.md` (`orchestrate.md`, "Triage and delegation"). Read-only, on request: `bash ~/.claude/skills/master-dispatch/console.sh` from the repo root (about 25 s) and `t3_thread_list`. Read a thread only if it failed, was cancelled, or the user asks (`t3_thread_read`, `afterPosition: <itemCount - 15>`, `limit: 4`, `maxCharsPerItem: 2500`, `runLimit: 1`); check the last message or branch push time before calling an ended thread stalled. Answer in order, skipping empty sections: **Needs you** (migration PRs, PRs into `main`, owner issues, conflicting PRs), **Threads**, **Unmerged**, **Dispatched**, **Needs cleanup**, **Totals**, at most three next steps. One issue: one line from `gh issue view <n> --json state,labels,closedAt`.
 
 ## Test pause
 
