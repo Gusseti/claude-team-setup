@@ -145,11 +145,11 @@ pub struct Load {
 
 pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
 
-/// How far back the Overview ribbon (load, job starts and ends) goes.
+/// How far back the graph of the Jobs page (load, job starts and ends) goes.
 pub const RIBBON_SECS: Secs = 1800.0;
 /// Most ended jobs the ribbon keeps, however fast they end.
 const RIBBON_JOBS: usize = 200;
-/// Guard messages the Overview keeps.
+/// Guard messages the Jobs page keeps.
 const GUARD_LOG: usize = 5;
 
 /// How an entry of the ribbon ended.
@@ -197,10 +197,21 @@ impl Outcome {
 pub struct Done {
     pub start: Secs,
     pub end: Secs,
-    /// Empty for a cache answer: the client does not name itself there.
-    pub requester: String,
-    pub label: String,
     pub outcome: Outcome,
+    /// None for a cache answer, which never was a job.
+    pub job: Option<Arc<FinishedJob>>,
+}
+
+impl Done {
+    /// `epoch_unix` is the unix time of the broker clock's zero; a job from before this start ends below zero.
+    pub fn of(job: Arc<FinishedJob>, epoch_unix: f64) -> Self {
+        Self {
+            start: job.started_unix - epoch_unix,
+            end: job.ended_unix - epoch_unix,
+            outcome: Outcome::of(job.end_reason, job.exit_code),
+            job: Some(job),
+        }
+    }
 }
 
 /// Result cache answers since Testdeck started.
@@ -337,7 +348,7 @@ pub struct Core {
     meter: HashMap<Ticket, (Secs, f64)>,
     /// (time, cores of all jobs and the test databases) per tick over `CPU_WINDOW_SECS`.
     job_cores: VecDeque<(Secs, f32)>,
-    /// (seconds, runs) by `history::stat_key`: loaded from history once at start, then added to as jobs end. Their
+    /// (seconds, runs) by `naming::usual_key`: loaded from history once at start, then added to as jobs end. Their
     /// average is the expected time of a job.
     pub job_stats: HashMap<String, (f64, f64)>,
     /// Ended jobs of the last `RIBBON_SECS`, oldest first.
@@ -373,17 +384,10 @@ impl Core {
                     .is_some_and(|s| s < u64::from(self.config.idle_minutes) * 60))
     }
 
-    /// The usual duration of this work: of its label, else of its kind (with or without a database lane).
+    /// The usual duration of this command in this package; None when it never ended by itself before.
     pub fn expected_secs(&self, req: &Request) -> Option<Secs> {
-        let rdb = crate::history::is_rdb(req.rdb, &req.command);
-        let label = crate::history::label_of(req.label.as_deref(), &req.command, req.suites);
-        [label.as_str(), ""]
-            .iter()
-            .find_map(|l| {
-                self.job_stats
-                    .get(&crate::history::stat_key(req.kind, rdb, l))
-            })
-            .map(|(secs, runs)| secs / runs)
+        let key = crate::naming::usual_key(&req.into());
+        self.job_stats.get(&key).map(|(secs, runs)| secs / runs)
     }
 
     /// Adds to the ribbon and drops what is too old or too much.
@@ -1156,31 +1160,16 @@ impl AppState {
             job.suites_total = Some(res.suites_total);
             job.failing_suites = res.failing_suites;
         }
+        let job = Arc::new(job);
         self.sink.record(&job);
         {
             let mut c = self.lock();
             if f.reason == EndReason::Released {
-                // The keys `History::job_averages` builds from the same row.
-                let rdb = crate::history::is_rdb(job.rdb, &job.command);
-                let label =
-                    crate::history::label_of(job.label.as_deref(), &job.command, job.suites_total);
-                for l in [label.as_str(), ""] {
-                    let key = crate::history::stat_key(job.kind, rdb, l);
-                    let sum = c.job_stats.entry(key).or_default();
-                    *sum = (sum.0 + job.duration_secs, sum.1 + 1.0);
-                }
+                // The key `History::job_averages` builds from the same row.
+                let key = crate::naming::usual_key(&(&*job).into());
+                crate::history::add_run(c.job_stats.entry(key).or_default(), job.duration_secs);
             }
-            c.push_done(Done {
-                start: r.granted_at,
-                end: f.ended_at,
-                requester: job.requester.clone(),
-                label: crate::history::label_of(
-                    r.req.label.as_deref(),
-                    &r.req.command,
-                    r.req.suites,
-                ),
-                outcome: Outcome::of(f.reason, f.exit_code),
-            });
+            c.push_done(Done::of(job.clone(), self.epoch_unix));
         }
         // The release already asked for a frame, before the ribbon had this job.
         self.repaint();
@@ -1995,9 +1984,8 @@ mod tests {
         s.lock().push_done(Done {
             start: 0.0,
             end: 41.0 + RIBBON_SECS,
-            requester: String::new(),
-            label: String::new(),
             outcome: Outcome::Passed,
+            job: None,
         });
         assert_eq!(s.lock().ribbon.len(), 1);
     }

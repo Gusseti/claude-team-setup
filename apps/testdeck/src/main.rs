@@ -70,8 +70,8 @@ fn gui(opts: Options, hidden: bool) -> anyhow::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(tray::TITLE)
             .with_icon(icon)
-            .with_inner_size([1120.0, 720.0])
-            .with_min_inner_size([760.0, 520.0]),
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([400.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(

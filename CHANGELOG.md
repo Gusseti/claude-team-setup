@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Testdeck has a new look, owner 2026-12-19** (from an approved mock). Light and dark after Windows, or as picked in Settings; the font Onest is packed in the exe.
+  - The page Jobs starts with a sentence and shows the cores and the memory coloured by what uses them. Jobs have plain names under Tests, Checks, Builds and Browser checks (`apps/testdeck/src/naming.rs`), a fill that shows their progress, one waiting list in its real order, what just finished, and details beside the list.
+  - DB lanes is now Databases; Cleanup and Settings have the same look and every function they had. The side bar is a top bar, and a window of 420 px wide works.
+  - The protocol, the tray menu, `--hidden` and `--headless` are unchanged.
 - **Test work that went around the test queue, owner 2026-12-19** (Testdeck booked 10 to 15 cores as "other programs", so jobs got few workers).
   - `check-receipt.sh` runs the related-tests guard in a turn of 1 worker, and a guard that got no turn fails the receipt. The hook `test-queue-wrap.js` also wraps `npx playwright test` and `npm run smoke:browser...`, but never a run with `--hold`, `--ui` or `--debug`.
   - Testdeck says what "other" is, on the Overview and in `/status` (`others`, each line with its `part`): the agents, their headless browsers, test work without a ticket with its worktree, named programs, and Windows with short-lived processes. The lines add up to the number.

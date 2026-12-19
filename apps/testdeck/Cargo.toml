@@ -3,7 +3,7 @@
 
 [package]
 name = "testdeck"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 description = "Testdeck: a local queue that decides which heavy test and build jobs run now, and shows them"

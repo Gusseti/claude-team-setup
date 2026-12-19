@@ -50,24 +50,15 @@ pub fn is_rdb(flag: bool, command: &str) -> bool {
     flag || command.contains(" --rdb")
 }
 
-/// What durations are averaged by: the client's label, else the first test path of the command, else the number of
-/// files, else the command itself.
-pub fn label_of(label: Option<&str>, command: &str, suites: Option<u32>) -> String {
-    if let Some(l) = label.filter(|l| !l.is_empty()) {
-        return l.to_string();
-    }
-    command
-        .split_whitespace()
-        .map(|w| w.trim_matches(['"', '\'']))
-        .find(|w| w.contains(".test.") || w.contains(".spec.") || w.ends_with('/'))
-        .map(str::to_string)
-        .or_else(|| suites.map(|n| format!("{n} files")))
-        .unwrap_or_else(|| command.to_string())
-}
+/// How many runs an average goes back to, more or less: the usual time follows the work as it grows.
+const USUAL_RUNS: f64 = 20.0;
 
-/// Key of an average duration; an empty `label` is the average of the whole kind.
-pub fn stat_key(kind: Kind, rdb: bool, label: &str) -> String {
-    format!("{}\t{rdb}\t{label}", kind_str(kind))
+/// Adds a run to a (seconds, runs) sum, which holds at most `USUAL_RUNS` runs.
+pub fn add_run(sum: &mut (f64, f64), secs: f64) {
+    if sum.1 >= USUAL_RUNS {
+        *sum = (sum.0 - sum.0 / sum.1, sum.1 - 1.0);
+    }
+    *sum = (sum.0 + secs, sum.1 + 1.0);
 }
 
 fn kind_of(s: &str) -> Option<Kind> {
@@ -84,6 +75,13 @@ fn reason_str(r: EndReason) -> &'static str {
         EndReason::Requeued => "requeued",
     }
 }
+
+const REASONS: [EndReason; 4] = [
+    EndReason::Released,
+    EndReason::Stale,
+    EndReason::Killed,
+    EndReason::Requeued,
+];
 
 pub struct History {
     conn: Mutex<Connection>,
@@ -158,6 +156,49 @@ impl History {
         tx.commit()
     }
 
+    /// The jobs that ended since `since_unix`, oldest first, at most the last `limit`: what the window lists as just
+    /// finished after a restart.
+    pub fn recent(&self, since_unix: f64, limit: usize) -> Vec<FinishedJob> {
+        let c = self.conn();
+        let run = || -> rusqlite::Result<Vec<FinishedJob>> {
+            let mut st = c.prepare_cached(
+                "SELECT ticket, kind, requester, command, cwd, workers, started_unix, ended_unix, duration_secs, exit_code,
+                    end_reason, passed, failed, suites_total, failing_suites, label, rdb
+                 FROM jobs WHERE ended_unix >= ?1 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = st.query_map(params![since_unix, limit], |r| {
+                let reason: String = r.get(10)?;
+                let suites: String = r.get(14)?;
+                Ok(FinishedJob {
+                    ticket: r.get(0)?,
+                    kind: kind_of(&r.get::<_, String>(1)?).unwrap_or(Kind::Build),
+                    requester: r.get(2)?,
+                    command: r.get(3)?,
+                    cwd: r.get(4)?,
+                    workers: r.get(5)?,
+                    started_unix: r.get(6)?,
+                    ended_unix: r.get(7)?,
+                    duration_secs: r.get(8)?,
+                    exit_code: r.get(9)?,
+                    end_reason: REASONS
+                        .into_iter()
+                        .find(|&e| reason_str(e) == reason)
+                        .unwrap_or(EndReason::Released),
+                    passed: r.get(11)?,
+                    failed: r.get(12)?,
+                    suites_total: r.get(13)?,
+                    failing_suites: serde_json::from_str(&suites).unwrap_or_default(),
+                    label: r.get(15)?,
+                    rdb: r.get(16)?,
+                })
+            })?;
+            let mut jobs = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            jobs.reverse();
+            Ok(jobs)
+        };
+        log_err("recent", run())
+    }
+
     /// Every distinct cwd with its latest requester, and every distinct command that names a `cacheDirectory`: where
     /// the Cleanup page looks for jest caches.
     pub fn job_paths(&self) -> Vec<crate::folders::JobPath> {
@@ -179,31 +220,32 @@ impl History {
         log_err("job_paths", run())
     }
 
-    /// (seconds, runs) of the released jobs by `stat_key`, per label and per kind; `lib.rs` reads it into
+    /// (seconds, runs) of the released jobs by `naming::usual_key`, oldest first; `lib.rs` reads it into
     /// `Core::job_stats` at start.
     pub fn job_averages(&self) -> HashMap<String, (f64, f64)> {
         let c = self.conn();
         let run = || -> rusqlite::Result<HashMap<String, (f64, f64)>> {
             let mut st = c.prepare_cached(
-                "SELECT kind, command, label, rdb, suites_total, duration_secs FROM jobs
-                 WHERE end_reason = 'released'",
+                "SELECT kind, command, cwd, requester, rdb, duration_secs FROM jobs
+                 WHERE end_reason = 'released' ORDER BY id",
             )?;
             let mut rows = st.query([])?;
-            // (seconds, runs) per key.
             let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
             while let Some(r) = rows.next()? {
                 let Some(kind) = kind_of(&r.get::<_, String>(0)?) else {
                     continue;
                 };
-                let command: String = r.get(1)?;
-                let label: Option<String> = r.get(2)?;
-                let rdb = is_rdb(r.get(3)?, &command);
-                let label = label_of(label.as_deref(), &command, r.get(4)?);
-                let secs: f64 = r.get(5)?;
-                for l in [label.as_str(), ""] {
-                    let sum = sums.entry(stat_key(kind, rdb, l)).or_default();
-                    *sum = (sum.0 + secs, sum.1 + 1.0);
-                }
+                let (command, cwd): (String, String) = (r.get(1)?, r.get(2)?);
+                let requester: String = r.get(3)?;
+                let key = crate::naming::usual_key(&crate::naming::Work {
+                    kind,
+                    command: &command,
+                    cwd: &cwd,
+                    requester: &requester,
+                    label: None,
+                    rdb: is_rdb(r.get(4)?, &command),
+                });
+                add_run(sums.entry(key).or_default(), r.get(5)?);
             }
             Ok(sums)
         };
@@ -278,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn durations_are_averaged_by_label_and_by_kind_in_an_old_database_too() {
+    fn durations_are_averaged_by_command_and_recent_jobs_come_back_from_an_old_database_too() {
         let path = std::env::temp_dir().join(format!("td-history-{}.db", std::process::id()));
         let _scratch_path = crate::mirror::Scratch(path.clone());
         let _ = std::fs::remove_file(&path);
@@ -289,19 +331,31 @@ mod tests {
             .unwrap();
         History::open(&path).unwrap();
         let h = History::open(&path).unwrap();
-        // The scratch arguments differ between runs, the test path does not.
-        h.record(&job("bash /a/jt.sh --rdb db/a.test.ts /tmp/1", 10.0, None));
-        h.record(&job("bash /b/jt.sh --rdb db/a.test.ts /tmp/2", 30.0, None));
-        h.record(&job("npx jest", 100.0, Some("all")));
-        let avg: HashMap<_, _> = h
-            .job_averages()
-            .into_iter()
-            .map(|(k, (secs, runs))| (k, secs / runs))
-            .collect();
-        assert_eq!(avg[&stat_key(Kind::Jest, true, "db/a.test.ts")], 20.0);
-        assert_eq!(avg[&stat_key(Kind::Jest, true, "")], 20.0);
-        assert_eq!(avg[&stat_key(Kind::Jest, false, "all")], 100.0);
-        assert_eq!(label_of(None, "jt.sh --files-from x", Some(4)), "4 files");
+        // Another checkout's copy of the script is the same work.
+        h.record(&job("bash /a/jt.sh --rdb db/a.test.ts", 10.0, None));
+        h.record(&job("bash /b/jt.sh --rdb db/a.test.ts", 30.0, None));
+        let mut failed = job("npx jest", 100.0, Some("all"));
+        (failed.exit_code, failed.end_reason) = (None, EndReason::Killed);
+        failed.failing_suites = vec!["a.test.ts".into()];
+        h.record(&failed);
+        let avg: Vec<f64> = h.job_averages().values().map(|a| a.0 / a.1).collect();
+        assert_eq!(avg, [20.0], "a killed run is no usual time");
+
+        let recent = h.recent(20.0, 5);
+        let ended: Vec<f64> = recent.iter().map(|j| j.duration_secs).collect();
+        assert_eq!(
+            ended,
+            [30.0, 100.0],
+            "oldest first, the first one is too old"
+        );
+        assert_eq!(recent[1].failing_suites, ["a.test.ts"]);
+        assert_eq!(recent[1].end_reason, EndReason::Killed);
+        assert_eq!(h.recent(0.0, 1).len(), 1);
+
+        // Old runs fade: after many runs of 40 s the first ones hardly count.
+        let mut sum = (1000.0, 1.0);
+        (0..100).for_each(|_| add_run(&mut sum, 40.0));
+        assert!((sum.0 / sum.1 - 40.0).abs() < 1.0, "{sum:?}");
         drop(h);
         let _ = std::fs::remove_file(&path);
     }

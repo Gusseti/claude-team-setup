@@ -1,15 +1,14 @@
-//! The Orphans section of Cleanup: node (jest, tsc, next) and tsc processes with no ticket and no parent. Scans run
+//! "Running without a job" on Cleanup: node (jest, tsc, next) and tsc processes with no ticket and no parent. Scans run
 //! off the UI thread, on demand and every 30 s while the page is open. Nothing is killed without a click.
-use super::cleanup::{cells, heading, long, muted, section, table_head};
-use super::theme;
+use super::theme::{self, Button, Look};
 use crate::orphans::{self as finder, Orphan};
 use crate::state::Shared;
-use egui::RichText;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const RESCAN: Duration = Duration::from_secs(30);
-const COLUMNS: [f32; 7] = [56.0, 80.0, 0.0, -70.0, -66.0, 100.0, 48.0];
+/// How much of a command line a row shows; the whole one shows under the pointer.
+const CMD: usize = 200;
 
 #[derive(Default)]
 struct Inner {
@@ -51,10 +50,10 @@ impl State {
         std::thread::spawn(move || {
             let note = kill.map(|o| {
                 if finder::kill(&shared, o.pid, o.start_unix) {
-                    format!("Killed pid {} and its child processes.", o.pid)
+                    format!("Stopped process {} and what it started.", o.pid)
                 } else {
                     format!(
-                        "pid {} is gone or no longer an orphan; nothing was killed.",
+                        "Process {} is gone or has a job again; nothing was stopped.",
                         o.pid
                     )
                 }
@@ -85,49 +84,30 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared) {
     };
     super::wake_for_scan(ui, busy, scanned.map(|s| s.0), RESCAN);
     let mut kill = None;
-    section(ui, theme::card(), |ui| {
-        heading(ui, "Orphans", |ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Scan now"))
-                .clicked()
-            {
-                st.spawn(shared, None);
-                ui.ctx().request_repaint();
-            }
-            let when = match scanned {
-                _ if busy => "Scanning".to_string(),
-                Some((_, m)) => format!("Scanned {}", super::hhmm(m)),
-                None => String::new(),
-            };
-            ui.label(RichText::new(when).color(theme::TEXT2));
-        });
-        muted(
-            ui,
-            "node and jest processes with no running job, found by name. Check the command line before you kill one.",
-        );
-        if !note.is_empty() {
-            ui.label(&note);
-        }
-        if rows.is_empty() {
-            ui.separator();
-            muted(
-                ui,
-                if scanned.is_some() {
-                    "No orphans found."
-                } else {
-                    "Scanning for the first time."
-                },
-            );
-            return;
-        }
-        table_head(
-            ui,
-            &COLUMNS,
-            &["PID", "Name", "Command line", "RAM", "Age", "Worktree", ""],
-        );
+    theme::group(ui, "Running without a job", "found by name", |ui| {
         for o in rows.iter() {
             row(ui, o, busy, &mut kill);
         }
+        let found = match (rows.len(), scanned) {
+            (_, None) => "Looking for the first time".to_string(),
+            (0, _) => "Nothing".into(),
+            (n, _) => format!("{} found", super::plural(n, "program")),
+        };
+        let when = match scanned {
+            _ if busy => "Looking now.".to_string(),
+            Some((_, m)) => format!("Looked at {}.", super::hhmm(m)),
+            None => String::new(),
+        };
+        let what =
+            "Test programs whose job and parent are gone. Read the command before you stop one.";
+        let help = format!("{note} {when} {what}");
+        theme::row(ui, &found, help.trim(), 112.0, |ui, _| {
+            let again = Button::new("Look again").enabled(!busy);
+            if again.clicked(ui, "orphan-scan") {
+                st.spawn(shared, None);
+                ui.ctx().request_repaint();
+            }
+        });
     });
     if kill.is_some() {
         st.spawn(shared, kill);
@@ -135,36 +115,25 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared) {
     }
 }
 
-/// One orphan; its Kill button puts it in `kill`.
+/// One orphan; its Stop button puts it in `kill`.
 fn row(ui: &mut egui::Ui, o: &Orphan, busy: bool, kill: &mut Option<Orphan>) {
-    cells(ui, &COLUMNS, |ui, i| match i {
-        0 => {
-            ui.label(theme::mono(o.pid.to_string()));
-        }
-        1 => long(ui, RichText::new(&o.name), &o.name),
-        2 => long(ui, theme::mono(&o.cmd).color(theme::TEXT2), &o.cmd),
-        3 => {
-            ui.label(theme::mono(super::overview::ram_text(o.ram_mb)));
-        }
-        4 => {
-            ui.label(theme::mono(super::clock(o.age_secs as f64)));
-        }
-        5 => {
-            let tree = if o.worktree.is_empty() {
-                "-"
-            } else {
-                &o.worktree
-            };
-            long(ui, theme::mono(tree), tree);
-        }
-        _ => {
-            let button = egui::Button::new(RichText::new("Kill").color(theme::RED));
-            let r = ui
-                .add_enabled(!busy, button)
-                .on_hover_text(format!("Kill pid {} and its children", o.pid));
-            if theme::clicked(ui, &r, ("orphan-kill", o.pid)) {
-                *kill = Some(o.clone());
-            }
+    let name = format!("{}, process {}", o.name, o.pid);
+    let place = match &*o.worktree {
+        "" => String::new(),
+        tree => format!("{tree}, "),
+    };
+    let age = super::clock(o.age_secs as f64);
+    let mut cmd: String = o.cmd.chars().take(CMD).collect();
+    if cmd.len() < o.cmd.len() {
+        cmd.push('\u{2026}');
+    }
+    let help = format!("{place}runs for {age}, {}\n{cmd}", super::size(o.ram_mb));
+    theme::row(ui, &name, &help, 74.0, |ui, _| {
+        let stop = Button::new("Stop").look(Look::Red).enabled(!busy);
+        let stop = stop.show(ui, ("orphan-kill", o.pid));
+        let tip = format!("Stops it and what it started.\n{}", o.cmd);
+        if stop.on_hover_text(tip).clicked() {
+            *kill = Some(o.clone());
         }
     });
 }

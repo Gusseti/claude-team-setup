@@ -17,8 +17,12 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 
 ## What it does
 
-- **Pages:** Overview (running jobs, the queue with the reason each job waits, the machine rail), DB lanes (the local
-  database lanes that real-database jest runs use), Cleanup (leftover processes, orphans, jest folders) and Settings.
+- **Pages:** Jobs (one sentence that says how it goes, the cores and the memory coloured by what uses them, the running
+  jobs under Tests, Checks, Builds and Browser checks, the waiting list in its real order with the reason each job
+  waits, what just finished, and the details of the job you click), Databases (the local database lanes that
+  real-database jest runs use), Cleanup (leftover processes, orphans, jest folders) and Settings.
+- **Look:** light or dark as Windows has it, or as you pick in Settings. The font is Onest, packed in the exe
+  (`assets/README.md`); a character it lacks comes from the Windows font.
 - **Tray:** closing the window hides it; the tray icon opens it again and has Pause queue, User mode, the answers to a
   waiting gate, Start with Windows (off by default) and Quit.
 - **Command line:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
@@ -55,7 +59,7 @@ Free cores are the cores of the PC, minus:
    of the PC.
 
 "Other programs" is what the PC does minus what the jobs do, both averaged over the same 10 seconds, so the work of a
-job that has just ended is not booked as another program. Its lines on the Overview add up to the number: the agents,
+job that has just ended is not booked as another program. Its lines on the Jobs page add up to the number: the agents,
 "Agents' browsers" (headless or script-driven Chrome), "No ticket: jest in wB12" (a `jest`, `next build`, `tsc`, `eslint` or
 `cargo` process that did not ask for a turn, with the folder of its checkout: that is a leak to close), the four
 largest programs, and "Windows and short-lived".

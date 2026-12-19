@@ -109,6 +109,9 @@ pub struct Group {
     pub worktree: Option<String>,
     pub cores: f32,
     pub ram_gb: f32,
+    /// How many processes; only the window says it.
+    #[serde(skip)]
+    pub processes: u32,
 }
 
 fn is_node(name: &str) -> bool {
@@ -294,8 +297,8 @@ pub fn group(procs: &[Proc], known: &Known, self_pid: u32) -> Sample {
     let mut skip = known.jobs.clone();
     skip.insert(self_pid);
     let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
-    let mut lines: HashMap<Line, (f32, f32)> = HashMap::new();
-    let mut databases = (0.0_f32, 0.0_f32);
+    let mut lines: HashMap<Line, (f32, f32, u32)> = HashMap::new();
+    let mut databases = (0.0_f32, 0.0_f32, 0_u32);
     for p in procs {
         // By name too: the lanes are only polled while a job needs one, so a pid can be an old one.
         let database = known.databases.contains(&p.pid)
@@ -310,13 +313,15 @@ pub fn group(procs: &[Proc], known: &Known, self_pid: u32) -> Sample {
         };
         sum.0 += p.cores;
         sum.1 += p.ram_mb;
+        sum.2 += 1;
     }
-    let group = |part, name: &str, (cores, ram_mb): (f32, f32)| Group {
+    let group = |part, name: &str, (cores, ram_mb, processes): (f32, f32, u32)| Group {
         part,
         name: name.to_string(),
         worktree: None,
         cores,
         ram_gb: ram_mb / 1024.0,
+        processes,
     };
     let mut groups = Vec::new();
     for (i, agent) in AGENTS.iter().enumerate() {
@@ -368,6 +373,7 @@ pub fn group(procs: &[Proc], known: &Known, self_pid: u32) -> Sample {
                 name: name.into(),
                 cores: cut.iter().map(|g| g.cores).sum(),
                 ram_gb: cut.iter().map(|g| g.ram_gb).sum(),
+                processes: cut.iter().map(|g| g.processes).sum(),
                 ..Group::default()
             });
         }

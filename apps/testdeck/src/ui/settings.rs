@@ -1,17 +1,15 @@
-//! Settings: cards that change the config at once and save it to config.toml, with AI setup beside them.
-use super::{ai, theme, Snapshot};
-use crate::config::{Config, LOAD_LEVELS};
+//! Settings: groups of rows that change the config at once and save it to config.toml. Two columns, one in a narrow
+//! window.
+use super::theme::{self, Weight, PRESS};
+use super::{ai, Snapshot};
+use crate::config::{Config, Look, LOAD_LEVELS};
 use crate::state::Shared;
-use egui::{Align, DragValue, Id, Layout, RichText, Ui};
+use egui::{vec2, DragValue, Id, Ui};
 
-/// The narrowest a card column gets, and the AI setup column beside them from `BESIDE` up.
-const CARD: f32 = 300.0;
-const ASIDE: f32 = 320.0;
-const BESIDE: f32 = 940.0;
-const GAP: f32 = 14.0;
-const CARDS: usize = 8;
-/// The width a switch, a number and a list need at the right edge of a setting.
-const SWITCH: f32 = 52.0;
+/// From this width the groups stand in two columns.
+const TWO: f32 = 820.0;
+const GAP: f32 = 24.0;
+/// The width a number and a list need at the right edge of a row.
 const NUMBER: f32 = 90.0;
 const LIST: f32 = 120.0;
 
@@ -19,7 +17,7 @@ const LIST: f32 = 120.0;
 pub(crate) struct State {
     /// An edit still being dragged: applied when the pointer is let go.
     pending: Option<Config>,
-    /// The two night window texts as typed; only a valid time reaches the config.
+    /// The two gate window texts as typed; only a valid time reaches the config.
     night: [String; 2],
     /// Why the last change was not saved.
     error: Option<String>,
@@ -30,32 +28,26 @@ pub(crate) struct State {
 }
 
 pub(crate) fn show(ui: &mut Ui, st: &mut State, snap: &Snapshot, shared: &Shared) {
-    super::page_header(
-        ui,
-        "Settings",
-        "Changes apply at once and are saved to config.toml.",
-    );
-    if let Some(e) = &st.error {
-        ui.label(RichText::new(e).color(theme::RED));
-    }
     let mut d = st.pending.take().unwrap_or_else(|| snap.config.clone());
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            if width < BESIDE {
-                cards(ui, st, &mut d, snap, shared);
-                ui.add_space(GAP);
-                ai::show(ui, &mut st.ai, snap.script_seen);
-                return;
-            }
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                let main = width - ASIDE - GAP;
-                super::overview::column(ui, main, |ui| cards(ui, st, &mut d, snap, shared));
-                super::overview::column(ui, ASIDE, |ui| ai::show(ui, &mut st.ai, snap.script_seen));
-            });
+    super::page(ui, "settings", |ui| {
+        let about = "Changes apply at once and are saved in config.toml.";
+        theme::head(ui, "Settings", about, |_| {});
+        ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
+        ui.add_space(22.0);
+        if let Some(e) = &st.error {
+            let color = theme::palette(ui).late;
+            theme::note(ui, "settings-error", color, e, "", false);
+        }
+        if ui.available_width() < TWO {
+            left(ui, st, &mut d, snap);
+            right(ui, st, &mut d, snap, shared);
+            return;
+        }
+        ui.columns(2, |columns| {
+            left(&mut columns[0], st, &mut d, snap);
+            right(&mut columns[1], st, &mut d, snap, shared);
         });
+    });
     if d != snap.config {
         if ui.input(|i| i.pointer.any_down()) {
             st.pending = Some(d);
@@ -85,59 +77,30 @@ pub(crate) fn leave(st: &mut State, shared: &Shared) {
     save(st, shared, d);
 }
 
-/// The cards in as many columns as fit, filled row by row.
-fn cards(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot, shared: &Shared) {
-    let fit = ((ui.available_width() + GAP) / (CARD + GAP)) as usize;
-    let count = fit.clamp(1, 3);
-    ui.spacing_mut().item_spacing.x = GAP;
-    ui.columns(count, |columns| {
-        for i in 0..CARDS {
-            let ui = &mut columns[i % count];
-            super::cleanup::section(ui, theme::card(), |ui| match i {
-                0 => load(ui, d, snap),
-                1 => pc_use(ui, d),
-                2 => gates(ui, d, &mut st.night),
-                3 => guards(ui, d),
-                4 => cache(ui, d, snap),
-                5 => disk(ui, d),
-                6 => broker(ui, d, &mut st.autostart, &mut st.error),
-                _ => {
-                    theme::title(ui, "Suite lists");
-                    super::lists::flaky(ui, &mut st.lists, &mut d.flaky_suites);
-                    ui.add_space(10.0);
-                    super::lists::known_red(ui, &mut st.lists, shared);
-                }
-            });
-            ui.add_space(GAP - ui.spacing().item_spacing.y);
-        }
-    });
+fn left(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
+    theme::group(ui, "How hard tests may work", "", |ui| load(ui, d));
+    theme::group(ui, "When you use the PC", "", |ui| pc_use(ui, d));
+    theme::group(ui, "The app", "", |ui| app(ui, d, st));
+    ai::show(ui, &mut st.ai, snap.script_seen);
 }
 
-/// One setting: its name (wrapped to leave `room` for the control), the control at the right edge, labelled by the
-/// name, and the help line.
-fn set(ui: &mut Ui, name: &str, help: &str, room: f32, control: impl FnOnce(&mut Ui, Id)) {
-    ui.separator();
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - room).max(60.0);
-        let top = Layout::top_down(Align::Min);
-        let id = ui
-            .allocate_ui_with_layout(egui::vec2(width, 18.0), top, |ui| {
-                ui.set_width(width);
-                ui.add(egui::Label::new(name).wrap()).id
-            })
-            .inner;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| control(ui, id));
+fn right(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot, shared: &Shared) {
+    theme::group(ui, "Release gates", "", |ui| gates(ui, d, &mut st.night));
+    theme::group(ui, "Housekeeping", "", |ui| housekeeping(ui, d));
+    theme::group(ui, "Safety", "", |ui| safety(ui, d));
+    theme::group(ui, "Earlier results", "", |ui| cache(ui, d, snap));
+    theme::group(ui, "Lists of tests", "", |ui| {
+        super::lists::flaky(ui, &mut st.lists, &mut d.flaky_suites);
+        super::lists::known_red(ui, &mut st.lists, shared);
     });
-    ui.add(egui::Label::new(RichText::new(help).small().color(theme::TEXT2)).wrap());
 }
 
 fn check(ui: &mut Ui, name: &str, help: &str, v: &mut bool) {
-    set(ui, name, help, SWITCH, |ui, id| {
-        ui.add(egui::Checkbox::without_text(v)).labelled_by(id);
-    });
+    theme::switch_row(ui, name, help, v);
 }
 
-/// A number: dragged or typed; a typed one counts when the entry is finished.
+/// A number: dragged or typed; a typed one counts when the entry is finished. It looks like text until the pointer is
+/// on it.
 fn number<T: egui::emath::Numeric>(
     ui: &mut Ui,
     name: &str,
@@ -146,7 +109,26 @@ fn number<T: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<T>,
     suffix: &str,
 ) {
-    set(ui, name, help, NUMBER, |ui, id| {
+    theme::row(ui, name, help, NUMBER, |ui, id| {
+        drag(ui, id, v, range, suffix);
+    });
+}
+
+fn drag<T: egui::emath::Numeric>(
+    ui: &mut Ui,
+    id: Id,
+    v: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    suffix: &str,
+) {
+    // Its text ends where the other values do; the ground under the pointer reaches past it.
+    ui.add_space(-8.0);
+    ui.scope(|ui| {
+        let idle = &mut ui.visuals_mut().widgets.inactive;
+        idle.weak_bg_fill = egui::Color32::TRANSPARENT;
+        idle.bg_fill = egui::Color32::TRANSPARENT;
+        ui.spacing_mut().button_padding.x = 8.0;
+        ui.spacing_mut().interact_size = vec2(0.0, PRESS);
         let mut drag = DragValue::new(v)
             .range(range)
             .suffix(suffix)
@@ -155,149 +137,113 @@ fn number<T: egui::emath::Numeric>(
         if !T::INTEGRAL {
             drag = drag.max_decimals(1);
         }
-        ui.add(drag).labelled_by(id);
+        ui.add(drag)
+            .labelled_by(id)
+            .on_hover_text("Drag it, or click and type");
     });
 }
 
-fn load(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
-    theme::title(ui, "Test load");
+/// The test load presets: what `d` has now, and a list to pick another one from.
+pub(crate) fn load_select(ui: &mut Ui, id: &str, d: &mut Config, width: f32) {
     let threads = crate::config::threads();
-    let help = format!(
-        "Sets the four limits below for this PC ({threads} threads, {:.0} GB).",
-        snap.ram_total_gb
-    );
-    set(ui, "Preset", &help, LIST, |ui, id| {
-        let name = |l: Option<u8>| l.map_or("Custom", |l| LOAD_LEVELS[usize::from(l.min(3))]);
-        let before = d.matching_load(threads);
-        let mut level = before;
-        egui::ComboBox::from_id_salt("load-preset")
-            .selected_text(name(level))
-            .show_ui(ui, |ui| {
-                for l in 0..LOAD_LEVELS.len() as u8 {
-                    ui.selectable_value(&mut level, Some(l), name(Some(l)));
-                }
-                ui.selectable_value(&mut level, None, "Custom");
-            })
-            .response
-            .labelled_by(id);
-        if let Some(l) = level.filter(|_| level != before) {
-            d.set_load(l, threads);
+    let level = d.matching_load(threads);
+    let shown = level.map_or("Custom", |l| LOAD_LEVELS[usize::from(l.min(3))]);
+    let r = theme::select(ui, id, "Test load", shown, width, |ui| {
+        for (l, name) in LOAD_LEVELS.iter().enumerate() {
+            let l = l as u8;
+            let mut preset = d.clone();
+            preset.set_load(l, threads);
+            let tip = format!(
+                "{} cores kept for you, new jobs wait from {:.0} % CPU, {:.0} GB of memory kept free, at most {} \
+                 workers per test run",
+                preset.cores_reserved,
+                preset.cpu_threshold,
+                preset.ram_free_min_gb,
+                preset.max_workers_per_job,
+            );
+            let pick = ui.selectable_label(level == Some(l), *name);
+            if pick.on_hover_text(tip).clicked() {
+                *d = preset;
+            }
         }
+    });
+    r.on_hover_text("How much of this PC the tests may use");
+}
+
+fn load(ui: &mut Ui, d: &mut Config) {
+    let threads = crate::config::threads();
+    theme::row(ui, "Test load", "Sets the values below", LIST, |ui, _| {
+        load_select(ui, "load-preset", d, 90.0);
     });
     let rest = threads.saturating_sub(d.cores_reserved);
     let help = format!("Tests may use the other {rest}.");
+    let cores = &mut d.cores_reserved;
+    number(ui, "Cores kept for you", &help, cores, 0..=64, "");
+    let help = "New jobs wait while less than this would be left.";
+    let ram = &mut d.ram_free_min_gb;
+    number(ui, "Memory kept free", help, ram, 0.0..=128.0, " GB");
+    let help = "What one worker of a test run is expected to need.";
+    let ram = &mut d.ram_per_worker_gb;
+    number(ui, "Memory per worker", help, ram, 0.1..=8.0, " GB");
+    let help = "A run with a database and a build get at most 8.";
+    let most = &mut d.max_workers_per_job;
+    number(ui, "Workers per test run, at most", help, most, 1..=64, "");
+    let help = "Of the whole PC, over 10 seconds.";
+    let cpu = &mut d.cpu_threshold;
     number(
         ui,
-        "Cores kept for you",
-        &help,
-        &mut d.cores_reserved,
-        0..=64,
-        "",
-    );
-    number(
-        ui,
-        "Start new jobs below CPU",
-        "10 s average of the whole PC.",
-        &mut d.cpu_threshold,
+        "New jobs wait from a CPU load of",
+        help,
+        cpu,
         5.0..=100.0,
         " %",
-    );
-    number(
-        ui,
-        "RAM reserve",
-        "New jobs wait while free RAM is below this plus what they need.",
-        &mut d.ram_free_min_gb,
-        0.0..=128.0,
-        " GB",
-    );
-    number(
-        ui,
-        "Workers per jest run, at most",
-        "A jest run that sends no cap of its own gets at most this; a real-database run or a build gets at most 8.",
-        &mut d.max_workers_per_job,
-        1..=64,
-        "",
-    );
-    number(
-        ui,
-        "RAM per worker",
-        "What a jest worker is expected to need. A job starts only when its workers fit in the free RAM.",
-        &mut d.ram_per_worker_gb,
-        0.1..=8.0,
-        " GB",
     );
 }
 
 fn pc_use(ui: &mut Ui, d: &mut Config) {
-    theme::title(ui, "Using the PC");
-    check(
-        ui,
-        "Detect PC use",
-        "Keyboard or mouse input switches user mode on.",
-        &mut d.auto_user_mode,
-    );
+    let help = "From the keyboard and the mouse.";
+    check(ui, "Notice it by itself", help, &mut d.auto_user_mode);
+    let help = format!("Instead of {}. Running jobs keep theirs.", d.cores_reserved);
+    let cores = &mut d.cores_reserved_user;
+    number(ui, "Cores kept for you then", &help, cores, 0..=64, "");
+    let help = "So long after the last key or mouse move.";
+    let minutes = &mut d.idle_minutes;
     number(
         ui,
-        "Input counts for",
-        "After the last input.",
-        &mut d.idle_minutes,
+        "You count as away after",
+        help,
+        minutes,
         1..=240,
         " min",
-    );
-    let help = format!(
-        "Cores, instead of {}. Running jobs keep their workers.",
-        d.cores_reserved
-    );
-    number(
-        ui,
-        "In user mode keep free",
-        &help,
-        &mut d.cores_reserved_user,
-        0..=64,
-        "",
     );
 }
 
 fn gates(ui: &mut Ui, d: &mut Config, night: &mut [String; 2]) {
-    theme::title(ui, "Gates");
-    check(
-        ui,
-        "Gate waits for the whole PC",
-        "A gate starts only when nothing else runs.",
-        &mut d.gate_exclusive,
-    );
-    check(
-        ui,
-        "Gate goes first",
-        "Gate jobs jump the queue.",
-        &mut d.gate_first,
-    );
-    check(
-        ui,
-        "Ask before a gate in user mode",
-        "Allow or Later; Later waits 30 minutes.",
-        &mut d.gate_ask_in_user_mode,
-    );
-    let ok = night.iter().all(|t| t.is_empty() || valid_time(t));
-    let help = if ok {
-        "Local time; the window may cross midnight."
-    } else {
-        "Not a time. Use HH:MM, for example 22:00."
+    let help = "It starts when nothing else runs.";
+    check(ui, "A gate takes the whole PC", help, &mut d.gate_exclusive);
+    let help = "Before every job that waits.";
+    check(ui, "A gate goes first", help, &mut d.gate_first);
+    let help = "You can put it off for 30 minutes.";
+    let ask = &mut d.gate_ask_in_user_mode;
+    check(ui, "Ask me first when I use the PC", help, ask);
+    let name = format!("Only between {} and {}", d.night_start, d.night_end);
+    check(ui, &name, "", &mut d.night_window_enabled);
+    let p = theme::palette(ui);
+    let help = match night.iter().all(|t| t.is_empty() || valid_time(t)) {
+        true => ("They may pass midnight.", p.mut_),
+        false => ("Not a time. Write it as 22:00.", p.late),
     };
-    set(
-        ui,
-        "Gates only at night",
-        help,
-        SWITCH + 2.0 * NUMBER,
-        |ui, id| {
-            // Right to left: until, "to", from, the switch.
-            time(ui, "Night to", &mut night[1], &mut d.night_end);
-            ui.label(RichText::new("to").color(theme::TEXT2));
-            time(ui, "Night from", &mut night[0], &mut d.night_start);
-            ui.add(egui::Checkbox::without_text(&mut d.night_window_enabled))
-                .labelled_by(id);
-        },
-    );
+    theme::row_colored(ui, "Those hours", help, 150.0, |ui, _| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let times = [
+            ("Gates until", &mut d.night_end),
+            ("Gates from", &mut d.night_start),
+        ];
+        // Right to left: until, then from.
+        for (i, (name, saved)) in times.into_iter().enumerate() {
+            time(ui, name, &mut night[1 - i], saved);
+        }
+    });
 }
 
 /// A time field: `typed` follows the config while it has no focus, and reaches it once it is a time.
@@ -306,137 +252,107 @@ fn time(ui: &mut Ui, name: &str, typed: &mut String, saved: &mut String) {
     if !ui.memory(|m| m.has_focus(id)) {
         typed.clone_from(saved);
     }
-    let valid = valid_time(typed);
-    let mut edit = egui::TextEdit::singleline(typed)
+    let p = theme::palette(ui);
+    let color = if valid_time(typed) { p.ink } else { p.late };
+    let edit = egui::TextEdit::singleline(typed)
         .id(id)
         .char_limit(5)
-        .desired_width(48.0)
-        .hint_text("HH:MM");
-    if !valid {
-        edit = edit.text_color(theme::RED);
-    }
+        .font(Weight::Semi.font(15.0))
+        .margin(egui::Margin::symmetric(12, 10))
+        .desired_width(70.0)
+        .hint_text("HH:MM")
+        .text_color(color);
     if ui.add(edit).on_hover_text(name).changed() && valid_time(typed) {
         saved.clone_from(typed);
     }
 }
 
-fn guards(ui: &mut Ui, d: &mut Config) {
-    theme::title(ui, "Guards");
+fn housekeeping(ui: &mut Ui, d: &mut Config) {
+    let help = "30 seconds after it ended. Off: they show on Cleanup.";
+    let name = "Stop what a finished job leaves behind";
+    check(ui, name, help, &mut d.kill_leftovers);
+    let help = "Run folders older than a day, every 30 minutes.";
+    let clean = &mut d.disk_auto_clean_jt;
+    check(ui, "Clean up old test folders", help, clean);
+    let help = "The oldest unused cache goes first.";
+    let name = "Keep the test caches small";
+    check(ui, name, help, &mut d.disk_cache_cap_enabled);
+    let cap = &mut d.disk_cache_cap_gb;
+    number(ui, "Test caches, at most", "", cap, 1.0..=2000.0, " GB");
+    let help = "Cleanup says so when they pass it.";
+    let limit = &mut d.disk_limit_gb;
     number(
         ui,
-        "Stop the newest job below",
-        "Free RAM. The job is put back at the head of the queue.",
-        &mut d.ram_kill_free_gb,
-        0.0..=128.0,
-        " GB",
-    );
-    number(
-        ui,
-        "Mark stalled after",
-        "With almost no CPU use and no new log output.",
-        &mut d.stall_minutes,
-        1..=240,
-        " min",
-    );
-    number(
-        ui,
-        "Release a silent job after",
-        "No heartbeat from its script. Its processes still count as load.",
-        &mut d.heartbeat_timeout_secs,
-        5..=600,
-        " s",
-    );
-    check(
-        ui,
-        "End leftovers automatically",
-        "30 s after their job ends. Off: they show on Cleanup.",
-        &mut d.kill_leftovers,
-    );
-}
-
-fn cache(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
-    theme::title(ui, "Cache");
-    let c = snap.cache;
-    let rate = super::rail::hit_rate(c).map_or(String::new(), |r| format!(" Hit rate {r} %."));
-    let help = format!(
-        "Since Testdeck started: {} answered, {} joined a twin.{rate}",
-        c.hits, c.joined
-    );
-    check(
-        ui,
-        "Reuse results of identical runs",
-        &help,
-        &mut d.cache_enabled,
-    );
-    number(
-        ui,
-        "Keep a result for",
-        "Older results are dropped.",
-        &mut d.cache_ttl_hours,
-        1..=720,
-        " h",
-    );
-}
-
-fn disk(ui: &mut Ui, d: &mut Config) {
-    theme::title(ui, "Disk");
-    number(
-        ui,
-        "Warn when jest folders pass",
-        "Shown on Cleanup.",
-        &mut d.disk_limit_gb,
+        "All test folders, at most",
+        help,
+        limit,
         1.0..=2000.0,
         " GB",
     );
-    check(
-        ui,
-        "Remove jt-* folders older than 1 day",
-        "Every 30 minutes.",
-        &mut d.disk_auto_clean_jt,
-    );
-    set(
-        ui,
-        "Keep jest caches under",
-        "Oldest unused folder first.",
-        SWITCH + NUMBER,
-        |ui, id| {
-            let size = DragValue::new(&mut d.disk_cache_cap_gb)
-                .range(1.0..=2000.0)
-                .suffix(" GB")
-                .max_decimals(0)
-                .clamp_existing_to_range(false)
-                .update_while_editing(false);
-            ui.add(size).labelled_by(id);
-            ui.add(egui::Checkbox::without_text(&mut d.disk_cache_cap_enabled))
-                .labelled_by(id);
-        },
-    );
 }
 
-fn broker(ui: &mut Ui, d: &mut Config, autostart: &mut Option<bool>, error: &mut Option<String>) {
-    theme::title(ui, "Broker");
+fn safety(ui: &mut Ui, d: &mut Config) {
+    let help = "Without work or new output.";
+    let minutes = &mut d.stall_minutes;
     number(
         ui,
-        "Port",
-        "On 127.0.0.1 only. Agents must use the new port after a change.",
-        &mut d.port,
-        1024..=65535,
-        "",
+        "Mark a job as stuck after",
+        help,
+        minutes,
+        1..=240,
+        " min",
     );
-    let before = *autostart.get_or_insert_with(crate::autostart::is_enabled);
+    let help = "It goes back to the front of the queue.";
+    let name = "Stop the newest job when free memory is under";
+    number(ui, name, help, &mut d.ram_kill_free_gb, 0.0..=128.0, " GB");
+    let help = "Its script stopped answering. What it left still counts as load.";
+    let name = "Give up a silent job after";
+    let secs = &mut d.heartbeat_timeout_secs;
+    number(ui, name, help, secs, 5..=600, " s");
+}
+
+fn cache(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
+    let c = snap.cache;
+    let rate = super::jobs::hit_rate(c).map_or(String::new(), |r| format!(" Hit rate {r} %."));
+    let help = format!(
+        "Since Testdeck started: {} answered from an earlier run, {} joined the same run.{rate}",
+        c.hits, c.joined
+    );
+    let name = "Use the result of the same run again";
+    check(ui, name, &help, &mut d.cache_enabled);
+    let hours = &mut d.cache_ttl_hours;
+    number(ui, "Keep a result for", "", hours, 1..=720, " h");
+}
+
+fn app(ui: &mut Ui, d: &mut Config, st: &mut State) {
+    const LOOKS: [(Look, &str); 3] = [
+        (Look::Windows, "As Windows"),
+        (Look::Light, "Light"),
+        (Look::Dark, "Dark"),
+    ];
+    theme::row(ui, "Look", "", LIST + 10.0, |ui, _| {
+        let shown = LOOKS.iter().find(|(l, _)| *l == d.look);
+        let shown = shown.map_or("", |(_, name)| name);
+        theme::select(ui, "look", "Look", shown, 110.0, |ui| {
+            for (look, name) in LOOKS {
+                ui.selectable_value(&mut d.look, look, name);
+            }
+        });
+    });
+    let before = *st
+        .autostart
+        .get_or_insert_with(crate::autostart::is_enabled);
     let mut on = before;
-    check(
-        ui,
-        "Start with Windows",
-        "Starts Testdeck in the tray when you sign in. Off until you turn it on.",
-        &mut on,
-    );
+    let help = "In the tray, when you sign in.";
+    check(ui, "Start with Windows", help, &mut on);
     if on != before {
         match crate::autostart::set(on) {
-            Ok(()) => *autostart = Some(on),
-            Err(e) => *error = Some(format!("Could not change start with Windows: {e:#}")),
+            Ok(()) => st.autostart = Some(on),
+            Err(e) => st.error = Some(format!("Could not change start with Windows: {e:#}")),
         }
     }
+    let help = "On 127.0.0.1 only. Agents must use the new port after a change.";
+    number(ui, "Port", help, &mut d.port, 1024..=65535, "");
 }
 
 /// "HH:MM", 00:00 to 23:59.

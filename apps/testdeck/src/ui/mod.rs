@@ -1,48 +1,51 @@
 //! The Testdeck pages. Each frame copies what it draws out of the core in one short lock (`Snapshot`) and draws from
 //! the copy. A frame is asked for on a state change, once a second while a job runs or waits or a lane starts, and every
-//! five seconds (the lane poll) while an idle Overview or DB lanes page shows. An idle Cleanup page wakes for its
+//! five seconds (the lane poll) while an idle Jobs or Databases page shows. An idle Cleanup page wakes for its
 //! next scan.
 mod ai;
 mod cleanup;
+mod detail;
 mod disk;
+mod jobs;
 mod lanes;
 mod lists;
+mod machine;
 mod orphans;
-mod overview;
-mod rail;
 mod settings;
-mod theme;
+pub(crate) mod theme;
 
 use crate::config::Config;
 use crate::history::History;
+use crate::naming::Named;
 use crate::progress::JobProgress;
-use crate::scheduler::{Kind, Ticket};
-use crate::state::{CacheStats, Done, JobLoad, Leftover, LoadPoint, Shared};
-use egui::RichText;
+use crate::scheduler::Ticket;
+use crate::state::{CacheStats, Done, Leftover, LoadPoint, Shared};
+pub(crate) use settings::load_select;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The page indexes, in `crate::PAGES` order.
-const OVERVIEW_PAGE: usize = 0;
-const LANES_PAGE: usize = 1;
+const JOBS_PAGE: usize = 0;
+const DATABASES_PAGE: usize = 1;
 const CLEANUP_PAGE: usize = 2;
 const SETTINGS_PAGE: usize = 3;
 /// How often an idle live page redraws: the rate of the lane poll.
 const IDLE_REPAINT: Duration = Duration::from_secs(5);
 
+#[derive(Default)]
 pub(crate) struct RunRow {
     pub ticket: Ticket,
-    pub kind: Kind,
+    /// Its category and plain name.
+    pub named: Named,
     pub requester: String,
     pub command: String,
-    /// What the work is called: the client's label, else the first test path of the command.
-    pub label: String,
     pub workers: u32,
     pub elapsed: f64,
     /// From the job object; None until the first sample.
-    pub load: Option<JobLoad>,
-    /// Average duration of this work in history.
+    pub cores: Option<f32>,
+    pub ram_gb: Option<f32>,
+    /// Average duration of the same work in history.
     pub expected_secs: Option<f64>,
     pub stalled: bool,
     /// What the client reported: "lane-wait", "lane-start", "run".
@@ -50,15 +53,16 @@ pub(crate) struct RunRow {
     pub lane: Option<String>,
 }
 
+#[derive(Default)]
 pub(crate) struct QueueRow {
     pub ticket: Ticket,
-    pub kind: Kind,
+    pub named: Named,
     pub requester: String,
     pub command: String,
-    pub label: String,
     pub rdb: bool,
     pub waited: f64,
-    /// Why it has not started, in plain words.
+    pub expected_secs: Option<f64>,
+    /// Why it has not started, as the broker says it.
     pub why: String,
 }
 
@@ -79,8 +83,8 @@ pub(crate) struct Snapshot {
     pub foreign_busy: u32,
     pub cores_usable: u32,
     pub cores_owner: u32,
-    /// Cores the test databases use, and the ones everything else keeps busy: the sum of `others`.
-    pub cores_db: f32,
+    /// What the test databases use, and the cores everything else keeps busy: the sum of `others`.
+    pub databases: crate::others::Group,
     pub cores_other: f32,
     pub ram_free_gb: f32,
     pub ram_total_gb: f32,
@@ -106,11 +110,6 @@ pub(crate) struct Hub {
     pub history: Arc<History>,
 }
 
-fn label_of(req: &crate::scheduler::Request) -> String {
-    let label = crate::history::label_of(req.label.as_deref(), &req.command, req.suites);
-    strip_gate_script(&label).to_string()
-}
-
 impl Hub {
     pub fn snapshot(&self) -> Snapshot {
         let shared = &self.shared;
@@ -122,19 +121,23 @@ impl Hub {
             .sched
             .running
             .iter()
-            .map(|r| RunRow {
-                ticket: r.ticket,
-                kind: r.req.kind,
-                requester: r.req.requester.clone(),
-                command: r.req.command.clone(),
-                label: label_of(&r.req),
-                workers: r.workers,
-                elapsed: (now - r.granted_at).max(0.0),
-                load: c.load.per_ticket.get(&r.ticket).copied(),
-                expected_secs: c.expected_secs(&r.req),
-                stalled: r.stalled,
-                phase: r.phase.clone(),
-                lane: r.lane.clone(),
+            .map(|r| {
+                let load = c.load.per_ticket.get(&r.ticket);
+                RunRow {
+                    ticket: r.ticket,
+                    named: crate::naming::name(&(&r.req).into()),
+                    requester: r.req.requester.clone(),
+                    command: r.req.command.clone(),
+                    workers: r.workers,
+                    elapsed: (now - r.granted_at).max(0.0),
+                    // The average the queue counts with; the last sample alone jumps about.
+                    cores: r.used_cores.or(load.map(|l| l.cpu)),
+                    ram_gb: load.map(|l| l.ram_mb / 1024.0),
+                    expected_secs: c.expected_secs(&r.req),
+                    stalled: r.stalled,
+                    phase: r.phase.clone(),
+                    lane: r.lane.clone(),
+                }
             })
             .collect();
         let queue = c
@@ -143,12 +146,12 @@ impl Hub {
             .iter()
             .map(|q| QueueRow {
                 ticket: q.ticket,
-                kind: q.req.kind,
+                named: crate::naming::name(&(&q.req).into()),
                 requester: q.req.requester.clone(),
                 command: q.req.command.clone(),
-                label: label_of(&q.req),
                 rdb: crate::history::is_rdb(q.req.rdb, &q.req.command),
                 waited: (now - q.enqueued_at).max(0.0),
+                expected_secs: c.expected_secs(&q.req),
                 why: q.why.clone(),
             })
             .collect();
@@ -167,7 +170,7 @@ impl Hub {
             foreign_busy: c.foreign_busy,
             cores_usable: capacity.cores_usable,
             cores_owner: capacity.cores_owner,
-            cores_db: c.load.others.databases.cores,
+            databases: c.load.others.databases.clone(),
             cores_other: capacity.cores_other,
             ram_free_gb: c.load.ram_free_gb,
             ram_total_gb: c.load.ram_total_gb,
@@ -187,9 +190,9 @@ impl Hub {
 
 pub struct TestdeckApp {
     hub: Arc<Hub>,
-    /// A page change the page itself asked for (the Overview opens DB lanes), for the host to follow.
+    /// A page change the page itself asked for (a note on Jobs opens Cleanup), for the host to follow.
     go_to: Option<usize>,
-    overview: overview::State,
+    jobs: jobs::State,
     settings: settings::State,
     orphans: orphans::State,
     disk: disk::State,
@@ -201,7 +204,7 @@ impl TestdeckApp {
         Self {
             hub: Arc::new(Hub { shared, history }),
             go_to: None,
-            overview: overview::State::default(),
+            jobs: jobs::State::default(),
             settings: settings::State::default(),
             orphans: orphans::State::default(),
             disk: disk::State::default(),
@@ -219,7 +222,7 @@ impl TestdeckApp {
         let hub = Arc::clone(&self.hub);
         let shared = &hub.shared;
         *shared.ui_ctx.lock().unwrap_or_else(|e| e.into_inner()) = Some(ui.ctx().clone());
-        let live = page == OVERVIEW_PAGE || page == LANES_PAGE;
+        let live = page == JOBS_PAGE || page == DATABASES_PAGE;
         if live {
             shared.lanes.viewed(shared.now());
         }
@@ -242,16 +245,17 @@ impl TestdeckApp {
         }
 
         if let Some(e) = broker_error {
-            ui.label(RichText::new(e).color(theme::RED));
+            let color = theme::palette(ui).late;
+            theme::note(ui, "broker", color, e, "", false);
         }
         match page {
-            OVERVIEW_PAGE => {
-                if overview::show(ui, &mut self.overview, &snap, shared) {
-                    self.go_to = Some(LANES_PAGE);
+            JOBS_PAGE => {
+                if let Some(page) = jobs::show(ui, &mut self.jobs, &snap, shared) {
+                    self.go_to = Some(page);
                     ui.ctx().request_repaint();
                 }
             }
-            LANES_PAGE => lanes::show(ui, &mut self.lanes, &snap, shared),
+            DATABASES_PAGE => lanes::show(ui, &mut self.lanes, &snap, shared),
             CLEANUP_PAGE => {
                 if cleanup::show(
                     ui,
@@ -277,14 +281,32 @@ impl Drop for TestdeckApp {
     }
 }
 
-/// A page's name and what it is for.
-fn page_header(ui: &mut egui::Ui, title: &str, about: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 14.0;
-        ui.heading(title);
-        ui.label(RichText::new(about).color(theme::TEXT2));
-    });
-    ui.add_space(8.0);
+/// A page that scrolls as a whole, with room under the last group.
+fn page(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            add(ui);
+            ui.add_space(8.0);
+        });
+}
+
+/// "1 job", "3 jobs".
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+fn processes(n: u32) -> String {
+    format!("{n} process{}", if n == 1 { "" } else { "es" })
+}
+
+/// "780 MB", "1.4 GB".
+fn size(mb: f32) -> String {
+    match mb {
+        mb if mb < 1000.0 => format!("{mb:.0} MB"),
+        mb => format!("{:.1} GB", mb / 1024.0),
+    }
 }
 
 /// The next frame of a page that scans in the background: in a second while a scan runs, else when the next one is
@@ -303,23 +325,23 @@ fn hhmm(minutes: u32) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-/// Applies the look (fonts, text sizes, spacing, colours) the first time a frame is drawn.
-pub fn style_once(ctx: &egui::Context) {
-    let id = egui::Id::NULL.with("testdeck-style-applied");
-    if !ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
-        crate::style::apply(ctx);
-        ctx.data_mut(|data| data.insert_temp(id, true));
-    }
-}
-
 /// Why Testdeck is not running, in place of the pages. True when Try again was pressed.
 pub fn error_card(ui: &mut egui::Ui, text: &str) -> bool {
+    let p = theme::palette(ui);
+    theme::head(
+        ui,
+        "Testdeck is not running",
+        "The queue did not start.",
+        |_| {},
+    );
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.add_space(22.0);
     let mut retry = false;
-    theme::card().show(ui, |ui| {
-        theme::title(ui, "Testdeck is not running");
-        ui.add(egui::Label::new(RichText::new(text).color(theme::RED)).wrap());
-        ui.add_space(8.0);
-        retry = ui.button("Try again").clicked();
+    theme::boxed(ui, |ui| {
+        theme::row_colored(ui, "What went wrong", (text, p.late), 108.0, |ui, _| {
+            let again = theme::Button::new("Try again").look(theme::Look::Main);
+            retry = again.clicked(ui, "try-again");
+        });
     });
     retry
 }
@@ -343,32 +365,13 @@ pub(crate) fn clock(secs: f64) -> String {
     }
 }
 
-/// The command without its gate script prefix: `bash /c/Users/x/.claude/gate/jt.sh --rdb a.test.ts` shows as
-/// `--rdb a.test.ts`, so cards that all start the same way tell apart. Other text comes back as it is.
-pub(crate) fn strip_gate_script(text: &str) -> &str {
-    for script in ["jt.sh ", "heavy.sh "] {
-        let Some(i) = text.find(script) else { continue };
-        let (before, after) = (&text[..i], text[i + script.len()..].trim_start());
-        // The script path, behind at most `timeout 120 bash <path>`: a longer lead-in means jt.sh is only mentioned.
-        let path_end = before.is_empty()
-            || before.ends_with(['/', '\\'])
-            || before.trim_end().ends_with("bash");
-        if path_end && before.split_whitespace().count() <= 4 && !after.is_empty() {
-            return after;
-        }
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        clock, strip_gate_script, TestdeckApp, CLEANUP_PAGE, LANES_PAGE, OVERVIEW_PAGE,
-        SETTINGS_PAGE,
-    };
+    use super::{clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE};
     use crate::lanes::{Lane, Status};
+    use crate::others::Part;
     use crate::scheduler::{Kind, Queued, Request, Running};
-    use crate::state::{AppState, Deps, Done, JobLoad, Leftover, Outcome, Shared};
+    use crate::state::{AppState, Deps, Done, FinishedJob, JobLoad, Leftover, Outcome, Shared};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -421,21 +424,10 @@ mod tests {
         }
     }
 
-    /// One running job with its sample, one waiting job, a leftover, a finished job and one lane with an event.
-    fn busy(shared: &Shared) {
-        shared.lanes.set_snapshot(crate::lanes::Snapshot {
-            lanes: vec![lane("A", Status::Idle)],
-            events: vec![crate::lanes::Event {
-                time: "15:21".into(),
-                lane: Some('A'),
-                text: "lane A started".into(),
-            }],
-            ..Default::default()
-        });
-        let mut c = shared.lock();
-        c.sched.running.push(Running {
-            ticket: 873,
-            req: request(Kind::Jest, "wB471", "jt.sh meta/"),
+    fn running(ticket: u64, kind: Kind, requester: &str, command: &str) -> Running {
+        Running {
+            ticket,
+            req: request(kind, requester, command),
             workers: 8,
             granted_at: 0.0,
             last_heartbeat: 0.0,
@@ -447,7 +439,66 @@ mod tests {
             phase: None,
             lane: None,
             run_since: None,
+        }
+    }
+
+    fn queued(ticket: u64, kind: Kind, command: &str, why: &str) -> Queued {
+        Queued {
+            ticket,
+            req: request(kind, "wB470", command),
+            seq: ticket,
+            enqueued_at: 0.0,
+            last_poll: 0.0,
+            why: why.into(),
+        }
+    }
+
+    fn finished(ticket: u64, outcome: Outcome, kind: Kind, command: &str) -> Done {
+        let job = FinishedJob {
+            ticket,
+            kind,
+            requester: "wB466".into(),
+            command: command.into(),
+            cwd: String::new(),
+            workers: 4,
+            started_unix: 0.0,
+            ended_unix: 62.0,
+            duration_secs: 62.0,
+            exit_code: Some(i32::from(outcome == Outcome::Failed)),
+            end_reason: crate::scheduler::EndReason::Released,
+            passed: Some(1794),
+            failed: (outcome == Outcome::Failed).then_some(2),
+            suites_total: None,
+            failing_suites: match outcome {
+                Outcome::Failed => vec!["real-db/x.test.ts".into()],
+                _ => Vec::new(),
+            },
+            label: None,
+            rdb: false,
+        };
+        Done {
+            start: 0.0,
+            end: 0.0,
+            outcome,
+            job: Some(Arc::new(job)),
+        }
+    }
+
+    /// One running job with its sample, one waiting job, a leftover, a finished job and one lane with an event.
+    fn busy(shared: &Shared) {
+        shared.lanes.set_snapshot(crate::lanes::Snapshot {
+            lanes: vec![lane("A", Status::Idle)],
+            events: vec![crate::lanes::Event {
+                time: "15:21".into(),
+                lane: Some('A'),
+                text: "started lane A on demand".into(),
+            }],
+            ..Default::default()
         });
+        let mut c = shared.lock();
+        c.sched
+            .running
+            .push(running(873, Kind::Jest, "wB471", "jt.sh meta/"));
         c.load.per_ticket.insert(
             873,
             JobLoad {
@@ -456,17 +507,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        c.sched.queue.push(Queued {
-            ticket: 882,
-            req: request(Kind::Build, "wB470", "npx next build"),
-            seq: 1,
-            enqueued_at: 0.0,
-            last_poll: 0.0,
-            why: "Needs 3.0 GB free above the reserve; 2.8 GB is free.".into(),
-        });
+        let why = "Needs 3.0 GB of RAM above the 2.0 GB reserve; 2.8 GB is free for it.";
+        let build = queued(882, Kind::Build, "npx next build", why);
+        c.sched.queue.push(build);
         c.load.others.groups = vec![
             crate::others::Group {
+                part: Part::Agent,
                 name: "Claude".into(),
+                processes: 12,
                 cores: 1.5,
                 ram_gb: 2.5,
                 ..Default::default()
@@ -478,16 +526,18 @@ mod tests {
                 ..Default::default()
             },
             crate::others::Group {
-                name: "Everything else".into(),
-                cores: 0.3,
+                part: Part::Untracked,
+                name: "No ticket: jest in wB461".into(),
+                worktree: Some("wB461".into()),
+                cores: 2.6,
                 ram_gb: 1.2,
-                ..Default::default()
+                processes: 3,
             },
         ];
         c.ended.push(Leftover {
             ticket: 849,
             requester: "wB466".into(),
-            command: "jt.sh a".into(),
+            command: "jt.sh meta/".into(),
             win_pid: None,
             ended_at: 0.0,
             reason: crate::scheduler::EndReason::Released,
@@ -497,13 +547,12 @@ mod tests {
             ram_mb: 1434.0,
             client_alive: false,
         });
-        c.push_done(Done {
-            start: 0.0,
-            end: 0.0,
-            requester: "wB466".into(),
-            label: "real-db/x".into(),
-            outcome: Outcome::Failed,
-        });
+        c.push_done(finished(
+            866,
+            Outcome::Failed,
+            Kind::Jest,
+            "jt.sh real-db/x",
+        ));
         c.cache_stats.hits = 14;
         c.cache_stats.joined = 6;
         c.cache_stats.misses = 20;
@@ -517,10 +566,12 @@ mod tests {
         page: usize,
         width: f32,
     ) -> (String, Duration) {
-        fn texts(shape: &egui::Shape, width: f32, out: &mut String) {
+        crate::style::apply(ctx);
+        fn texts(shape: &egui::Shape, clip: egui::Rect, width: f32, out: &mut String) {
             match shape {
                 egui::Shape::Text(t) => {
-                    let right = t.pos.x + t.galley.rect.right();
+                    // What a scroll area cuts off does not run past the window.
+                    let right = (t.pos.x + t.galley.rect.right()).min(clip.right());
                     assert!(
                         right <= width + 1.0,
                         "{:?} runs past {width}: {right}",
@@ -529,18 +580,18 @@ mod tests {
                     out.push_str(t.galley.text());
                     out.push('\n');
                 }
-                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, width, out)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, clip, width, out)),
                 _ => {}
             }
         }
         let mut last = None;
-        for frame in 0..8 {
+        for _ in 0..8 {
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(width, 6000.0),
                 )),
-                time: Some(f64::from(frame) * 10.0),
+                time: Some(ctx.input(|i| i.time) + 10.0),
                 ..Default::default()
             };
             let mut output = ctx.run_ui(raw, |ui| app.show(ui, page, None));
@@ -551,7 +602,7 @@ mod tests {
         let output = last.unwrap();
         let mut all = String::new();
         for clipped in &output.shapes {
-            texts(&clipped.shape, width, &mut all);
+            texts(&clipped.shape, clipped.clip_rect, width, &mut all);
         }
         let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         (all, delay)
@@ -565,11 +616,9 @@ mod tests {
     }
 
     #[test]
-    fn the_four_pages_are_the_sidebar() {
-        assert_eq!(
-            crate::PAGES,
-            ["Overview", "DB lanes", "Cleanup", "Settings"]
-        );
+    fn the_four_pages_are_the_bar() {
+        let pages = ["Jobs", "Databases", "Cleanup", "Settings"];
+        assert_eq!(crate::PAGES, pages);
     }
 
     /// A scratch temp folder with one jest cache and one young run folder, and a scratch `.claude` with one script:
@@ -632,40 +681,41 @@ mod tests {
             worktree: "wB461".into(),
         }]);
         assert!(!shared.lock().config.kill_leftovers, "off by default");
+        app.disk.show_list();
         for width in [1200.0, 420.0] {
             let drawn = draw_when(&mut app, CLEANUP_PAGE, width, |a| a.disk.ready()).0;
             has(
                 &drawn,
                 &[
-                    "Cleanup",
-                    "Leftovers",
-                    "End leftovers 30 s after their job ends",
-                    "849",
-                    "wB466",
-                    "ended",
-                    "3 processes",
-                    "1.4 GB",
-                    "Kill",
-                    "Ignore",
-                    "Orphans",
-                    "Scanned 15:41",
-                    "Scan now",
-                    "41288",
-                    "node.exe",
-                    "420 MB",
-                    "2:14:05",
-                    "wB461",
-                    "Jest folders",
-                    "of the 20 GB limit",
-                    "Refresh",
+                    "Nothing to clean up",
                     "Clean up",
-                    "jest caches 2 KB",
-                    "jt-* run folders 2 KB",
+                    "Measure again",
+                    "Left running after a job ended",
+                    "3 processes from jt.sh meta/",
+                    "wB466, ended",
+                    "1.4 GB of memory, ticket 849",
+                    "Leave",
+                    "Stop them",
+                    "Stop them automatically",
+                    "Running without a job",
+                    "node.exe, process 41288",
+                    "wB461, runs for 2:14:05, 420 MB",
+                    "jest-worker/processChild.js",
+                    "1 program found",
+                    "Looked at 15:41.",
+                    "Look again",
+                    "Test folders",
+                    "Run folders older than a day",
+                    "Test caches no job uses",
+                    "New or in use",
+                    "Test caches 2 KB, run folders 2 KB. The limit is 20 GB.",
+                    "Every folder",
                     "jest_cache",
                     "jt-* (newer than 1 day)",
-                    "Kept: other scripts read result.json",
-                    "Automatic: jt-* folders older than 1 day are removed every 30 min.",
-                    "Off: keep jest caches under 10 GB, oldest unused first.",
+                    "stays, other scripts read result.json",
+                    "Cleaned up automatically",
+                    "Every 30 minutes.",
+                    "Test caches above 10 GB",
                     "Change in Settings",
                 ],
             );
@@ -688,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_page_has_the_designs_cards_and_the_script_check() {
+    fn the_settings_page_has_every_setting_and_the_script_check() {
         let (mut app, shared) = app();
         let dir = scratch(&mut app, "settings");
         let _scratch_dir = crate::mirror::Scratch(dir.clone());
@@ -701,40 +751,48 @@ mod tests {
             has(
                 &drawn,
                 &[
-                    "Changes apply at once and are saved to config.toml.",
+                    "Changes apply at once",
+                    "How hard tests may work",
                     "Test load",
-                    "Preset",
                     "Cores kept for you",
-                    "Start new jobs below CPU",
-                    "RAM reserve",
-                    "Workers per jest run, at most",
-                    "Using the PC",
-                    "Detect PC use",
-                    "Input counts for",
-                    "In user mode keep free",
-                    "Gates",
-                    "Gate waits for the whole PC",
-                    "Gate goes first",
-                    "Ask before a gate in user mode",
-                    "Gates only at night",
-                    "Guards",
-                    "Stop the newest job below",
-                    "Mark stalled after",
-                    "Release a silent job after",
-                    "End leftovers automatically",
-                    "Cache",
-                    "Reuse results of identical runs",
-                    "14 answered, 6 joined a twin. Hit rate 50 %.",
+                    "Memory kept free",
+                    "Memory per worker",
+                    "Workers per test run, at most",
+                    "New jobs wait from a CPU load of",
+                    "When you use the PC",
+                    "Notice it by itself",
+                    "Cores kept for you then",
+                    "You count as away after",
+                    "Release gates",
+                    "A gate takes the whole PC",
+                    "A gate goes first",
+                    "Ask me first when I use the PC",
+                    "Only between 22:00 and 07:00",
+                    "Those hours",
+                    "Housekeeping",
+                    "Stop what a finished job leaves behind",
+                    "Clean up old test folders",
+                    "Keep the test caches small",
+                    "Test caches, at most",
+                    "All test folders, at most",
+                    "Safety",
+                    "Mark a job as stuck after",
+                    "Stop the newest job when free memory is under",
+                    "Give up a silent job after",
+                    "Earlier results",
+                    "Use the result of the same run again",
+                    "14 answered from an earlier run, 6 joined the same run. Hit rate 50 %.",
                     "Keep a result for",
-                    "Disk",
-                    "Warn when jest folders pass",
-                    "Remove jt-* folders older than 1 day",
-                    "Keep jest caches under",
-                    "Broker",
+                    "The app",
+                    "Look",
+                    "As Windows",
+                    "Start with Windows",
                     "Port",
-                    "Suite lists",
-                    "AI setup",
-                    "Check again",
+                    "Lists of tests",
+                    "Tests that fail now and then",
+                    "Tests that are red on staging",
+                    "known-red.txt",
+                    "Scripts of the agents",
                     "gate/jt.sh",
                     "Present",
                     "gate/heavy.sh",
@@ -744,8 +802,9 @@ mod tests {
                     "hooks/test-queue-wrap.js",
                     "Last request from a script",
                     "15:42",
-                    "Copy CLAUDE.md lines",
-                    "Gate folder",
+                    "Look again",
+                    "Lines for CLAUDE.md",
+                    "Folder of the scripts",
                 ],
             );
             for gone in ["Install", "Roll back", "slot"] {
@@ -755,124 +814,301 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A button column that is too narrow widens its card once per row, so a long queue pushed the machine rail out
-    /// of the window. Every text, the rail's included, stays inside the window at every width.
+    /// Every text stays inside the window at every width, with a long queue too.
     #[test]
-    fn a_long_queue_keeps_the_machine_rail_inside_the_window() {
+    fn a_long_queue_stays_inside_the_window_at_every_width() {
         let (mut app, shared) = app();
         busy(&shared);
-        {
-            let mut c = shared.lock();
-            for ticket in 900..904 {
-                c.sched.queue.push(Queued {
-                    ticket,
-                    req: request(Kind::Jest, "wB470", "jt.sh --rdb real-db/cart"),
-                    seq: ticket,
-                    enqueued_at: 0.0,
-                    last_poll: 0.0,
-                    why: "Waits behind 1 job(s) ahead in the queue.".into(),
-                });
-            }
+        for ticket in 900..904 {
+            let why = "Waits behind 1 job(s) ahead in the queue.";
+            let job = queued(ticket, Kind::Jest, "jt.sh --rdb real-db/cart", why);
+            shared.lock().sched.queue.push(job);
         }
         for width in (400..=1600).step_by(20) {
-            let (drawn, _) = draw(
-                &mut app,
-                &egui::Context::default(),
-                OVERVIEW_PAGE,
-                width as f32,
+            let ctx = egui::Context::default();
+            let (drawn, _) = draw(&mut app, &ctx, JOBS_PAGE, width as f32);
+            has(
+                &drawn,
+                &["1 job running, 5 waiting", "cores busy", "Waiting"],
             );
-            has(&drawn, &["of 30 cores", "Down"]);
         }
     }
 
+    /// E2 to E6: the sentence, the machine, the categories, the order with its reasons, and what finished.
     #[test]
-    fn the_overview_shows_cores_ram_wait_reasons_and_leftovers_wide_and_narrow() {
+    fn the_jobs_page_shows_the_machine_the_jobs_and_what_needs_a_look() {
         let (mut app, shared) = app();
         busy(&shared);
         let ctx = egui::Context::default();
         for width in [1200.0, 420.0] {
-            let (drawn, _) = draw(&mut app, &ctx, OVERVIEW_PAGE, width);
+            let (drawn, _) = draw(&mut app, &ctx, JOBS_PAGE, width);
             has(
                 &drawn,
                 &[
-                    "Overview",
+                    "1 job running, 1 waiting",
+                    "Next: Build (wB470). Waits for free memory.",
                     "I am using the PC",
                     "Pause queue",
-                    "1 finished in 30 min",
-                    "wB466 real-db/x failed",
-                    "Running",
+                    "cores busy",
+                    "GB of memory free",
+                    "All\n2 jobs",
+                    "Tests\n6 cores",
+                    "Checks\n0 cores",
+                    "Builds\n0 cores",
+                    "2.6 cores go to test work without a ticket. jest, wB461",
+                    "3 processes still run after the job ended. wB466, 1.4 GB",
+                    "Tests  1 running",
                     "wB471",
-                    "6.2",
-                    "cores",
-                    "3.1",
-                    "GB",
-                    "Waiting",
-                    "1, top starts first",
-                    "Needs 3.0 GB free above the reserve; 2.8 GB is free.",
-                    "Cancel",
-                    "Up\nDown",
-                    "Leftovers: wB466, ticket 849",
-                    "3 processes still run and hold 1.4 GB.",
-                    "Kill",
-                    "Ignore",
-                    "CPU",
-                    "Kept for you",
-                    "RAM",
-                    "Other programs",
-                    "Claude",
-                    "1.5",
-                    "2.5",
-                    "msedge",
-                    "0.7",
-                    "3.5",
-                    "Everything else",
-                    "0.3",
-                    "1.2",
-                    "DB lanes",
-                    "Open page",
-                    "Up, idle",
-                    "0.4",
-                    "14 runs from cache, 6 joined a twin, hit rate 50 %",
-                    "15:21 lane A started",
+                    "Waiting  in this order",
+                    "1\n",
+                    "Just finished",
+                    "2 tests failed",
+                    "Last 30 minutes  1 finished, 1 failed",
+                    "14 answered from an earlier run, 6 joined the same run. Hit rate 50 %.",
                 ],
             );
+            assert!(!drawn.contains("Browser checks"), "no empty category");
+            assert!(!drawn.contains("Release gate"), "only when one runs");
         }
+        let wide = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(
+            &wide,
+            &[
+                "6.2\ncores",
+                "Waits for free memory",
+                "Stop job",
+                "3.1 GB",
+                "873",
+            ],
+        );
+        shared.lock().load.per_ticket.clear();
+        let wide = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&wide, &["-\ncores"]);
     }
 
+    /// E2: the sentence for a paused queue, a quiet one and a gate that asks.
     #[test]
-    fn a_job_without_a_sample_shows_no_figure() {
+    fn the_sentence_says_paused_quiet_and_a_gate_that_asks() {
+        let (mut app, shared) = app();
+        let ctx = egui::Context::default();
+        let quiet = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(
+            &quiet,
+            &[
+                "Nothing is running",
+                "New jobs start by themselves.",
+                "The queue is empty",
+                "No job to show",
+            ],
+        );
+        busy(&shared);
+        click(&mut app, &ctx, JOBS_PAGE, "Pause queue");
+        assert!(shared.lock().sched.paused);
+        let paused = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        let about = "1 running job will finish. 1 waits until you resume.";
+        has(&paused, &["The queue is paused", about]);
+        click(&mut app, &ctx, JOBS_PAGE, "Resume");
+        assert!(!shared.lock().sched.paused);
+        click(&mut app, &ctx, JOBS_PAGE, "I am using the PC");
+        assert!(shared.lock().user_mode_manual);
+        let used = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&used, &["You are using the PC: ", "stay free."]);
+
+        {
+            let mut c = shared.lock();
+            c.sched
+                .queue
+                .insert(0, queued(990, Kind::Gate, "gate.sh all", ""));
+            c.sched.gate_asking = Some(990);
+        }
+        let asks = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        let title = "A release gate wants the whole PC";
+        let about = "wB470 asks. The 2 running jobs would finish first.";
+        has(&asks, &[title, about, "Later, 30 min", "Start the gate"]);
+        assert!(!asks.contains("Pause queue"));
+        click(&mut app, &ctx, JOBS_PAGE, "Later, 30 min");
+        assert!(shared.gate_asking().is_none());
+    }
+
+    /// E3 and E8: a name shows only its jobs; "Other programs" shows what it consists of.
+    #[test]
+    fn a_name_under_the_squares_filters_the_list() {
         let (mut app, shared) = app();
         busy(&shared);
-        shared.lock().load.per_ticket.clear();
         let ctx = egui::Context::default();
-        let drawn = draw(&mut app, &ctx, OVERVIEW_PAGE, 1200.0).0;
-        has(&drawn, &["-\ncores"]);
+        click(&mut app, &ctx, JOBS_PAGE, "Checks");
+        let checks = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(
+            &checks,
+            &["No checks right now", "Types, lint and the rule scripts"],
+        );
+        assert!(!checks.contains("Just finished"));
+        click(&mut app, &ctx, JOBS_PAGE, "Builds");
+        let builds = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&builds, &["Build", "Place 1", "Cancel job"]);
+        assert!(!builds.contains("wB471"));
+
+        click(&mut app, &ctx, JOBS_PAGE, "Other programs");
+        for width in [1200.0, 420.0] {
+            let other = draw(&mut app, &ctx, JOBS_PAGE, width).0;
+            has(
+                &other,
+                &[
+                    "not jobs of Testdeck",
+                    "jest without a ticket\nRuns in wB461, 3 processes\n2.6\ncores\n1.2\nGB",
+                    "Claude\nThe chats themselves, 12 processes\n1.5",
+                    "Edge",
+                ],
+            );
+            assert!(!other.contains("Stop job"), "no job details here");
+        }
+        // The note leads to the same place.
+        click(&mut app, &ctx, JOBS_PAGE, "All");
+        let note = "2.6 cores go to test work without a ticket. jest, wB461";
+        click(&mut app, &ctx, JOBS_PAGE, note);
+        let other = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&other, &["jest without a ticket"]);
+    }
+
+    /// E7: what the details say of a running, a waiting and a failed job, and what their buttons do.
+    #[test]
+    fn the_details_stop_move_and_cancel_the_picked_job() {
+        let jobs = Arc::new(Jobs::default());
+        let (mut app, shared) = app_with(Deps {
+            proc_ctl: jobs.clone(),
+            ..Deps::fake()
+        });
+        busy(&shared);
+        let lint = queued(
+            883,
+            Kind::Lint,
+            "npx eslint src/a.ts",
+            "The queue is paused.",
+        );
+        shared.lock().sched.queue.push(lint);
+        shared.set_paused(true);
+        let ctx = egui::Context::default();
+        let first = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(
+            &first,
+            &["so far. It has no usual time yet.", "Workers\n8", "meta/"],
+        );
+
+        click(&mut app, &ctx, JOBS_PAGE, "2 tests failed");
+        let failed = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&failed, &["real-db/x.test.ts", "Took\n1:02", "866"]);
+        assert!(!failed.contains("Stop job"));
+
+        click(&mut app, &ctx, JOBS_PAGE, "Build  wB470");
+        shared.lock().sched.queue[0].why =
+            "Needs 3.0 GB of RAM above the 2.0 GB reserve; 2.8 GB is free for it.".into();
+        let waiting = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        let why = "Needs 3.0 GB of RAM above the 2.0 GB reserve";
+        has(&waiting, &["Place 1", "Has waited", why, "npx next build"]);
+        let order = || -> Vec<u64> {
+            let c = shared.lock();
+            c.sched.queue.iter().map(|q| q.ticket).collect()
+        };
+        click(&mut app, &ctx, JOBS_PAGE, "Move down");
+        assert_eq!(order(), [883, 882]);
+        has(&draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0, &["Place 2"]);
+        click(&mut app, &ctx, JOBS_PAGE, "Move up");
+        assert_eq!(order(), [882, 883]);
+        click(&mut app, &ctx, JOBS_PAGE, "Cancel job");
+        assert_eq!(order(), [883]);
+
+        // The job ahead is shown again; stopping it asks first.
+        click(&mut app, &ctx, JOBS_PAGE, "Stop job");
+        let asks = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(
+            &asks,
+            &["Stop this job and all it started?", "Keep", "Stop it"],
+        );
+        click(&mut app, &ctx, JOBS_PAGE, "Keep");
+        assert_eq!(shared.lock().sched.running.len(), 1);
+        click(&mut app, &ctx, JOBS_PAGE, "Stop job");
+        click(&mut app, &ctx, JOBS_PAGE, "Stop it");
+        assert!(shared.lock().sched.running.is_empty());
+        assert_eq!(
+            shared.lock().ribbon.back().unwrap().outcome,
+            Outcome::Killed
+        );
+    }
+
+    /// E10: in a narrow window the details take the place of the list, with a way back.
+    #[test]
+    fn a_narrow_window_opens_the_details_in_place_of_the_list() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        let ctx = egui::Context::default();
+        let list = draw(&mut app, &ctx, JOBS_PAGE, 420.0).0;
+        assert!(!list.contains("Stop job"));
+        app.jobs.picked = Some((873, None));
+        app.jobs.opened = true;
+        let details = draw(&mut app, &ctx, JOBS_PAGE, 420.0).0;
+        has(&details, &["All jobs", "Stop job", "Ticket\n873"]);
+        assert!(!details.contains("Just finished"));
+    }
+
+    /// Tickets start at 1 again when the app starts, and the history still lists the jobs from before.
+    #[test]
+    fn a_job_from_before_the_start_is_not_the_running_one_with_its_ticket() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        let mut old = finished(873, Outcome::Failed, Kind::Lint, "npx eslint src/a.ts");
+        (old.start, old.end) = (-92.0, -30.0);
+        shared.lock().push_done(old);
+        let ctx = egui::Context::default();
+        let first = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        assert!(first.contains("Stop job"), "{first}");
+        app.jobs.picked = {
+            let c = shared.lock();
+            let d = c.ribbon.back().unwrap();
+            Some(super::jobs::key(d, d.job.as_deref().unwrap()))
+        };
+        let before = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&before, &["Took\n1:02", "real-db/x.test.ts"]);
+        assert!(!before.contains("Stop job"), "{before}");
+    }
+
+    /// E6: a failed job stays in "Just finished" after many newer ones.
+    #[test]
+    fn a_failed_job_stays_in_the_list_after_many_newer_ones() {
+        let (mut app, shared) = app();
+        let add = |ticket, outcome| {
+            let job = finished(ticket, outcome, Kind::Lint, "npx eslint src/a.ts");
+            shared.lock().push_done(job);
+        };
+        add(1, Outcome::Failed);
+        (2..20).for_each(|t| add(t, Outcome::Passed));
+        let ctx = egui::Context::default();
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        assert_eq!(drawn.matches("2 tests failed").count(), 1, "{drawn}");
+        assert!(drawn.matches("No faults").count() >= 8, "{drawn}");
     }
 
     #[test]
-    fn the_lanes_page_shows_each_lanes_figures_and_events() {
+    fn the_databases_page_shows_each_one_its_load_and_what_happened() {
         let (mut app, shared) = app();
         busy(&shared);
         let ctx = egui::Context::default();
         for width in [1000.0, 420.0] {
             has(
-                &draw(&mut app, &ctx, LANES_PAGE, width).0,
+                &draw(&mut app, &ctx, DATABASES_PAGE, width).0,
                 &[
-                    "1 up",
-                    "0 jobs waiting for a lane",
-                    "Start a lane early when a real-DB job is queued",
-                    "Lane A",
-                    "Up, idle",
-                    "mysql :3308",
-                    "In 11 min if no job takes it",
-                    "1:12:40",
-                    "0.4 cores",
-                    "780 MB",
-                    "mysqld CPU, last 30 min",
-                    "Stop",
+                    "0 of 1 test database is in use",
+                    "They start when a job needs one",
+                    "Start a database early",
+                    "Database 1",
+                    "Ready, stops in 11 min",
+                    "MySQL 3308, Redis 6380",
+                    "0.4 cores, 780 MB, up for 1:12:40",
                     "A job holds this lane",
-                    "Recent lane events",
-                    "lane A started",
+                    "Stop",
+                    "Last 30 minutes",
+                    "at most 0.4 cores",
+                    "Earlier",
+                    "Started Database 1 on demand",
                 ],
             );
         }
@@ -883,7 +1119,7 @@ mod tests {
         let (mut app, shared) = app();
         let ctx = egui::Context::default();
         assert_eq!(
-            draw(&mut app, &ctx, OVERVIEW_PAGE, 1000.0).1,
+            draw(&mut app, &ctx, JOBS_PAGE, 1000.0).1,
             Duration::from_secs(5)
         );
         // A state change asks for a frame at once.
@@ -897,7 +1133,7 @@ mod tests {
         shared.set_paused(true);
         assert!(asked.load(std::sync::atomic::Ordering::SeqCst) > 0);
         busy(&shared);
-        let delay = draw(&mut app, &ctx, OVERVIEW_PAGE, 1000.0).1;
+        let delay = draw(&mut app, &ctx, JOBS_PAGE, 1000.0).1;
         // egui takes the expected frame time off the delay.
         assert!(
             delay > Duration::from_millis(900) && delay <= Duration::from_secs(1),
@@ -912,28 +1148,6 @@ mod tests {
         assert_eq!(clock(4360.0), "1:12:40");
     }
 
-    #[test]
-    fn the_gate_script_prefix_is_cut_and_other_text_is_kept() {
-        for (full, shown) in [
-            (
-                "bash /c/Users/x/.claude/gate/jt.sh --rdb real-db/a.test.ts",
-                "--rdb real-db/a.test.ts",
-            ),
-            ("timeout 120 bash ~/.claude/gate/jt.sh meta/", "meta/"),
-            ("bash heavy.sh npx next build", "npx next build"),
-            (r"C:\Users\x\.claude\gate\jt.sh  a b", "a b"),
-            // Only mentioned, or nothing after it: unchanged.
-            (
-                "grep -rn foo bar jt.sh README.md",
-                "grep -rn foo bar jt.sh README.md",
-            ),
-            ("bash /c/x/gate/jt.sh ", "bash /c/x/gate/jt.sh "),
-            ("npx jest src/a.test.ts", "npx jest src/a.test.ts"),
-        ] {
-            assert_eq!(strip_gate_script(full), shown, "{full}");
-        }
-    }
-
     /// One frame of `page` with `events`: every text drawn and the middle of it.
     fn frame(
         app: &mut TestdeckApp,
@@ -941,6 +1155,7 @@ mod tests {
         page: usize,
         events: Vec<egui::Event>,
     ) -> Vec<(String, egui::Pos2)> {
+        crate::style::apply(ctx);
         fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
             match shape {
                 egui::Shape::Text(t) => {
@@ -974,9 +1189,24 @@ mod tests {
         frame(app, ctx, page, Vec::new());
         let drawn = frame(app, ctx, page, Vec::new());
         let found = drawn.iter().find(|(t, _)| t == text);
-        let pos = found
-            .unwrap_or_else(|| panic!("{text:?} is not drawn: {drawn:?}"))
-            .1;
+        let pos = found.unwrap_or_else(|| panic!("{text:?} is not drawn: {drawn:?}"));
+        press(app, ctx, page, pos.1);
+    }
+
+    /// Clicks the switch at the right edge of the row `name` (the window of `frame` is 1200 wide, without a margin).
+    #[track_caller]
+    fn app_switch(app: &mut TestdeckApp, ctx: &egui::Context, page: usize, name: &str) {
+        let drawn = frame(app, ctx, page, Vec::new());
+        let row = drawn.iter().find(|(t, _)| t == name).unwrap();
+        press(
+            app,
+            ctx,
+            page,
+            egui::pos2(1200.0 - 18.0 - 26.0, row.1.y + 8.0),
+        );
+    }
+
+    fn press(app: &mut TestdeckApp, ctx: &egui::Context, page: usize, pos: egui::Pos2) {
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -1044,27 +1274,26 @@ mod tests {
         draw_when(&mut app, CLEANUP_PAGE, 1200.0, |a| a.disk.ready());
         let ctx = egui::Context::default();
 
-        click(&mut app, &ctx, CLEANUP_PAGE, "Kill");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Stop them");
         assert_eq!(listed(), [12]);
         assert_eq!(*jobs.0.lock().unwrap(), ["end 11"]);
-        click(&mut app, &ctx, CLEANUP_PAGE, "Ignore");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Leave");
         assert!(listed().is_empty());
         assert_eq!(*jobs.0.lock().unwrap(), ["end 11", "unlimit 12"]);
 
         assert!(!shared.lock().config.kill_leftovers);
-        let auto = "End leftovers 30 s after their job ends";
-        click(&mut app, &ctx, CLEANUP_PAGE, auto);
+        app_switch(&mut app, &ctx, CLEANUP_PAGE, "Stop them automatically");
         assert!(shared.lock().config.kill_leftovers);
 
         let cache = dir.join("temp/jest_cache");
         click(&mut app, &ctx, CLEANUP_PAGE, "Clean up 2 KB");
-        assert!(cache.exists(), "nothing is deleted before Confirm");
-        click(&mut app, &ctx, CLEANUP_PAGE, "Confirm");
+        assert!(cache.exists(), "nothing is deleted before the question");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Delete");
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while cache.exists() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "Confirm did not delete"
+                "Delete did not delete"
             );
             std::thread::yield_now();
         }
@@ -1107,11 +1336,11 @@ mod tests {
         };
 
         type_x(&mut app);
-        click(&mut app, &ctx, SETTINGS_PAGE, "Suite lists");
+        click(&mut app, &ctx, SETTINGS_PAGE, "Lists of tests");
         assert_saved(1);
 
         type_x(&mut app);
-        frame(&mut app, &ctx, OVERVIEW_PAGE, Vec::new());
+        frame(&mut app, &ctx, JOBS_PAGE, Vec::new());
         assert_saved(2);
 
         type_x(&mut app);

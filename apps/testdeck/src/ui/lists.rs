@@ -1,6 +1,6 @@
 //! The two suite lists, edited as plain text: flaky suites (part of the config, saved as the rest of Settings) and the
 //! known-red list (`known-red.txt` in the data folder, saved on its own).
-use super::theme;
+use super::theme::{self, Button};
 use crate::state::Shared;
 use egui::Ui;
 use std::path::Path;
@@ -49,17 +49,14 @@ fn parse(text: &str) -> Vec<String> {
 
 /// One suite path or fragment per line; the list is `flaky_suites` of the config.
 pub(crate) fn flaky(ui: &mut Ui, st: &mut State, list: &mut Vec<String>) {
-    ui.label(egui::RichText::new("Flaky suites").strong());
-    ui.weak("A run whose only failures are listed here reruns them once alone. One path or fragment per line. Saved when you leave the box.");
+    let help = "A run that fails only on these runs them once more alone. One path or part of a path per line. Saved \
+                when you leave the box.";
+    theme::row(ui, "Tests that fail now and then", help, 0.0, |_, _| {});
     // A list that changed from outside wins over the text, but never over an edit not saved yet.
     if !st.flaky_unsaved && parse(&st.flaky_text) != *list {
         st.flaky_text = list.join("\n");
     }
-    let edit = egui::TextEdit::multiline(&mut st.flaky_text)
-        .font(egui::TextStyle::Monospace)
-        .desired_rows(4)
-        .desired_width(f32::INFINITY);
-    let r = ui.add(edit);
+    let r = editor(ui, "flaky", &mut st.flaky_text, 4);
     st.flaky_unsaved |= r.changed();
     // Also when the window loses the focus: the process may end while the box still has it.
     if !r.has_focus() || !ui.input(|i| i.focused) {
@@ -73,39 +70,59 @@ pub(crate) fn known_red(ui: &mut Ui, st: &mut State, shared: &Shared) {
     if !k.loaded {
         load(k, &path);
     }
-    ui.label(egui::RichText::new("Known red on staging").strong());
-    ui.weak("Failures matching a line are tagged \"known red on staging\" in the summary. One path or fragment per line; # starts a comment.");
-    let edit = egui::TextEdit::multiline(&mut k.text)
-        .font(egui::TextStyle::Monospace)
-        .desired_rows(6)
-        .desired_width(f32::INFINITY);
-    ui.add(edit);
+    let help = "Their failures are marked as known in the summary of a run. One path or part of a path per line; # \
+                starts a comment.";
+    theme::row(ui, "Tests that are red on staging", help, 0.0, |_, _| {});
+    editor(ui, "known-red", &mut k.text, 6);
     let dirty = k.text != k.on_disk;
-    ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(dirty, egui::Button::new("Save")).clicked() {
-            k.note = Some(save(k, &path));
-        }
-        if ui
-            .button("Load")
-            .on_hover_text("Reads the file again and drops unsaved edits")
-            .clicked()
-        {
-            load(k, &path);
-        }
-        match &k.note {
-            Some(Err(e)) => {
-                ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+    let p = theme::palette(ui);
+    let file = path.display().to_string();
+    let help = match &k.note {
+        Some(Err(e)) => (e.clone(), p.late),
+        _ if dirty => (format!("Not saved yet. {file}"), p.short),
+        Some(Ok(m)) => (format!("{m} {file}"), p.mut_),
+        None => (file, p.mut_),
+    };
+    theme::row_colored(
+        ui,
+        "The file of this list",
+        (&help.0, help.1),
+        190.0,
+        |ui, _| {
+            let save_it = Button::new("Save").enabled(dirty);
+            if save_it.clicked(ui, "known-save") {
+                k.note = Some(save(k, &path));
             }
-            Some(Ok(m)) if !dirty => {
-                ui.colored_label(theme::GREEN, m.as_str());
+            let again = Button::new("Read again").show(ui, "known-load");
+            let tip = "Reads the file and drops what is not saved.";
+            if again.on_hover_text(tip).clicked() {
+                load(k, &path);
             }
-            _ if dirty => {
-                ui.weak("Unsaved changes");
-            }
-            _ => {}
-        }
-        ui.add(egui::Label::new(egui::RichText::new(path.display().to_string()).weak()).wrap());
-    });
+        },
+    );
+}
+
+/// A box for lines of text, as wide as the rows.
+fn editor(ui: &mut Ui, id: &str, text: &mut String, rows: usize) -> egui::Response {
+    let side = theme::PAD as i8;
+    let margin = egui::Margin {
+        left: side,
+        right: side,
+        top: 0,
+        bottom: 12,
+    };
+    let frame = egui::Frame::new().inner_margin(margin);
+    frame
+        .show(ui, |ui| {
+            let edit = egui::TextEdit::multiline(text)
+                .id(egui::Id::NULL.with(id))
+                .font(egui::TextStyle::Monospace)
+                .margin(egui::Margin::same(10))
+                .desired_rows(rows)
+                .desired_width(f32::INFINITY);
+            ui.add(edit)
+        })
+        .inner
 }
 
 /// Reads the file; a missing one is created with a header comment.
@@ -115,7 +132,7 @@ fn load(k: &mut Known, path: &Path) {
         Ok(t) => {
             k.on_disk = t.clone();
             k.text = t;
-            k.note = Some(Ok("Loaded.".into()));
+            k.note = Some(Ok("Read.".into()));
         }
         Err(e) => k.note = Some(Err(format!("Could not read known-red.txt: {e}"))),
     }
