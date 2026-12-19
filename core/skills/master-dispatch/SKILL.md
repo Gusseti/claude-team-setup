@@ -1,6 +1,6 @@
 ---
 name: master-dispatch
-description: Use in the Master Thread, the user's console over batch threads. Triggers - dispatch, route, delegate, hand out, "take issues", "fix the bugs", "run" work; and status, console, follow up, "what is open", "what is unmerged", "is #N closed". Routes big work into fresh batch threads (model by severity) after approval, does small tasks inline with orchestrate, and reports what is merged, open, stalled or waiting on the owner.
+description: 'Use in the Master Thread, the user''s console over batch threads. Triggers - dispatch, route, delegate, hand out, "take issues", "fix the bugs", "run" work; and status, console, follow up, "what is open", "what is unmerged", "is #N closed". Routes big work into fresh batch threads (model by severity) after approval, does small tasks inline with orchestrate, and reports what is merged, open, stalled or waiting on the owner.'
 ---
 
 # Master dispatch

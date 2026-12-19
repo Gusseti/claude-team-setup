@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Risk-focused adversarial reviewer for changes touching critical code (auth, tenant isolation, money/stock/data writes, migrations, concurrency, security, emails/webhooks, prod config). Triages the diff by blast radius, reviews critical parts deeply, skips low-risk churn. Read-only: reports a short severity-ranked list, never fixes.
+description: 'Risk-focused adversarial reviewer for changes touching critical code (auth, tenant isolation, money/stock/data writes, migrations, concurrency, security, emails/webhooks, prod config). Triages the diff by blast radius, reviews critical parts deeply, skips low-risk churn. Read-only: reports a short severity-ranked list, never fixes.'
 tools: Read, Write, Grep, Glob, Bash
 model: claude-opus-5-5
 effort: high

@@ -7,6 +7,7 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | Each agent's role, method and report format | `~/.claude/agents/<name>.md` |
 | Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.team.md` (auto-loaded into every subagent) |
 | How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews and nits, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
+| Which tests a builder runs and how it proves each expected result | `~/.claude/orchestrate/builder-rules.md` (read before the first edit) |
 | What every builder checks on its own diff before the final commit | `~/.claude/builder-self-check.md` |
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
 | Project-specific workflow (branches, tracker, gate, builder checklist) | the repo's own `CLAUDE.md`; it overrides the orchestrator |
@@ -56,6 +57,6 @@ Facts from each file's frontmatter (2026-11-24). Effort: `frontend`, `backend`, 
 - `github-issues` (github/awesome-copilot): issue creation and labels.
 - `code-review-and-quality` (github.com/addyosmani/agent-skills; an unmodified copy under `vendor/skills/`): the method of every review. Not preloaded since 2026-12-07 (7.7K tokens per review): `reviewer.md` carries its process and names the skill for the rest; the section "Review method" there says where the house rules win (risk triage, blocking bar, one PR per batch, read-only, the verdict format).
 - Playbooks (`~/.claude/playbooks/`, unmodified copies under `vendor/playbooks/`; `INDEX.md` is ours): npm package check, pre-release review, security audit, codebase onboarding. Not skills: nothing loads them until the index says so (owner 2026-12-16).
-- `archify` (github.com/tt-a1i/archify; an unmodified copy under `vendor/skills/`): interactive diagrams and a static architecture check, on request, and offered once when a multi-step feature is planned (rule in `CLAUDE.team.md`). The companion `archify-pr` is not installed.
+- `archify` (github.com/tt-a1i/archify; an unmodified copy under `vendor/skills/`): interactive diagrams and a static architecture check, on request, and offered once when a multi-step feature is planned (rule in `CLAUDE.team.md`, details in `orchestrate/archify.md`). The companion `archify-pr` is not installed.
 - The caveman, ponytail and superpowers plugins are off (owner 2026-12-16): their start texts went into every session and every subagent. "Working style" in `CLAUDE.team.md` keeps the lines that matter; the full skills stay readable under `plugins/` of the setup repository.
 - The compaction point is 400,000 tokens (owner 2026-12-17): `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in `settings.json`; an agent whose file names a lower window keeps the lower one.

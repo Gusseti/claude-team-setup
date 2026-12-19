@@ -48,6 +48,11 @@ for f in reviews lanes ui tracker git-pr build check finish developer; do
   [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (an on-demand file of orchestrate.md)"
   has "orchestrate/$f.md" core/commands/orchestrate.md "orchestrate.md points at its nine on-demand files"
 done
+for f in builder-rules archify; do
+  [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (CLAUDE.team.md points at it)"
+  has "orchestrate/$f.md" core/rules/CLAUDE.md "CLAUDE.team.md points at the rules that moved out of it"
+done
+for a in backend frontend migration tester; do has 'orchestrate/builder-rules.md' "core/agents/$a.md" "a builder reads its rules before the first edit"; done
 has 'timeout 270' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 hasnot 'at most 600000' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 has '(13) fixtures' core/rules/builder-self-check.md "the self-check list lives in builder-self-check.md"

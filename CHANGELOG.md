@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Shorter start text, owner 2026-12-19**: the house rules "Checks" and "Expected results" moved unchanged from `CLAUDE.team.md` to `orchestrate/builder-rules.md`, and the archify rule to `orchestrate/archify.md`; a short pointer stays, and the four building agents name the file. The descriptions of `check`, `reviewer` and `master-dispatch` are quoted: the last one was cut off at ` #N`.
 - **Testdeck has a new look, owner 2026-12-19** (from an approved mock). Light and dark after Windows, or as picked in Settings; the font Onest is packed in the exe.
   - The page Jobs starts with a sentence and shows the cores and the memory coloured by what uses them. Jobs have plain names under Tests, Checks, Builds and Browser checks (`apps/testdeck/src/naming.rs`), a fill that shows their progress, one waiting list in its real order, what just finished, and details beside the list.
   - DB lanes is now Databases; Cleanup and Settings have the same look and every function they had. The side bar is a top bar, and a window of 420 px wide works.
