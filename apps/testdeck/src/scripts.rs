@@ -5,13 +5,14 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The scripts the AI setup section lists, by folder (`gate` or `hooks`) and name.
-pub const SCRIPTS: [(&str, &str); 7] = [
+pub const SCRIPTS: [(&str, &str); 8] = [
     ("gate", "jt.sh"),
     ("gate", "heavy.sh"),
     ("gate", "gate.sh"),
     ("gate", "rdb-lock.sh"),
     ("gate", "testdeck-client.sh"),
     ("gate", "testdeck-sequencer.js"),
+    ("gate", "testdeck-runner.js"),
     ("hooks", "test-queue-wrap.js"),
 ];
 

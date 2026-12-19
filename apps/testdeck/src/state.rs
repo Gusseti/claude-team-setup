@@ -512,14 +512,18 @@ impl Core {
         self.apply_limits(ctl, t, true);
     }
 
-    /// Job limits of ticket `t`: one shared core mask for every job but the gate, low priority in user mode. Set when
+    /// Job limits of ticket `t`: one shared core mask for every job but the gate, low priority in user mode and when no core is set aside. Set when
     /// they change (`force`: whatever was set before).
     fn apply_limits(&mut self, ctl: &dyn ProcCtl, t: Ticket, force: bool) {
         if self.closing {
             return;
         }
-        let below = self.user_mode();
-        let shared = shared_mask(self.cores, owner_cores(&self.config, below, self.cores));
+        // With no core set aside, the programs in use come before the jobs by priority.
+        let below = self.user_mode() || self.config.cores_reserved == 0;
+        let shared = shared_mask(
+            self.cores,
+            owner_cores(&self.config, self.user_mode(), self.cores),
+        );
         let Some(r) = self.sched.running.iter_mut().find(|r| r.ticket == t) else {
             return;
         };
@@ -807,6 +811,11 @@ impl AppState {
         ok
     }
 
+    /// See `Scheduler::workers`.
+    pub fn workers(&self, t: Ticket, files_left: u32, busy: u32) -> Option<u32> {
+        self.lock().sched.workers(t, files_left, busy)
+    }
+
     pub fn heartbeat(&self, t: Ticket) -> bool {
         let now = self.now();
         self.lock().sched.heartbeat(t, now)
@@ -1032,6 +1041,8 @@ impl AppState {
             // Before admission, which counts the stale jobs the sweep finds.
             c.sweep_leftovers(&*self.proc_ctl, now);
             changed |= Self::admit_locked(c, now, &*self.proc_ctl) > 0;
+            let env = c.env(now);
+            c.sched.rebalance(&c.config, &env);
             changed |= c.user_mode() != user_before;
             let running: Vec<Ticket> = c.sched.running.iter().map(|r| r.ticket).collect();
             for t in running {
@@ -1750,6 +1761,7 @@ mod tests {
             max_workers: Some(1),
             label: None,
             rdb: false,
+            elastic: false,
             pid_start: None,
         }
     }
@@ -1961,6 +1973,8 @@ mod tests {
                     phase: None,
                     lane: None,
                     run_since: None,
+                    files_left: None,
+                    busy: 0,
                 },
                 exit_code: Some(exit_code),
                 reason: EndReason::Released,

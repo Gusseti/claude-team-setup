@@ -1026,6 +1026,7 @@ TEAM_RDB_IDLE_MIN=20 # minutes
             max_workers: Some(1),
             label: None,
             rdb,
+            elastic: false,
             pid_start: None,
         }
     }

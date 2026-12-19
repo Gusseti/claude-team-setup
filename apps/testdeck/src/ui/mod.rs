@@ -439,6 +439,8 @@ mod tests {
             phase: None,
             lane: None,
             run_since: None,
+            files_left: None,
+            busy: 0,
         }
     }
 

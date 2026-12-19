@@ -25,6 +25,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/acquire", post(acquire))
         .route("/started", post(started))
         .route("/heartbeat", post(heartbeat))
+        .route("/workers", post(workers))
         .route("/release", post(release))
         .route("/cancel", post(cancel))
         .route("/pause", post(pause))
@@ -117,6 +118,8 @@ struct AcquireBody {
     label: Option<String>,
     #[serde(default)]
     rdb: bool,
+    #[serde(default)]
+    elastic: bool,
 }
 
 /// New request (`kind` ...) or re-poll (`ticket`). A new waiting request answers at once so the client can show
@@ -140,6 +143,7 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 max_workers: b.max_workers,
                 label: b.label,
                 rdb: b.rdb,
+                elastic: b.elastic,
                 pid_start: None,
             };
             (s.acquire(req), true)
@@ -208,6 +212,24 @@ async fn heartbeat(State(s): State<Shared>, Json(b): Json<TicketBody>) -> Respon
         return Json(json!({"status": "requeue"})).into_response();
     }
     ok(s.heartbeat(b.ticket))
+}
+
+#[derive(Deserialize)]
+struct WorkersBody {
+    ticket: Ticket,
+    /// Test files still running or waiting.
+    left: u32,
+    /// Workers it has now.
+    #[serde(default)]
+    busy: u32,
+}
+
+/// An elastic run asks every second or two how many workers it may use now.
+async fn workers(State(s): State<Shared>, Json(b): Json<WorkersBody>) -> Response {
+    match s.workers(b.ticket, b.left, b.busy) {
+        Some(n) => Json(json!({"status": "ok", "workers": n})).into_response(),
+        None => ok(false),
+    }
 }
 
 async fn cancel(State(s): State<Shared>, Json(b): Json<TicketBody>) -> Response {

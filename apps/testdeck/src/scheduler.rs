@@ -21,6 +21,14 @@ pub const CORE_RESERVE_SECS: Secs = 20.0;
 pub const RAM_PROMISE_SECS: Secs = 60.0;
 /// Safety cap on jobs running at once, whatever is free.
 pub const MAX_RUNNING: u32 = 12;
+/// RAM one more worker of a run that can grow is counted with: a jest worker levels off around this.
+const GROW_WORKER_GB: f32 = 0.6;
+/// RAM the running jobs leave free when they grow; below half of it the largest run gives a worker back.
+const GROW_FREE_GB: f32 = 2.0;
+/// Growth waits this long after the last one, so the new workers' RAM shows before more are added.
+const GROW_SPACING_SECS: Secs = 4.0;
+/// After a run gave workers back, the next round waits until the free cores show it.
+const SHRINK_SPACING_SECS: Secs = 10.0;
 /// Cores a running job reserves at least, also while it does next to nothing.
 const MIN_JOB_CORES: f32 = 0.5;
 /// With no number of its own (`max_workers`), a real-database run, which shares one database lane between its workers,
@@ -93,6 +101,9 @@ pub struct Request {
     /// The run uses a real-database lane.
     #[serde(default)]
     pub rdb: bool,
+    /// The run asks for its worker count again and again (`/workers`), so the count may change while it runs.
+    #[serde(default)]
+    pub elastic: bool,
     /// When the process under `win_pid` started, read by the broker when the pid was named; None = unreadable.
     #[serde(skip)]
     pub pid_start: Option<u64>,
@@ -132,6 +143,12 @@ pub struct Running {
     pub lane: Option<String>,
     /// When the phase last changed to "run": the cores are reserved afresh from then.
     pub run_since: Option<Secs>,
+    /// Test files an elastic run still has (running and waiting), from its last `/workers` call; None until it
+    /// called, and its count does not change before that.
+    pub files_left: Option<u32>,
+    /// Workers it has now, from the same call: more than `workers` while a test file still has to end before the run
+    /// is as small as it was told.
+    pub busy: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +266,8 @@ fn promised_ram(cfg: &Config, r: &Running, now: Secs) -> f32 {
     }
     let need = if flat_ram(r.req.kind) {
         cfg.ram_flat_gb
+    } else if r.req.elastic {
+        r.workers as f32 * cfg.ram_per_worker_gb.max(GROW_WORKER_GB)
     } else {
         r.workers as f32 * cfg.ram_per_worker_gb
     };
@@ -271,6 +290,8 @@ pub struct Scheduler {
     pub paused: bool,
     next_ticket: Ticket,
     next_seq: u64,
+    last_grow: Option<Secs>,
+    last_shrink: Option<Secs>,
     cancelled: HashMap<Ticket, (String, Secs)>,
     /// Tickets stopped for low RAM; their heartbeat answers "requeue" for a while.
     requeued: HashMap<Ticket, Secs>,
@@ -441,6 +462,9 @@ impl Scheduler {
         let per_worker = cfg.ram_per_worker_gb.max(0.1);
         let ram_workers = if flat_ram(kind) {
             cap
+        } else if q.req.elastic {
+            // It may start small: it grows when the RAM of its first workers shows that more fit.
+            ((free.ram_free_gb - GROW_FREE_GB) / GROW_WORKER_GB).max(0.0) as u32
         } else {
             (free.ram_free_gb / per_worker).max(0.0) as u32
         };
@@ -554,10 +578,126 @@ impl Scheduler {
                 phase: None,
                 lane: None,
                 run_since: None,
+                files_left: None,
+                busy: 0,
             });
         }
         self.explain(cfg, env, blocked);
         grants
+    }
+
+    /// An elastic run says how many test files it still has and learns how many workers it may use now.
+    pub fn workers(&mut self, t: Ticket, files_left: u32, busy: u32) -> Option<u32> {
+        let r = self.running.iter_mut().find(|r| r.ticket == t)?;
+        (r.files_left, r.busy) = (Some(files_left), busy);
+        Some(r.workers)
+    }
+
+    /// Shares the cores between the elastic runs anew (called once a second, after `admit`). Free cores go to the
+    /// runs that can use them, the smallest first. While a job waits for cores, the runs give back what is above an
+    /// even share, so it can start. Short of RAM, the largest run gives back one worker.
+    pub fn rebalance(&mut self, cfg: &Config, env: &Env) {
+        let elastic =
+            |r: &Running| r.files_left.is_some() && r.phase.as_deref() != Some("lane-wait");
+        if self.gate_runs_alone(cfg) || !self.running.iter().any(elastic) {
+            return;
+        }
+        let since = |at: Option<Secs>| at.map_or(f64::INFINITY, |t| env.now - t);
+        // Not while a run still ends the test files of the last round, however long they take.
+        let may_shrink = since(self.last_shrink) >= SHRINK_SPACING_SECS
+            && self
+                .running
+                .iter()
+                .all(|r| !elastic(r) || r.busy <= r.workers);
+        let free = self.capacity(cfg, env);
+        let keep_gb = GROW_FREE_GB
+            .max(cfg.ram_free_min_gb)
+            .max(cfg.ram_kill_free_gb + 1.0);
+        if env.ram_free_gb < keep_gb / 2.0 {
+            let largest = self
+                .running
+                .iter_mut()
+                .filter(|r| elastic(r) && r.workers > 1);
+            if let Some(r) = largest.max_by_key(|r| r.workers).filter(|_| may_shrink) {
+                r.workers -= 1;
+                self.last_shrink = Some(env.now);
+            }
+            return;
+        }
+        // The jobs that could start if they had the cores. A gate waits for the whole PC, so nothing is kept for it
+        // nor for what waits behind it.
+        let waiting: Vec<u32> = self
+            .queue
+            .iter()
+            .filter(|q| !self.gate_held(q, env))
+            .take_while(|q| q.req.kind != Kind::Gate)
+            .take(MAX_RUNNING.saturating_sub(free.jobs) as usize)
+            .map(|q| worker_cap(cfg, &q.req))
+            .collect();
+        let most = |r: &Running| {
+            worker_cap(cfg, &r.req)
+                .min(r.files_left.unwrap_or(0))
+                .max(1)
+        };
+        // (index into `running`, None = a waiting job; its cap; its share)
+        let mut shares: Vec<(Option<usize>, u32, u32)> = self
+            .running
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| elastic(r))
+            .map(|(i, r)| (Some(i), most(r), 0))
+            .chain(waiting.iter().map(|&cap| (None, cap, 0)))
+            .collect();
+        let held: u32 = self
+            .running
+            .iter()
+            .filter(|r| elastic(r))
+            .map(|r| r.workers)
+            .sum();
+        for _ in 0..held + free.cores_free as u32 {
+            let Some(s) = shares.iter_mut().filter(|s| s.2 < s.1).min_by_key(|s| s.2) else {
+                break;
+            };
+            s.2 += 1;
+        }
+        let spare_gb = env.ram_free_gb - free.ram_promised_gb - keep_gb;
+        // Half of what the RAM carries, and the rest once those workers show.
+        let mut by_ram = (spare_gb / GROW_WORKER_GB / 2.0).ceil().max(0.0) as u32;
+        let mut by_cores = free.cores_free as u32;
+        let may_grow = since(self.last_grow) >= GROW_SPACING_SECS;
+        let (mut grew, mut shrank) = (false, false);
+        // Runs of very different size even out too, when no core is free for the small one.
+        let uneven = |now: u32, share: u32| now > share + 1;
+        let starved = shares.iter().any(|&(i, _, share)| match i {
+            Some(i) => share > self.running[i].workers + 1,
+            None => true,
+        });
+        shares.sort_by_key(|s| s.2);
+        for (i, _, share) in shares {
+            let Some(r) = i.map(|i| &mut self.running[i]) else {
+                continue;
+            };
+            let share = share.max(1);
+            if share > r.workers && may_grow {
+                let more = (share - r.workers).min(by_ram).min(by_cores);
+                if more > 0 {
+                    (by_ram, by_cores) = (by_ram - more, by_cores - more);
+                    r.workers += more;
+                    // Its cores are reserved afresh, so the next round does not hand them out again.
+                    r.run_since = Some(env.now);
+                    grew = true;
+                }
+            } else if may_shrink && starved && uneven(r.workers, share) {
+                r.workers = share;
+                shrank = true;
+            }
+        }
+        if grew {
+            self.last_grow = Some(env.now);
+        }
+        if shrank {
+            self.last_shrink = Some(env.now);
+        }
     }
 
     /// Writes the wait reason of every queued job; `blocked` is the head that does not fit and why.
@@ -808,6 +948,7 @@ mod tests {
             max_workers: None,
             label: None,
             rdb: false,
+            elastic: false,
             pid_start: None,
         }
     }
@@ -1268,5 +1409,117 @@ mod tests {
         s.enqueue(small_job(), 1000.0, true);
         assert!(s.admit(&modern(), &env(1001.0, 0.0, 100.0)).is_empty());
         assert_eq!(s.queue.len(), 2);
+    }
+
+    /// Two elastic runs of many files; the queue and the load are up to the test.
+    fn elastic(files: u32) -> Request {
+        Request {
+            elastic: true,
+            suites: Some(files),
+            ..req(Kind::Jest)
+        }
+    }
+
+    fn wide() -> Config {
+        Config {
+            cpu_threshold: 100.0,
+            ram_free_min_gb: 0.0,
+            max_workers_per_job: 64,
+            cores_reserved: 0,
+            ..Config::default()
+        }
+    }
+
+    fn counts(s: &Scheduler) -> Vec<u32> {
+        s.running.iter().map(|r| r.workers).collect()
+    }
+
+    #[test]
+    fn a_run_that_started_small_grows_into_the_cores_that_come_free() {
+        let cfg = wide();
+        let mut s = Scheduler::new();
+        s.enqueue(elastic(200), 1000.0, true);
+        // Other programs keep 28 of the 32 cores busy.
+        assert_eq!(s.admit(&cfg, &env(1000.0, 87.5, 28.0)), vec![(1, 4)]);
+        s.workers(1, 200, 0);
+        // They stopped: half of what the RAM carries at once, the rest when those workers show.
+        s.rebalance(&cfg, &env(1010.0, 0.0, 28.0));
+        assert_eq!(counts(&s), vec![23]);
+        s.rebalance(&cfg, &env(1011.0, 0.0, 28.0));
+        assert_eq!(counts(&s), vec![23], "not again at once");
+        s.running[0].ram_gb = 13.8;
+        s.rebalance(&cfg, &env(1020.0, 0.0, 20.0));
+        assert_eq!(counts(&s), vec![32]);
+        // 5 files left: it needs no more than 5, and only a waiting job takes the others from it.
+        s.workers(1, 5, 0);
+        s.enqueue(elastic(50), 1030.0, true);
+        s.rebalance(&cfg, &env(1030.0, 0.0, 20.0));
+        assert_eq!(counts(&s), vec![5]);
+        assert_eq!(s.admit(&cfg, &env(1031.0, 0.0, 20.0)), vec![(2, 27)]);
+    }
+
+    #[test]
+    fn a_waiting_job_gets_an_even_share_and_two_runs_even_out() {
+        let cfg = wide();
+        let mut s = Scheduler::new();
+        s.enqueue(elastic(200), 1000.0, true);
+        assert_eq!(s.admit(&cfg, &env(1000.0, 0.0, 28.0)), vec![(1, 32)]);
+        s.workers(1, 200, 0);
+        s.enqueue(elastic(200), 1005.0, true);
+        assert!(s.admit(&cfg, &env(1005.0, 0.0, 28.0)).is_empty());
+        s.rebalance(&cfg, &env(1005.0, 0.0, 28.0));
+        assert_eq!(counts(&s), vec![16]);
+        assert_eq!(s.admit(&cfg, &env(1006.0, 0.0, 28.0)), vec![(2, 16)]);
+        // A run without the new runner keeps its count.
+        s.enqueue(req(Kind::Jest), 1030.0, true);
+        s.running[1].files_left = None;
+        s.running.iter_mut().for_each(|r| r.used_cores = Some(16.0));
+        s.rebalance(&cfg, &env(1030.0, 0.0, 28.0));
+        assert_eq!(counts(&s)[1], 16);
+        assert!(counts(&s)[0] < 16);
+    }
+
+    #[test]
+    fn short_of_ram_the_largest_run_gives_one_worker_back_at_a_time() {
+        let cfg = wide();
+        let mut s = Scheduler::new();
+        s.enqueue(elastic(200), 1000.0, true);
+        s.admit(&cfg, &env(1000.0, 0.0, 12.0));
+        assert_eq!(counts(&s), vec![16], "(12 - 2) / 0.6");
+        s.workers(1, 200, 0);
+        s.rebalance(&cfg, &env(1020.0, 0.0, 0.8));
+        assert_eq!(counts(&s), vec![15]);
+        s.rebalance(&cfg, &env(1021.0, 0.0, 0.8));
+        assert_eq!(
+            counts(&s),
+            vec![15],
+            "that one needs time to end its test file"
+        );
+        s.workers(1, 200, 16);
+        s.rebalance(&cfg, &env(1031.0, 0.0, 0.8));
+        assert_eq!(counts(&s), vec![15], "it still ends that file");
+        s.workers(1, 200, 15);
+        s.rebalance(&cfg, &env(1031.0, 0.0, 0.8));
+        assert_eq!(counts(&s), vec![14]);
+        s.rebalance(&cfg, &env(1040.0, 0.0, 1.9));
+        assert_eq!(counts(&s), vec![14], "no growth into the last 2 GB");
+    }
+
+    #[test]
+    fn nothing_grows_into_the_cores_a_waiting_gate_needs_to_see_free_but_the_run_before_it_goes_on_fast(
+    ) {
+        let cfg = wide();
+        let mut s = Scheduler::new();
+        s.enqueue(elastic(200), 1000.0, true);
+        s.admit(&cfg, &env(1000.0, 50.0, 28.0));
+        s.workers(1, 200, 0);
+        s.enqueue(req(Kind::Gate), 1001.0, true);
+        s.rebalance(&cfg, &env(1010.0, 0.0, 28.0));
+        assert_eq!(
+            counts(&s),
+            vec![29],
+            "the gate starts when it is done, so sooner"
+        );
+        assert!(s.admit(&cfg, &env(1011.0, 0.0, 28.0)).is_empty());
     }
 }

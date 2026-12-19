@@ -14,7 +14,8 @@
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
 # TD_PRIORITY (integer). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
-# window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses).
+# window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
+# worker count may change while it runs: testdeck-runner.js).
 
 _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
 
@@ -125,6 +126,7 @@ td_acquire() {
   # the admission reserves cores for no more workers than the job will use.
   if [ -n "${TD_LABEL:-}" ]; then _td_esc lb "$TD_LABEL"; body+=",\"label\":\"$lb\""; fi
   [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
+  [ -n "${TD_ELASTIC:-}" ] && body+=",\"elastic\":true"
   case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac
   case "${TD_MAX_WORKERS:-}" in ''|*[!0-9]*|0) ;; *) body+=",\"max_workers\":$TD_MAX_WORKERS";; esac
   body+="}"

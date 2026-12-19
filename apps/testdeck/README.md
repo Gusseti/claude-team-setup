@@ -45,6 +45,13 @@ files, the free cores and the free RAM (0.5 GB per worker by default) decide; a 
 lane, and a build or another job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for
 the first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
 
+**A test run grows and shrinks while it runs** (`Scheduler::rebalance`, owner 2026-12-19). A run started by `jt.sh` without
+a worker count of its caller asks `POST /workers` every second and a half how many workers it may use
+(`core/gate/testdeck-runner.js`). Free cores go to these runs, the smallest first; while a job waits for cores, each gives
+back what is above an even share, and a worker ends between two test files. Growth needs 0.6 GB of free RAM per worker
+above 2 GB, half of it at a time; below 1 GB the largest run gives one worker back every 10 seconds. With "Cores kept for
+you" at 0 the jobs run at low priority, so the programs you use come first.
+
 Free cores are the cores of the PC, minus:
 
 1. **The cores kept for you.** No job but a gate runs on them.

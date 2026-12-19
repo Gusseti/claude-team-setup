@@ -276,6 +276,7 @@ mod tests {
                         max_workers: None,
                         label: None,
                         rdb: false,
+                        elastic: false,
                         pid_start: None,
                     },
                     workers: 1,
@@ -289,6 +290,8 @@ mod tests {
                     phase: None,
                     lane: None,
                     run_since: None,
+                    files_left: None,
+                    busy: 0,
                 });
             }
         }

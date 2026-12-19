@@ -224,27 +224,12 @@ if [ -z "$JT_NESTED" ]; then
     *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
     *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
   esac
-  _jt_callerw="$TD_MAX_WORKERS"
-  # Without a number the broker stops at 8 workers a job, so half of a 32-thread PC stayed idle (owner 2026-12-18). A long run
-  # names JT_BIG_WORKERS (16); the broker still grants no more than the free cores and RAM carry. Not for a real-DB run: its
-  # workers share one database lane.
-  if [ -z "$TD_MAX_WORKERS" ] && [ -z "$TD_RDB" ] && [ "${TD_SUITES:-0}" -ge 20 ]; then TD_MAX_WORKERS="${JT_BIG_WORKERS:-16}"; fi
+  # Without a number of the caller the run is elastic: testdeck-runner.js asks Testdeck all the time how many workers it may
+  # use, so it grows when cores come free and gives some back when another job needs them (owner 2026-12-19).
+  TD_ELASTIC=""; [ -z "$TD_MAX_WORKERS" ] && TD_ELASTIC=1
 fi
 _jt_ts=$(date +%s%3N)
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
-# Jest cannot change its worker count once it runs, so a long run granted 2 workers in a short RAM dip kept 2 for 23
-# minutes (owner 2026-12-10; 8 workers: 6). A run of 100 suites or more that got under JT_MIN_WORKERS (4) gives its
-# place back and asks again, for at most JT_MIN_WORKERS_WAIT seconds (300).
-if [ -z "$JT_NESTED" ] && [ "${TD_SUITES:-0}" -ge 100 ] && [ -z "$_jt_callerw" ]; then
-  _jt_until=$((SECONDS + ${JT_MIN_WORKERS_WAIT:-300}))
-  while [ -n "${TD_TICKET:-}" ] && [ "${TD_WORKERS:-9}" -lt "${JT_MIN_WORKERS:-4}" ] && [ "$SECONDS" -lt "$_jt_until" ]; do
-    echo "jt: $TD_WORKERS worker(s) for $TD_SUITES suites is too few; asking again in ${JT_MIN_WORKERS_POLL:-10} s" >&2
-    td_release 75
-    unset JT_SLOT_HELD
-    sleep "${JT_MIN_WORKERS_POLL:-10}"
-    TD_REQUEUE_OK=1 slot_take
-  done
-fi
 [ -z "$JT_NESTED" ] && _jt_tm slot $(( $(date +%s%3N) - _jt_ts ))
 if [ "${1:-}" = "--rdb" ]; then
   shift
@@ -319,6 +304,15 @@ case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcalle
 if [ -n "$_jt_wcaller" ]; then
   echo "jt: workers from the caller ($(printf '%s\n' "$@" | grep -m1 -E '^(--maxWorkers|-w$|--runInBand$|-i$)'))" >&2
 else echo "jt: --maxWorkers=$JT_WORKERS" >&2; fi
+
+# The runner that follows Testdeck's worker count; without an answer from Testdeck it keeps the number above.
+JT_RUNNER="$(dirname "${BASH_SOURCE[0]}")/testdeck-runner.js"
+if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}$_jt_wcaller" ] && [ -r "$JT_RUNNER" ]; then
+  case " $* " in *" --runner"*|*" --listTests"*) ;; *)
+    command -v cygpath >/dev/null 2>&1 && JT_RUNNER=$(cygpath -w "$JT_RUNNER")
+    set -- --runner="$JT_RUNNER" "$@";;
+  esac
+fi
 
 DIR="${TMPDIR:-/tmp}/jt-$$-$(date +%s)"
 mkdir -p "$DIR"
