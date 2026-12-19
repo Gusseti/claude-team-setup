@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Test work that went around the test queue, owner 2026-12-19** (Testdeck booked 10 to 15 cores as "other programs", so jobs got few workers).
+  - `check-receipt.sh` runs the related-tests guard in a turn of 1 worker, and a guard that got no turn fails the receipt. The hook `test-queue-wrap.js` also wraps `npx playwright test` and `npm run smoke:browser...`, but never a run with `--hold`, `--ui` or `--debug`.
+  - Testdeck says what "other" is, on the Overview and in `/status` (`others`, each line with its `part`): the agents, their headless browsers, test work without a ticket with its worktree, named programs, and Windows with short-lived processes. The lines add up to the number.
+  - MySQL and Redis of the test lanes count with the jobs. The work of a job that just ended is no longer booked as another program. Windows work lowers the free cores only above the cores that are set aside anyway (`apps/testdeck/README.md`, "How a job is admitted").
 - **A test database in use is not stopped, owner 2026-12-18**: the idle rule of `lanes-idle.sh` counted test runs only, so a local live check lost its database after 15 minutes. A lane with a connected client now counts as used.
 - **Temp folder cleanup, owner 2026-12-18**: `clean-worktrees.sh` now ends with the new `clean-temp.mjs`, which removes jest caches of worktrees that are gone, jest file maps older than 6 hours and browser profiles in agent scratchpads older than 48 hours. `symbol-tests.mjs` removes its own temp folder (1,238 had piled up).
 - **The selftest is gone, owner 2026-12-18**: it took 10 to 15 minutes and held up every change. `node scripts/check.mjs` replaces it and takes about half a minute. `install.sh` takes about 3 seconds instead of 14 (one Node pass finds linked skill folders, not one PowerShell start per skill).

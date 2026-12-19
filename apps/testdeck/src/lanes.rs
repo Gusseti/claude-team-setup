@@ -69,6 +69,10 @@ pub trait Host: Send + Sync {
     }
     fn probe(&self, port: u16, version: &str) -> Port;
     fn mysqld(&self, port: u16) -> Option<Mysqld>;
+    /// Pid of the `redis-server.exe` that listens on a lane's Redis port.
+    fn redis(&self, _port: u16) -> Option<u32> {
+        None
+    }
     /// Starts lane `lane` through the starter while holding `lock`; the starter's exit code.
     fn start(&self, lock: &Path, lane: usize) -> Result<i32, String>;
     /// One idle-stop pass of the starter script.
@@ -168,6 +172,9 @@ impl Host for GateHost {
     }
     fn mysqld(&self, port: u16) -> Option<Mysqld> {
         crate::winproc::listening_mysqld(port)
+    }
+    fn redis(&self, port: u16) -> Option<u32> {
+        crate::winproc::listening_redis(port)
     }
     fn start(&self, lock: &Path, lane: usize) -> Result<i32, String> {
         start_with(&idle_script()?, lock, lane)
@@ -326,6 +333,8 @@ pub struct Lane {
     pub status: Status,
     pub holder: Option<Holder>,
     pub mysqld: Option<Server>,
+    /// Pid of its Redis.
+    pub redis: Option<u32>,
     /// mysqld cores per poll over the last 30 minutes, oldest first.
     pub cpu_history: Vec<f32>,
     /// Unix time of the last use (`.rdb-used-<lane>`).
@@ -500,14 +509,20 @@ fn read_events(log: &Path) -> Vec<Event> {
     events
 }
 
-/// What one poll read of a lane: its port, mysqld, lock holder and last use.
-type Seen = (Port, Option<Mysqld>, Option<Holder>, Option<u64>);
+/// What one poll read of a lane: its port, mysqld, Redis pid, lock holder and last use.
+type Seen = (
+    Port,
+    Option<Mysqld>,
+    Option<u32>,
+    Option<Holder>,
+    Option<u64>,
+);
 
 /// One lane as the pages show it; also records the mysqld sample in `slot`.
 fn lane_view(
     i: usize,
     setup: &Setup,
-    (port, server, mut holder, used): Seen,
+    (port, server, redis, mut holder, used): Seen,
     slot: &mut Slot,
     demand: &Demand,
     now: Secs,
@@ -569,6 +584,7 @@ fn lane_view(
         redis_port,
         status,
         mysqld,
+        redis,
         cpu_history: slot.history.iter().map(|&(_, c)| c).collect(),
         used_unix: used,
         stops_in_secs: used
@@ -675,7 +691,7 @@ impl Lanes {
             .ports
             .iter()
             .enumerate()
-            .map(|(i, &(mysql, _))| {
+            .map(|(i, &(mysql, redis))| {
                 let port = self.host.probe(mysql, &setup.version);
                 let server = (port == Port::Lane)
                     .then(|| self.host.mysqld(mysql))
@@ -683,7 +699,9 @@ impl Lanes {
                 let used = read_trimmed(&gate.join(format!(".rdb-used-{}", NAMES[i])))
                     .parse::<u64>()
                     .ok();
-                (port, server, read_holder(&gate.join(LOCKS[i])), used)
+                let redis = self.host.redis(redis);
+                let holder = read_holder(&gate.join(LOCKS[i]));
+                (port, server, redis, holder, used)
             })
             .collect();
         let log = gate.join(".rdb-lanes.log");

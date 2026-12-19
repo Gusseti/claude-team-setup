@@ -137,8 +137,10 @@ pub struct Load {
     pub history: VecDeque<LoadPoint>,
     /// CPU and RAM per running ticket, from its job object.
     pub per_ticket: HashMap<Ticket, JobLoad>,
-    /// The programs outside every job and lane, by group (`others.rs`); read every 5 s.
-    pub others: Vec<crate::others::Group>,
+    /// Who uses the PC outside the jobs, and the databases that work for them (`others.rs`); read every 5 s.
+    pub others: crate::others::Sample,
+    /// See `Env::jobs_avg`.
+    pub jobs_avg: f32,
 }
 
 pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
@@ -333,6 +335,8 @@ pub struct Core {
     pub ended: Vec<Leftover>,
     /// (time, job CPU seconds) of the last sample per running ticket.
     meter: HashMap<Ticket, (Secs, f64)>,
+    /// (time, cores of all jobs and the test databases) per tick over `CPU_WINDOW_SECS`.
+    job_cores: VecDeque<(Secs, f32)>,
     /// (seconds, runs) by `history::stat_key`: loaded from history once at start, then added to as jobs end. Their
     /// average is the expected time of a job.
     pub job_stats: HashMap<String, (f64, f64)>,
@@ -418,6 +422,9 @@ impl Core {
                 ),
             gate_ask: self.config.gate_ask_in_user_mode && self.user_mode(),
             cores: self.cores,
+            jobs_avg: self.load.jobs_avg,
+            db_cores: self.load.others.databases.cores,
+            named_cores: self.load.others.named_cores(),
         }
     }
 
@@ -626,6 +633,7 @@ impl AppState {
             progress: HashMap::new(),
             ended: Vec::new(),
             meter: HashMap::new(),
+            job_cores: VecDeque::new(),
             job_stats: HashMap::new(),
             ribbon: VecDeque::new(),
             guard_log: VecDeque::new(),
@@ -930,7 +938,7 @@ impl AppState {
             now,
             std::process::id(),
             || {
-                let mut skip: HashSet<u32> = jobs
+                let jobs: HashSet<u32> = jobs
                     .iter()
                     .chain(&ended)
                     .flat_map(|&(t, win_pid)| {
@@ -940,12 +948,16 @@ impl AppState {
                     })
                     .collect();
                 let lanes = self.lanes.snapshot().lanes;
-                skip.extend(lanes.iter().filter_map(|l| Some(l.mysqld.as_ref()?.pid)));
-                skip
+                let databases = lanes
+                    .iter()
+                    .flat_map(|l| [l.mysqld.as_ref().map(|m| m.pid), l.redis])
+                    .flatten()
+                    .collect();
+                crate::others::Known { jobs, databases }
             },
         );
-        if let Some(groups) = others {
-            load.others = groups;
+        if let Some(sample) = others {
+            load.others = sample;
         }
         let usage: Vec<(Ticket, Usage)> = jobs
             .iter()
@@ -990,6 +1002,18 @@ impl AppState {
                 };
                 load.per_ticket.insert(t, job);
             }
+            let cores = load.per_ticket.values().map(|j| j.cpu).sum::<f32>();
+            c.job_cores
+                .push_back((now, cores + load.others.databases.cores));
+            while c
+                .job_cores
+                .front()
+                .is_some_and(|&(t, _)| now - t > crate::sysmon::CPU_WINDOW_SECS)
+            {
+                c.job_cores.pop_front();
+            }
+            load.jobs_avg =
+                c.job_cores.iter().map(|&(_, x)| x).sum::<f32>() / c.job_cores.len() as f32;
             c.load = load;
             c.idle_secs = idle;
             c.foreign_busy = foreign;
@@ -1213,8 +1237,9 @@ impl AppState {
             "line": line, "paused": c.sched.paused, "user_mode": user_mode, "foreign_busy": c.foreign_busy,
             "free_cores": capacity.free_cores, "capacity": capacity,
             "load": { "cpu_avg": c.load.cpu_avg, "ram_free_gb": c.load.ram_free_gb },
-            // Agents first, then the largest programs; names and figures only.
-            "others": c.load.others,
+            // One line per `others::Part`; names and figures only. The cores add up to `capacity.cores_other`.
+            "others": c.load.others.lines(capacity.cores_other),
+            "databases": c.load.others.databases,
             "running": running, "queue": queue,
             "leftovers": c.leftovers().collect::<Vec<_>>(),
             "gate_asking": c.sched.gate_asking, "gates_held": c.env(now).gates_held,
@@ -1237,6 +1262,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// A fake process model: records the calls, and answers from what the test sets.
     #[derive(Default)]
@@ -2000,7 +2026,7 @@ mod tests {
             cmd: cmd.into(),
             cores: 1.0,
             ram_mb: mb,
-            start: 0,
+            ..Default::default()
         }
     }
 
@@ -2017,6 +2043,7 @@ mod tests {
                 ram_mb: 1.0,
                 up_secs: 1,
             }),
+            redis: Some(78),
             cpu_history: Vec::new(),
             used_unix: None,
             stops_in_secs: None,
@@ -2057,33 +2084,39 @@ mod tests {
             ),
         ];
         let (s, _) = state_with_procs(Arc::new(NoProcCtl), procs);
-        let before = s.status_json()["capacity"]["cores_other"].clone();
+        assert_eq!(s.status_json()["others"], json!([]), "nothing read yet");
+        s.lock().cores = 32;
         s.tick();
         let status = s.status_json();
+        let others = status["others"].as_array().unwrap();
         assert_eq!(
-            status["others"],
-            json!([
-                {"name": "Claude", "cores": 2.0, "ram_gb": 3.0},
-                {"name": "notepad", "cores": 1.0, "ram_gb": 0.5},
-            ])
+            others[..2],
+            [
+                json!({"part": "agent", "name": "Claude", "cores": 2.0, "ram_gb": 3.0}),
+                json!({"part": "program", "name": "notepad", "cores": 1.0, "ram_gb": 0.5}),
+            ]
         );
+        // 10 % of 32 cores are busy: the last line is what no program accounts for, and the lines add up.
+        assert_eq!(others[2]["part"], "windows");
+        let sum: f64 = others.iter().map(|g| g["cores"].as_f64().unwrap()).sum();
+        let shown = status["capacity"]["cores_other"].as_f64().unwrap();
+        assert!((sum - shown).abs() < 1e-4 && (shown - 3.2).abs() < 1e-4);
         let text = status.to_string();
         assert!(
             !text.contains(secret) && !text.contains("secret-dir"),
             "{text}"
         );
-        // Regression guard (E8): the old figure is not computed from the process list.
-        assert_eq!(status["capacity"]["cores_other"], before);
     }
 
     #[test]
-    fn the_others_leave_out_job_members_the_client_shell_lane_mysqld_and_testdeck() {
+    fn e5_the_others_leave_out_job_members_the_client_shell_the_lane_servers_and_testdeck() {
         let rec = Arc::new(Recorder::default());
         let procs = vec![
             proc(42, Some(41), "node.exe", "", 1024.0),
             proc(43, Some(42), "node.exe", "", 1024.0),
             proc(41, None, "bash.exe", "", 1024.0),
             proc(77, None, "mysqld.exe", "", 1024.0),
+            proc(78, None, "redis-server.exe", "", 1024.0),
             proc(std::process::id(), None, "testdeck.exe", "", 1024.0),
             proc(9, None, "notepad.exe", "", 1024.0),
         ];
@@ -2095,11 +2128,16 @@ mod tests {
             ..Default::default()
         });
         s.tick();
-        let others = s.status_json()["others"].clone();
+        let status = s.status_json();
         assert_eq!(
-            others,
-            json!([{"name": "notepad", "cores": 1.0, "ram_gb": 1.0}])
+            status["others"][0],
+            json!({"part": "program", "name": "notepad", "cores": 1.0, "ram_gb": 1.0})
         );
+        assert_eq!(status["others"][1]["part"], "windows");
+        assert_eq!(status["databases"]["cores"], 2.0);
+        // The job reserves its workers, and its databases' 2 cores on top.
+        let workers = status["running"][0]["workers"].as_f64().unwrap();
+        assert_eq!(status["capacity"]["cores_jobs"], workers + 2.0);
     }
 
     #[test]
@@ -2116,11 +2154,30 @@ mod tests {
         assert!(s.release(t, Some(0)));
         assert_eq!(s.lock().ended.len(), 1, "the job object is still held");
         s.tick();
-        let others = s.status_json()["others"].clone();
+        let status = s.status_json();
         assert_eq!(
-            others,
-            json!([{"name": "notepad", "cores": 1.0, "ram_gb": 1.0}])
+            status["others"][0],
+            json!({"part": "program", "name": "notepad", "cores": 1.0, "ram_gb": 1.0})
         );
+        assert_eq!(status["others"][1]["part"], "windows");
+    }
+
+    #[test]
+    fn e6_the_work_of_a_job_that_just_ended_is_not_booked_as_other_programs() {
+        let rec = Arc::new(Recorder::default());
+        let (s, _) = state_with_procs(rec.clone(), Vec::new());
+        let t = grant(&s, request(Some(41)));
+        s.tick();
+        std::thread::sleep(Duration::from_millis(20));
+        // Busy on far more cores than the 10 % the fake machine reports.
+        rec.job(t, 1000.0, &[41]);
+        s.tick();
+        let other = || s.status_json()["capacity"]["cores_other"].as_f64().unwrap();
+        assert_eq!(other(), 0.0);
+        // The CPU average still holds its work for 10 s; the next job must not pay for it.
+        assert!(s.release(t, Some(0)));
+        assert!(s.status_json()["running"].as_array().unwrap().is_empty());
+        assert_eq!(other(), 0.0);
     }
 
     #[test]

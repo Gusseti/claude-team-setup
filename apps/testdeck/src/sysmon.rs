@@ -5,7 +5,7 @@ use crate::state::{Load, LoadPoint, LoadSource};
 use std::collections::VecDeque;
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
-const CPU_WINDOW_SECS: Secs = 10.0;
+pub const CPU_WINDOW_SECS: Secs = 10.0;
 const GIB: f32 = 1024.0 * 1024.0 * 1024.0;
 
 pub struct SysMon {
