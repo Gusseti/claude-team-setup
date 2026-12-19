@@ -47,6 +47,8 @@ done
 has 'CRITICAL (review deeply' core/orchestrate/review.md "the list of critical areas lives in review.md"
 ! grep -rqiE 'learn step|learn-queue|learn-ledger|learn-metrics|learning-ledger|nit-ledger|learn-proposals|TEAM_SETUP_THREAD|TEAM_LEARN_LABEL|subagent_type: "learn"' core config project-template settings install.sh \
   || fail "an instruction of the retired learn step is back (grep the words of this line in core/, config/, project-template/, settings/)"
+! grep -rqE 'NITS:|TEAM_NITS_ISSUE|TEAM_PARKED_ISSUE|nits-lint|nit-triage' core config project-template settings \
+  || fail "the list of small problems is back (owner 2026-12-19: there is none)"
 has '(learn B' core/commands/orchestrate.md "the learned rules keep their tags"
 has '(learn R' core/rules/CLAUDE.md "the learned rules keep their tags"
 ! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' core/commands core/orchestrate core/skills core/rules project-template \

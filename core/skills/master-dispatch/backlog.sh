@@ -7,8 +7,7 @@
 #        claimed       = agent label, old `status: in-progress` label, or GitHub native status In progress / In review
 #        SENT:<date>   = dispatched by the master thread less than 48 h ago and still open
 #        SKIP:split    = two batches ended PARTIAL on it (ledger lines "<UTC time> PARTIAL B<n> #<issue> ...") and it has
-#                        no sub-issues: split it into sub-issues before any new batch (owner 2026-11-26). The nits and
-#                        parked lists (TEAM_NITS_ISSUE, TEAM_PARKED_ISSUE) never get it.
+#                        no sub-issues: split it into sub-issues before any new batch (owner 2026-11-26).
 # severity: C = critical (risk: critical/migration, security, priority: critical, owner-decision)
 #           N = normal, S = small (docs, chore)
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
@@ -53,8 +52,8 @@ query($owner:String!,$name:String!,$endCursor:String){
 # Refuse a third batch on an unsplit issue, then mark issues the master thread already sent in the last 48 hours.
 # The last input column is the sub-issue count; it is dropped from the output.
 CUTOFF=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M)
-LEDGER="$LEDGER" LISTS="#${TEAM_NITS_ISSUE:-} #${TEAM_PARKED_ISSUE:-}" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
-BEGIN { ledger = ENVIRON["LEDGER"]; split(ENVIRON["LISTS"], l, " "); for (i in l) list[l[i]] = 1
+LEDGER="$LEDGER" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
+BEGIN { ledger = ENVIRON["LEDGER"]
         while ((getline line < ledger) > 0) { n = split(line, f, /[ \t\r]+/)
           p = 0; for (i = 2; i <= 3 && i < n; i++) if (f[i] == "PARTIAL" && f[i+1] ~ /^B[0-9]+$/) p = i
           if (p) { for (i = p + 2; i <= n && f[i] ~ /^#[0-9]+[,;]?$/; i++) { k = f[i]; sub(/[,;]$/, "", k)
@@ -63,7 +62,7 @@ BEGIN { ledger = ENVIRON["LEDGER"]; split(ENVIRON["LISTS"], l, " "); for (i in l
           if (f[1] < cutoff) continue
           for (i = 3; i <= n; i++) if (f[i] ~ /^#[0-9]+$/) sent[f[i]] = f[1] " " f[2] } }
 { subs = $NF; NF--
-  if (partial[$1] >= 2 && subs + 0 == 0 && !($1 in list) && $2 !~ /^SKIP/) $2 = "SKIP:split"
+  if (partial[$1] >= 2 && subs + 0 == 0 && $2 !~ /^SKIP/) $2 = "SKIP:split"
   if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' $TB-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > $TB-routed.tsv
 cat $TB-routed.tsv
 

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **No list of small problems, owner 2026-12-19** ("It uses too much tokens"). A batch fixes the small and safe problems in the files it changes and drops the rest without writing them down; only a real bug is passed on, as a `BUG:` line (at most 3), and the Master files or drops it. The reviewer lists only small fixes inside the diff. Gone: the `NITS:` section, reason tags, the parked list, `TEAM_NITS_ISSUE`, `TEAM_PARKED_ISSUE`, `nits-lint.sh`, `nit-triage.mjs` and `nit-triage.md`. The monthly audit tells the owner at most 5 findings and posts nothing.
+  - The installer never deletes a file: a machine that has them deletes `~/.claude/gate/nits-lint.sh`, `~/.claude/gate/nit-triage.mjs` and `~/.claude/skills/master-dispatch/nit-triage.md` by hand, and the two keys from its env files.
 - **No predefined agents, owner 2026-12-19** ("My model is good enough"). The 11 files of `core/agents/` are gone; every subagent is the built-in `general-purpose`, the brief says the job and the call names the model. Rules that protect data moved to `core/orchestrate/`: `review.md` (the review of a risky change, with the list of critical areas), `schema-work.md`, `log-reads.md`, more in `builder-rules.md` and `ui.md`. Personas, output templates and tool limits per role were dropped.
   - The hooks `context-pack-gate.js` and `helper-only.js` knew only role names and are gone. `agent-model-announce.js` now says so when a call names no model.
   - The installer never deletes a file: a machine that has them deletes `~/.claude/agents/{quick,check,documenter,explorer,frontend,backend,migration,tester,reviewer,railway,sentry}.md` and the two hooks by hand, and takes the line with `context-pack-gate.js` out of `~/.claude/settings.json`.

@@ -5,7 +5,7 @@ This file is a map only. It holds no rules, so it cannot contradict them. Rules 
 | What | Where |
 |---|---|
 | Rules every subagent follows (checks, worktree, databases, git, file edits, untrusted content, saved files, turn budget, report) | "Subagent house rules" in `~/.claude/CLAUDE.team.md` (auto-loaded into every subagent) |
-| How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews and nits, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
+| How the lead triages, dispatches, tracks issues, merges and releases | `~/.claude/commands/orchestrate.md` (`/orchestrate`); the rules of one step (reviews, tracker, PR sizing, build and worktrees, the check, finish, lanes, UI) are read on demand from `~/.claude/orchestrate/*.md` |
 | Which tests a builder runs and how it proves each expected result | `~/.claude/orchestrate/builder-rules.md` (read before the first edit) |
 | What every builder checks on its own diff before the final commit | `~/.claude/builder-self-check.md` |
 | What the Master checks on every tick | `~/.claude/skills/master-dispatch/ticks.md` |
