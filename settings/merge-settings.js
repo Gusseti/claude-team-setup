@@ -1,7 +1,8 @@
 // merge-settings.js <template> <settings.json> <apply|dry|check> [backup dir]: merges the team template into a Claude Code
 // settings.json (owner 2026-11-29: settings.json comes from this repository). Called by install.sh.
 //   hooks: every entry of the template that is missing is added (same command, or the same script name under .../hooks/,
-//          counts as present); entries of the machine's own stay.
+//          counts as present); entries of the machine's own stay. A template entry `run-checks.js a.js b.js` replaces the
+//          single entries of a.js and b.js under the same event and matcher.
 //   enabledPlugins, extraKnownMarketplaces and each key of "settings": the values the template names are set; for an
 //          object value only its named entries, so a machine's own entries (a local marketplace, another plugin) stay.
 //   Every other key (theme, notifications, autoMode, ...) is left as the machine has it.
@@ -36,6 +37,16 @@ for (const [ev, groups] of Object.entries(t.hooks || {})) {
     let dst = cur.hooks[ev].find(x => x.matcher === g.matcher);
     if (!dst) { dst = Object.assign({}, g, { hooks: [] }); cur.hooks[ev].push(dst); }
     for (const h of fresh) { dst.hooks.push(h); have.add(ev + '|' + (g.matcher || '') + '|' + key(h.command)); changes.push('hook ' + ev + ' [' + (g.matcher || '') + '] ' + h.command); }
+  }
+}
+
+// run-checks.js runs the named checks in one process: their single entries would run them a second time.
+for (const [ev, groups] of Object.entries(t.hooks || {})) for (const g of groups) for (const h of (g.hooks || [])) {
+  const [first, ...names] = key(h.command).split(/\s+/);
+  if (first !== 'hooks:run-checks.js') continue;
+  for (const x of cur.hooks[ev] || []) {
+    if ((x.matcher || '') !== (g.matcher || '')) continue;
+    x.hooks = (x.hooks || []).filter(o => { const old = names.some(n => key(o.command) === 'hooks:' + n); if (old) changes.push('remove hook ' + ev + ' [' + (g.matcher || '') + '] ' + o.command + ' (run-checks.js runs it)'); return !old; });
   }
 }
 

@@ -78,16 +78,13 @@ function decide(st, toolInput, sub) {
   };
 }
 
-let raw = '';
-process.stdin.on('data', (d) => (raw += d));
-process.stdin.on('end', async () => {
-  let input;
-  try { input = JSON.parse(raw); } catch { process.exit(0); }
+/** The hook answer for a tool call, or null (also called by run-checks.js). */
+async function hook(input) {
   const cmd = input?.tool_input?.command;
   const wrapped = typeof cmd === 'string' ? wrap(cmd) : null;
   const heavy = !!wrapped || (typeof cmd === 'string' && callsGate(cmd));
   const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input, !!input.agent_id) : null;
-  if (!wrapped && !d) process.exit(0);
+  if (!wrapped && !d) return null;
   const out = { hookSpecificOutput: { hookEventName: 'PreToolUse' } };
   if (wrapped) {
     Object.assign(out.hookSpecificOutput, {
@@ -100,11 +97,21 @@ process.stdin.on('end', async () => {
     h.updatedInput = { ...(h.updatedInput || input.tool_input), ...d.input };
     if (d.note) h.additionalContext = d.note;
   }
-  process.stdout.write(JSON.stringify(out));
-  process.exit(0);
-});
+  return out;
+}
 
-if (require.main === module && process.argv[2] === '--self-test') {
+module.exports = { hook };
+if (require.main === module && process.argv[2] !== '--self-test') {
+  let raw = '';
+  process.stdin.on('data', (d) => (raw += d));
+  process.stdin.on('end', async () => {
+    let input;
+    try { input = JSON.parse(raw); } catch { process.exit(0); }
+    const out = await hook(input);
+    if (out) process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  });
+} else if (require.main === module) {
   const t = (c, want) => { const got = wrap(c); if (!!got !== want) { console.error('FAIL', c, got); process.exitCode = 1; } };
   t('npx jest foo', true); t('cd tests && npx jest foo', true); t('npm run typecheck', true); t('cd client && npx next build', true);
   t('git status', false); t('bash ~/.claude/gate/jt.sh foo', false); t('git commit -m "run npx jest"', false); t('npx jest --listTests', false);

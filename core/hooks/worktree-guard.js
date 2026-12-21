@@ -57,20 +57,25 @@ async function setup(cwd) {
   return { mode: ['warn', 'off'].includes(m) ? m : 'block', extra };
 }
 
+/** The hook answer for a tool call, or null (also called by run-checks.js). */
+async function hook(input) {
+  const cmd = input && input.tool_input && input.tool_input.command;
+  // The config is read only for a command that holds a removal word at all.
+  if (!cmd || !/worktree|\brm\b|rmdir|\brd\b|\bdel\b|erase|\bri\b|remove-item/i.test(cmd)) return null;
+  const { mode, extra } = await setup(input.cwd);
+  if (mode === 'off') return null;
+  const reason = judgeCommand(cmd, extra);
+  if (!reason) return null;
+  return mode === 'block'
+    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `worktree-guard: ${reason}` } }
+    : { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `worktree-guard (warning, command not refused): ${reason}` } };
+}
+
 async function main() {
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
-  const cmd = input && input.tool_input && input.tool_input.command;
-  // The config is read only for a command that holds a removal word at all.
-  if (!cmd || !/worktree|\brm\b|rmdir|\brd\b|\bdel\b|erase|\bri\b|remove-item/i.test(cmd)) process.exit(0);
-  const { mode, extra } = await setup(input.cwd);
-  if (mode === 'off') process.exit(0);
-  const reason = judgeCommand(cmd, extra);
-  if (!reason) process.exit(0);
-  const out = mode === 'block'
-    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `worktree-guard: ${reason}` } }
-    : { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `worktree-guard (warning, command not refused): ${reason}` } };
-  process.stdout.write(JSON.stringify(out));
+  const out = await hook(input);
+  if (out) process.stdout.write(JSON.stringify(out));
   process.exit(0);
 }
 
@@ -78,4 +83,4 @@ if (require.main === module) {
   process.on('uncaughtException', () => process.exit(0));
   main();
 }
-module.exports = { judgeCommand };
+module.exports = { judgeCommand, hook };

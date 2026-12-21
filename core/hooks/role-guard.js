@@ -292,6 +292,12 @@ async function prePush(url) {
   return judgeRefs(s, refs, okWords(process.env.OWNER_OK_MAIN));
 }
 
+/** The hook answer for a tool call, or null (also called by run-checks.js). */
+async function hook(input) {
+  const why = await judgeCall(input);
+  return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `role-guard: ${why}` } } : null;
+}
+
 async function main() {
   if (process.argv[2] === '--pre-push') {
     const why = await prePush(process.argv[4] || '');
@@ -300,11 +306,11 @@ async function main() {
   }
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
-  const why = await judgeCall(input);
-  if (why) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `role-guard: ${why}` } }));
+  const out = await hook(input);
+  if (out) process.stdout.write(JSON.stringify(out));
   process.exit(0);
 }
 
 // The exports come first: merge-guard.js, which main() loads, requires this file back.
-module.exports = { BROKEN, GH, segments, callOf, okWords, markerIn, roleSetup, judgeMain, judgeRefs, pushesIn, apiWrites, developerOnly, repoOf, logOk };
+module.exports = { BROKEN, GH, segments, callOf, okWords, markerIn, roleSetup, judgeMain, judgeRefs, pushesIn, apiWrites, developerOnly, repoOf, logOk, hook };
 if (require.main === module) main();

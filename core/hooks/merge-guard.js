@@ -508,8 +508,15 @@ async function main() {
   }
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
+  const out = await hook(input);
+  if (out) process.stdout.write(JSON.stringify(out));
+  process.exit(0);
+}
+
+/** The hook answer for a tool call that refuses nothing, or null (also called by run-checks.js). A refusal is printed by deny(), which ends the process. */
+async function hook(input) {
   const targets = mergeTargets(input);
-  if (!targets.length) process.exit(0);
+  if (!targets.length) return null;
   const cwd = input.cwd || process.cwd();
   if ((await roleSetup(cwd)).broken) deny(BROKEN);
   const GUARDED = await guardedRepos(cwd);
@@ -520,8 +527,7 @@ async function main() {
     if (!target.unknown) warnings.push(...await judgeTarget(target, input, cwd, GUARDED));
   }
   // Warn mode: the merge goes through and the orchestrator is told what block mode would have refused.
-  if (warnings.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): ${warnings.join(' Also: ')}` } }));
-  process.exit(0);
+  return warnings.length ? { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `merge-guard (warning, merge not refused): ${warnings.join(' Also: ')}` } } : null;
 }
 
 /** Refuses (and exits) when this merge may not happen; else the warnings, as a list of reasons. */
@@ -547,4 +553,4 @@ async function judgeTarget(target, input, cwd, GUARDED) {
 }
 
 if (require.main === module) main();
-module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos };
+module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos, hook };

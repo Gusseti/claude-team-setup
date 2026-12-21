@@ -68,21 +68,26 @@ async function mode() {
   return { mode: ['warn', 'off'].includes(m) ? m : 'block', extra };
 }
 
+/** The hook answer for a tool call, or null (also called by run-checks.js). */
+async function hook(input) {
+  const cmd = input && input.tool_input && input.tool_input.command;
+  if (!cmd) return null;
+  // The default folder is checked first without the config; the config is read only for a hit or when extra folders are set in the environment.
+  if (!judgeCommand(cmd, process.env.TEAM_SECRETS_DIRS) && !/secret|vault|token|key/i.test(cmd)) return null;
+  const { mode: m, extra } = await mode();
+  if (m === 'off') return null;
+  const reason = judgeCommand(cmd, extra);
+  if (!reason) return null;
+  return m === 'block'
+    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `secret-print-guard: ${reason}` } }
+    : { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `secret-print-guard (warning, command not refused): ${reason}` } };
+}
+
 async function main() {
   let input;
   try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { process.exit(0); }
-  const cmd = input && input.tool_input && input.tool_input.command;
-  if (!cmd) process.exit(0);
-  // The default folder is checked first without the config; the config is read only for a hit or when extra folders are set in the environment.
-  if (!judgeCommand(cmd, process.env.TEAM_SECRETS_DIRS) && !/secret|vault|token|key/i.test(cmd)) process.exit(0);
-  const { mode: m, extra } = await mode();
-  if (m === 'off') process.exit(0);
-  const reason = judgeCommand(cmd, extra);
-  if (!reason) process.exit(0);
-  const out = m === 'block'
-    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `secret-print-guard: ${reason}` } }
-    : { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: `secret-print-guard (warning, command not refused): ${reason}` } };
-  process.stdout.write(JSON.stringify(out));
+  const out = await hook(input);
+  if (out) process.stdout.write(JSON.stringify(out));
   process.exit(0);
 }
 
@@ -90,4 +95,4 @@ if (require.main === module) {
   process.on('uncaughtException', () => process.exit(0));
   main();
 }
-module.exports = { judgeCommand, outerText };
+module.exports = { judgeCommand, outerText, hook };
