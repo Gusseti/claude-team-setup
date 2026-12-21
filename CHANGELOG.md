@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Opus 5.6 and Sonnet 5.6, owner 2026-12-21**: the rules name `claude-opus-5-6` and `claude-sonnet-5-6` instead of the 5.5 models, at the same price; Haiku stays at 5.5. The short names `opus` and `sonnet` in an `Agent` call mean 5.6 only from Claude Code 2.1.354, so every machine runs `claude update` first.
 - **Test runs use the whole PC and share it while they run, owner 2026-12-19** ("utilize 100% of pc and dynamicly load balance"). Jest keeps the worker count it starts with, so 562 runs in one day stayed on 2 workers, often with 15 cores free. The new `core/gate/testdeck-runner.js` asks Testdeck (`POST /workers`) how many workers it may use now; Testdeck hands out free cores and takes some back for a job that waits (`Scheduler::rebalance`). `JT_BIG_WORKERS` and `JT_MIN_WORKERS` are gone: nothing needs them.
   - `testdeck-sequencer.js` starts the longest files first, also in a new worktree, so one long file no longer runs alone at the end.
   - With "Cores kept for you" at 0, jobs run at low priority.

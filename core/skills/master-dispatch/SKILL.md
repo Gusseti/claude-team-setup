@@ -25,9 +25,9 @@ At most 4 `Batch` threads at once (owner 2026-11-20; the two sweep threads are r
 
 | Severity | Issues | Thread model |
 |---|---|---|
-| severe | `priority: critical`, or a tenant data leak, data loss or corruption, production outage, open security hole, destructive data migration | `claude-opus-5-5` |
-| high | `risk: critical`, `risk: migration`, `type: security`, `priority: high`, `status: owner-decision` | `claude-sonnet-5-5` |
-| normal | other bugs, features, tech-debt, tests | `claude-sonnet-5-5` |
+| severe | `priority: critical`, or a tenant data leak, data loss or corruption, production outage, open security hole, destructive data migration | `claude-opus-5-6` |
+| high | `risk: critical`, `risk: migration`, `type: security`, `priority: high`, `status: owner-decision` | `claude-sonnet-5-6` |
+| normal | other bugs, features, tech-debt, tests | `claude-sonnet-5-6` |
 | small | `type: docs`, `type: chore`, copy, one-file fix | `claude-haiku-5-5` |
 
 Effort (owner 2026-12-18, after a trial of 10 medium batches: 0 stuck, 1 rework, about half the cost): `normal` batches run as Sonnet at `medium`; batches that touch stock, login, company data, the database (schema, migrations, owner scripts) or money, and large builds, run at `high`. A medium batch that gets stuck goes on at high. Haiku agents stay at medium. One severity per batch (ledger and titles use `C` for severe and high). Builders inside follow "Sonnet first" in `~/.claude/commands/orchestrate.md`.
@@ -94,7 +94,7 @@ When the user says they use the PC or to stop tests: write `TESTS: PAUSED` and s
 
 ## Master restart (owner 2026-12-07)
 
-A long Master re-sends its whole history on every call (measured over 14 days: 11,052 calls at 239K tokens, as much as 150 batch threads). So restart the Master from a handoff file once a day, or when its context passes about 200K tokens, whichever comes first. Routine ticks, status reads and dispatch run on Opus 5.5; Fable only for a decision that needs it. The model changes only at a restart: a switch in a running thread drops its cache.
+A long Master re-sends its whole history on every call (measured over 14 days: 11,052 calls at 239K tokens, as much as 150 batch threads). So restart the Master from a handoff file once a day, or when its context passes about 200K tokens, whichever comes first. Routine ticks, status reads and dispatch run on Opus 5.6; Fable only for a decision that needs it. The model changes only at a restart: a switch in a running thread drops its cache.
 1. Write `.claude/reports/<YYYY-MM-DD>-master-handoff.md` (structured, under 120 lines): running batches with thread links, Next up, open owner questions (and the decisions issue), the last ledger lines, held PRs, machine keys changed, the first three things the next Master does.
 2. Start the new Master in a fresh thread whose first message says: read that file, then `ticks.md`.
 3. One place for its id: the new Master writes its own thread id to `TEAM_MASTER_THREAD` in `~/.claude/gate/team-setup.env` first. Scheduled tasks and the batch template read that key; never type the id into a task prompt or a brief. Then it sends every running batch one message, mode `queue`: `Master thread is now <id>`.
