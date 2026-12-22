@@ -16,11 +16,11 @@ const TOP: usize = 4;
 const REST: &str = "Everything else";
 const BROWSERS: &str = "Agents' browsers";
 const TEST_LOOKUP: &str = "Test look-up";
-/// The programs of Windows itself, and what no read of the process list can name: processes that live for less than
-/// `EVERY_SECS`, and the ones Windows does not let Testdeck measure.
-/// Measured 2026-12-22: of the 6 to 12 cores in this line Windows itself used about 1.5; the rest were programs that end within
-/// seconds, most of them started by the agents and their git calls.
-pub const WINDOWS: &str = "Short programs (agents, git)";
+/// Windows itself: the kernel, its interrupts, the services and the programs of the Windows folder.
+const WINDOWS: &str = "Windows";
+/// The work no read of the process list can name: programs that end before the next read. Measured 2026-12-22: nearly
+/// all of them are git, bash and node calls of the agents.
+const SHORT: &str = "Short programs (agents, git)";
 /// How many lines of test work without a ticket are shown before the others become one.
 const UNTRACKED: usize = 4;
 /// Parent links followed per process; a longer chain is a reused pid or a loop.
@@ -97,8 +97,10 @@ pub enum Part {
     Program,
     /// The programs without a line of their own.
     Rest,
-    /// Windows and short-lived processes.
+    /// Windows itself.
     Windows,
+    /// Programs that ended before they could be read.
+    Short,
     /// MySQL and Redis of the test lanes.
     Databases,
 }
@@ -279,21 +281,21 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// Cores of the programs that have a name: all but the Windows line.
+    /// Cores of the programs that have a name: all but Windows.
     pub fn named_cores(&self) -> f32 {
         let named = self.groups.iter().filter(|g| g.part != Part::Windows);
         named.map(|g| g.cores).sum()
     }
 
-    /// The lines to show for `cores` other cores: the Windows line takes what no program accounts for, so the lines add
-    /// up to the number. No lines before the first read.
+    /// The lines to show for `cores` other cores: Windows as measured, and the short programs take what is left, so the
+    /// lines add up to the number. No lines before the first read.
     pub fn lines(&self, cores: f32) -> Vec<Group> {
         if self.groups.is_empty() {
             return Vec::new();
         }
         let mut lines: Vec<Group> = self.groups.clone();
         let windows = lines.iter().position(|g| g.part == Part::Windows);
-        let mut last = windows.map_or_else(
+        let mut windows = windows.map_or_else(
             || Group {
                 part: Part::Windows,
                 name: WINDOWS.into(),
@@ -301,8 +303,15 @@ impl Sample {
             },
             |i| lines.remove(i),
         );
-        last.cores = (cores - self.named_cores()).max(0.0);
-        lines.push(last);
+        let unnamed = (cores - self.named_cores()).max(0.0);
+        windows.cores = windows.cores.min(unnamed);
+        let short = Group {
+            part: Part::Short,
+            name: SHORT.into(),
+            cores: unnamed - windows.cores,
+            ..Group::default()
+        };
+        lines.extend([windows, short]);
         lines
     }
 }
@@ -406,6 +415,32 @@ fn checkout_of(dir: &Path) -> Option<String> {
     Some(top.file_name()?.to_string_lossy().into_owned())
 }
 
+/// CPU seconds since its start per (pid, start time) of every process; pid 0 stands for the interrupts.
+pub type CpuSecs = HashMap<(u32, i64), f64>;
+
+/// The cores per process between two reads.
+#[derive(Default)]
+struct CpuTimes {
+    last: Option<(std::time::Instant, CpuSecs)>,
+    cores: HashMap<u32, f32>,
+}
+
+impl CpuTimes {
+    /// A process that is new since the last read counts with all it used: it started in between.
+    fn next(&mut self, secs: CpuSecs, now: std::time::Instant) {
+        self.cores.clear();
+        if let Some((at, last)) = &self.last {
+            let span = (now - *at).as_secs_f64().max(0.001);
+            let used = |(key, s): (&(u32, i64), &f64)| {
+                let before = last.get(key).copied().unwrap_or(0.0);
+                (key.0, ((s - before).max(0.0) / span) as f32)
+            };
+            self.cores = secs.iter().map(used).collect();
+        }
+        self.last = Some((now, secs));
+    }
+}
+
 type Reader = Box<dyn FnMut() -> Vec<Proc> + Send>;
 
 /// Reads the process list at most every `EVERY_SECS`; `now` comes from the broker clock, so tests drive it.
@@ -422,11 +457,11 @@ impl ProcSampler {
         }
     }
 
-    /// The real process list. Cores come from sysinfo's `cpu_usage` between two reads (0 on the first), RAM is the
-    /// working set. Only the processes of `has_details` get their command line and folder read (a second, small
+    /// The real process list. Cores come from `CpuTimes` (0 on the first read), RAM is the working set. Only the processes of `has_details` get their command line and folder read (a second, small
     /// refresh, once per process).
     pub fn system() -> Self {
         let mut sys = System::new();
+        let mut times = CpuTimes::default();
         // Folder of the checkout per process (pid and start), so each one is looked up once.
         let mut checkouts: HashMap<(u32, u64), String> = HashMap::new();
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
@@ -436,7 +471,6 @@ impl ProcSampler {
         };
         Self::new(move || {
             let kind = ProcessRefreshKind::nothing()
-                .with_cpu()
                 .with_memory()
                 .with_exe(UpdateKind::OnlyIfNotSet);
             sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
@@ -450,8 +484,9 @@ impl ProcSampler {
                 .with_cmd(UpdateKind::OnlyIfNotSet)
                 .with_cwd(UpdateKind::OnlyIfNotSet);
             sys.refresh_processes_specifics(ProcessesToUpdate::Some(&detailed), false, details);
+            times.next(crate::winproc::cpu_times(), std::time::Instant::now());
             let mut seen = HashMap::new();
-            let procs = sys
+            let mut procs: Vec<Proc> = sys
                 .processes()
                 .iter()
                 // Pid 0 is the idle process: its "CPU" is the idle time.
@@ -476,12 +511,18 @@ impl ProcSampler {
                         cmd,
                         checkout,
                         windows: p.exe().is_none_or(&in_windows),
-                        cores: p.cpu_usage() / 100.0,
+                        cores: times.cores.get(&pid.as_u32()).copied().unwrap_or(0.0),
                         ram_mb: p.memory() as f32 / (1024.0 * 1024.0),
                         start: p.start_time(),
                     }
                 })
                 .collect();
+            procs.push(Proc {
+                name: "interrupts".into(),
+                windows: true,
+                cores: times.cores.get(&0).copied().unwrap_or(0.0),
+                ..Proc::default()
+            });
             checkouts = seen;
             procs
         })
@@ -789,7 +830,7 @@ mod tests {
             me.ram_mb > 0.0 && me.start > 0 && me.cmd.is_empty(),
             "{me:?}"
         );
-        assert!(first.iter().all(|p| p.pid != 0));
+        assert!(first.iter().all(|p| p.pid != 0 || p.name == "interrupts"));
         assert!(first
             .iter()
             .all(|p| has_details(&p.name) || (p.cmd.is_empty() && p.checkout.is_empty())));
@@ -985,7 +1026,22 @@ mod tests {
     }
 
     #[test]
-    fn e4_the_lines_add_up_to_the_number_shown_and_windows_takes_the_rest() {
+    fn a_program_that_started_since_the_last_read_counts_with_all_it_used() {
+        let start = std::time::Instant::now();
+        let mut t = CpuTimes::default();
+        t.next([((1, 10), 100.0), ((2, 10), 7.0)].into(), start);
+        assert!(t.cores.is_empty(), "one read gives no interval");
+        let later = start + std::time::Duration::from_secs(5);
+        // Pid 2 ended, and its number went to another program; pid 3 is new.
+        t.next(
+            [((1, 10), 110.0), ((2, 99), 5.0), ((3, 99), 2.5)].into(),
+            later,
+        );
+        assert_eq!(t.cores, [(1, 2.0), (2, 1.0), (3, 0.5)].into());
+    }
+
+    #[test]
+    fn e4_the_lines_add_up_to_the_number_shown_and_short_programs_take_the_rest() {
         let windows = |pid, parent, name: &str, cores| Proc {
             windows: true,
             ..p(pid, parent, name, "", cores, 1024.0)
@@ -1004,15 +1060,19 @@ mod tests {
         assert_eq!(names(&sample.groups), ["Claude", "game", WINDOWS]);
         assert_eq!(sample.named_cores(), 7.5);
         let lines = sample.lines(12.0);
-        assert_eq!(names(&lines), ["Claude", "game", WINDOWS]);
-        assert_eq!((lines[2].cores, lines[2].ram_gb), (4.5, 3.0));
+        assert_eq!(names(&lines), ["Claude", "game", WINDOWS, SHORT]);
+        assert_eq!((lines[2].cores, lines[2].ram_gb), (0.75, 3.0));
+        assert_eq!((lines[3].part, lines[3].cores), (Part::Short, 3.75));
         assert_eq!(lines.iter().map(|g| g.cores).sum::<f32>(), 12.0);
         // Nothing of Windows was measured: the line is there all the same.
         let bare = super::group(&procs[..1], &Known::default(), 999).lines(3.0);
         assert_eq!(
-            (names(&bare), bare[1].cores),
-            (vec!["Claude", WINDOWS], 2.0)
+            (names(&bare), bare[1].cores, bare[2].cores),
+            (vec!["Claude", WINDOWS, SHORT], 0.0, 2.0)
         );
+        // Less is left than Windows was measured with (the readings are not of the same seconds): never below zero.
+        let tight = sample.lines(8.0);
+        assert_eq!((tight[2].cores, tight[3].cores), (0.5, 0.0));
         assert!(
             Sample::default().lines(3.0).is_empty(),
             "nothing read yet, no lines"

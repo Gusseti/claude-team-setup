@@ -799,9 +799,10 @@ fn other_words(g: &Group) -> (String, String) {
             };
             (format!("{name} without a ticket"), about)
         }
-        Part::Windows => (
-            "Windows".into(),
-            "System, antivirus and programs that live a few seconds".into(),
+        Part::Windows => (g.name.clone(), "The system and its services".into()),
+        Part::Short => (
+            g.name.clone(),
+            "They end within a few seconds, before they can be named".into(),
         ),
         Part::Rest => (g.name.clone(), format!("Small programs, {count}")),
         Part::Program | Part::Databases => (program(&g.name), count),

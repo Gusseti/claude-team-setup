@@ -283,6 +283,75 @@ pub fn commit_gb() -> Option<(f32, f32)> {
     ))
 }
 
+/// The CPU seconds of every process, the ones Windows lets nobody open included, and under pid 0 those of the interrupts.
+/// Empty when Windows does not tell.
+pub fn cpu_times() -> crate::others::CpuSecs {
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation, SystemProcessorPerformanceInformation,
+    };
+    use windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
+    use windows::Win32::System::WindowsProgramming::{
+        SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, SYSTEM_PROCESS_INFORMATION,
+    };
+    // 100 ns units.
+    let secs = |ticks: i64| ticks as f64 / 1e7;
+    let mut found = crate::others::CpuSecs::new();
+    // u64s, for the alignment of the records.
+    let mut buf = vec![0u64; 1 << 17];
+    loop {
+        let len = (buf.len() * 8) as u32;
+        let to = buf.as_mut_ptr().cast();
+        // SAFETY: `to` points to `len` writable bytes.
+        let status = unsafe {
+            NtQuerySystemInformation(SystemProcessInformation, to, len, std::ptr::null_mut())
+        };
+        if status == STATUS_INFO_LENGTH_MISMATCH && buf.len() < 1 << 23 {
+            buf = vec![0; buf.len() * 2];
+            continue;
+        }
+        if status.is_err() {
+            return found;
+        }
+        break;
+    }
+    let (start, mut at) = (buf.as_ptr().cast::<u8>(), 0usize);
+    loop {
+        // SAFETY: Windows filled the buffer with a chain of these records, each 8-byte aligned and inside it.
+        let p = unsafe { &*start.add(at).cast::<SYSTEM_PROCESS_INFORMATION>() };
+        // `Reserved1` holds six 64-bit numbers; the last three are the start, user and kernel time.
+        let time = |i: usize| {
+            let bytes = p.Reserved1[i * 8..][..8].try_into();
+            i64::from_ne_bytes(bytes.expect("eight bytes"))
+        };
+        let pid = p.UniqueProcessId.0 as usize as u32;
+        // Pid 0 is the idle process.
+        if pid != 0 {
+            found.insert((pid, time(3)), secs(time(4) + time(5)));
+        }
+        if p.NextEntryOffset == 0 {
+            break;
+        }
+        at += p.NextEntryOffset as usize;
+    }
+    let mut cores = [SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); 64];
+    let mut used = 0u32;
+    // SAFETY: the buffer is as long as said.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SystemProcessorPerformanceInformation,
+            cores.as_mut_ptr().cast(),
+            std::mem::size_of_val(&cores) as u32,
+            &mut used,
+        )
+    };
+    if status.is_ok() {
+        // `Reserved1`: deferred calls and interrupts.
+        let ticks = cores.iter().flat_map(|c| c.Reserved1).sum();
+        found.insert((0, 0), secs(ticks));
+    }
+    found
+}
+
 /// The RAM of this PC.
 pub fn ram_gb() -> Option<f32> {
     Some(gb(memory()?.ullTotalPhys))
@@ -654,6 +723,18 @@ mod tests {
             let _ = CloseHandle(h);
             (class, own)
         }
+    }
+
+    #[test]
+    fn the_cpu_times_name_this_process_the_kernel_and_the_interrupts() {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_millis() < 100 {}
+        let times = cpu_times();
+        let of = |pid| times.iter().find(|((p, _), _)| *p == pid).map(|(_, s)| *s);
+        let own = of(std::process::id()).expect("this process");
+        assert!((0.05..3600.0).contains(&own), "{own}");
+        assert!(of(4).expect("the kernel") > 0.0);
+        assert!(of(0).expect("the interrupts") > 0.0);
     }
 
     #[test]

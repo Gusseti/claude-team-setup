@@ -348,8 +348,7 @@ pub struct Core {
     pub progress: HashMap<Ticket, JobProgress>,
     /// Ended jobs whose job object is still held; the listed ones are leftovers.
     pub ended: Vec<Leftover>,
-    /// (time, job CPU seconds) of the last sample per running ticket.
-    meter: HashMap<Ticket, (Secs, f64)>,
+    meter: Meter,
     /// (time, cores of all jobs and the test databases) per tick over `CPU_WINDOW_SECS`.
     job_cores: VecDeque<(Secs, f32)>,
     /// (seconds, runs) by `naming::usual_key`: loaded from history once at start, then added to as jobs end. Their
@@ -377,6 +376,37 @@ pub struct Core {
     pub closing: bool,
     /// The port the listener is bound to (differs from `config.port` when that is 0).
     pub bound_port: Option<u16>,
+}
+
+/// The CPU time of all jobs, read from their job objects: from the grant until the object is let go, so the work of a
+/// job after the last tick it was running counts too.
+#[derive(Default)]
+struct Meter {
+    /// (time, CPU seconds) of the last reading per job object, the ones of ended jobs included.
+    last: HashMap<Ticket, (Secs, f64)>,
+    /// CPU seconds of all jobs since `cores` took them, and when that was.
+    secs: f64,
+    since: Secs,
+}
+
+impl Meter {
+    /// Counts what job `t` used since its last reading, and gives that reading; the first one is the baseline.
+    fn read(&mut self, t: Ticket, now: Secs, cpu_secs: f64) -> (Secs, f64) {
+        let before = self.last.insert(t, (now, cpu_secs));
+        let before = before.unwrap_or((now, cpu_secs));
+        self.secs += (cpu_secs - before.1).max(0.0);
+        before
+    }
+
+    /// The cores all jobs used since the last call; None when no time passed.
+    fn cores(&mut self, now: Secs) -> Option<f32> {
+        let secs = now - self.since;
+        if secs <= 0.0 {
+            return None;
+        }
+        self.since = now;
+        Some((std::mem::take(&mut self.secs) / secs) as f32)
+    }
 }
 
 impl Core {
@@ -491,7 +521,6 @@ impl Core {
 
     /// Keeps an ended job's object: after the grace, whatever still runs in it is a leftover.
     fn end(&mut self, f: &Finished) {
-        self.meter.remove(&f.run.ticket);
         self.learn_peak(f);
         self.ended.push(Leftover {
             ticket: f.run.ticket,
@@ -542,7 +571,11 @@ impl Core {
         });
         match handed {
             Some(i) => {
-                self.ended.remove(i);
+                let old = self.ended.remove(i).ticket;
+                if let Some(u) = ctl.usage(t) {
+                    self.meter.read(old, now, u.cpu_secs);
+                }
+                self.meter.last.remove(&old);
             }
             None => {
                 let named = self.sched.running.iter().find(|r| r.ticket == t);
@@ -555,7 +588,7 @@ impl Core {
         }
         // The baseline of the first interval.
         if let Some(u) = ctl.usage(t) {
-            self.meter.entry(t).or_insert((now, u.cpu_secs));
+            self.meter.read(t, now, u.cpu_secs);
         }
         // Every job but the gate gets the same share of a CPU that more than one of them wants.
         let gate = self
@@ -593,6 +626,22 @@ impl Core {
         }
     }
 
+    /// The cores of all jobs and the test databases over the same seconds as `Load::cpu_avg`.
+    fn average_jobs(&mut self, now: Secs) {
+        let Some(cores) = self.meter.cores(now) else {
+            return;
+        };
+        let q = &mut self.job_cores;
+        q.push_back((now, cores + self.load.others.databases.cores));
+        while q
+            .front()
+            .is_some_and(|&(t, _)| now - t > crate::sysmon::CPU_WINDOW_SECS)
+        {
+            q.pop_front();
+        }
+        self.load.jobs_avg = q.iter().map(|&(_, x)| x).sum::<f32>() / q.len() as f32;
+    }
+
     /// Drops the ended jobs whose object is empty, and after the grace lists the others as leftovers (or ends them,
     /// when the setting says so).
     fn sweep_leftovers(&mut self, ctl: &dyn ProcCtl, now: Secs) {
@@ -604,8 +653,13 @@ impl Core {
         let auto = self.config.kill_leftovers;
         let mut stale = 0;
         self.ended.retain_mut(|e| {
-            let Some(u) = ctl.usage(e.ticket).filter(|u| u.processes > 0) else {
+            let usage = ctl.usage(e.ticket);
+            if let Some(u) = &usage {
+                self.meter.read(e.ticket, now, u.cpu_secs);
+            }
+            let Some(u) = usage.filter(|u| u.processes > 0) else {
                 ctl.forget(e.ticket);
+                self.meter.last.remove(&e.ticket);
                 return false;
             };
             if e.ignored {
@@ -630,6 +684,7 @@ impl Core {
                 );
                 ctl.end_job(e.ticket);
                 ctl.forget(e.ticket);
+                self.meter.last.remove(&e.ticket);
                 return false;
             }
             true
@@ -696,7 +751,7 @@ impl AppState {
             load,
             progress: HashMap::new(),
             ended: Vec::new(),
-            meter: HashMap::new(),
+            meter: Meter::default(),
             job_cores: VecDeque::new(),
             job_stats: HashMap::new(),
             job_peaks: HashMap::new(),
@@ -975,6 +1030,7 @@ impl AppState {
             return false;
         };
         c.ended.remove(i);
+        c.meter.last.remove(&t);
         self.proc_ctl.end_job(t);
         self.proc_ctl.forget(t);
         true
@@ -1086,10 +1142,7 @@ impl AppState {
                 };
                 r.ram_gb = u.ram_bytes as f32 / MIB / 1024.0;
                 r.peak_gb = r.peak_gb.max(r.ram_gb);
-                let (at, cpu_secs) = c
-                    .meter
-                    .insert(t, (now, u.cpu_secs))
-                    .unwrap_or((now, u.cpu_secs));
+                let (at, cpu_secs) = c.meter.read(t, now, u.cpu_secs);
                 // A baseline taken after this tick read its clock gives no interval yet.
                 let cores = if now > at {
                     let cores = ((u.cpu_secs - cpu_secs) / (now - at)).max(0.0);
@@ -1108,18 +1161,8 @@ impl AppState {
                 };
                 load.per_ticket.insert(t, job);
             }
-            let cores = load.per_ticket.values().map(|j| j.cpu).sum::<f32>();
-            c.job_cores
-                .push_back((now, cores + load.others.databases.cores));
-            while c
-                .job_cores
-                .front()
-                .is_some_and(|&(t, _)| now - t > crate::sysmon::CPU_WINDOW_SECS)
-            {
-                c.job_cores.pop_front();
-            }
-            load.jobs_avg =
-                c.job_cores.iter().map(|&(_, x)| x).sum::<f32>() / c.job_cores.len() as f32;
+            // Set below, once the jobs that end in this tick are read too.
+            load.jobs_avg = c.load.jobs_avg;
             c.load = load;
             c.foreign_busy = foreign;
             let timeout = c.config.heartbeat_timeout_secs as Secs;
@@ -1132,6 +1175,7 @@ impl AppState {
             let mut changed = !finished.is_empty() || c.sched.queue.len() != queued_before;
             // Before admission, which counts the stale jobs the sweep finds.
             c.sweep_leftovers(&*self.proc_ctl, now);
+            c.average_jobs(now);
             changed |= Self::admit_locked(c, now, &*self.proc_ctl) > 0;
             let env = c.env(now);
             c.sched.rebalance(&c.config, &env);
@@ -1575,7 +1619,7 @@ mod tests {
         let rec = Arc::new(Recorder::default());
         let s = state_with(rec.clone());
         let t = s.acquire(request(Some(21)));
-        let since = s.lock().meter[&t].0;
+        let since = s.lock().meter.last[&t].0;
         std::thread::sleep(std::time::Duration::from_millis(100));
         rec.job(t, 0.5, &[21]);
         s.tick();
@@ -2394,6 +2438,37 @@ mod tests {
         assert!(s.release(t, Some(0)));
         assert!(s.status_json()["running"].as_array().unwrap().is_empty());
         assert_eq!(other(), 0.0);
+    }
+
+    #[test]
+    fn the_work_of_a_job_counts_from_its_grant_until_its_job_object_is_let_go() {
+        let rec = Arc::new(Recorder::default());
+        let s = state_with(rec.clone());
+        // CPU seconds the meter has seen since `since`, from the average of one tick.
+        let ticked = |s: &AppState| {
+            let since = {
+                let mut c = s.lock();
+                c.job_cores.clear();
+                c.meter.since
+            };
+            std::thread::sleep(Duration::from_millis(5));
+            s.tick();
+            let c = s.lock();
+            (c.load.jobs_avg as f64 * (c.meter.since - since)).round()
+        };
+        ticked(&s);
+        // It starts and ends between two ticks.
+        let t = grant(&s, request(Some(41)));
+        rec.job(t, 40.0, &[42]);
+        assert!(s.release(t, Some(0)));
+        assert_eq!(ticked(&s), 40.0);
+        // What still runs in the ended job counts on, until the object is empty.
+        rec.job(t, 70.0, &[42]);
+        assert_eq!(ticked(&s), 30.0);
+        rec.job(t, 75.0, &[]);
+        assert_eq!(ticked(&s), 5.0);
+        assert!(s.lock().ended.is_empty() && s.lock().meter.last.is_empty());
+        assert_eq!(ticked(&s), 0.0);
     }
 
     #[test]

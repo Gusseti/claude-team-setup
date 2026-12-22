@@ -14,6 +14,10 @@
   - `gate/await.sh` waits for a background command without starting a program; the hook puts it in the place of the old `until grep ...; do sleep 5; done` loop.
   - Hooks start without a shell, `railway-watch.js` only for a push, and `group-lookups.js` runs with the other checks: one hook program per shell command instead of three with a shell each.
   - The line is now called "Short programs (agents, git)".
+- **Testdeck: the processor of each user is counted right, owner 2026-12-22** ("maybe the function that reads cores are wrong! Since windows cant really use like 7-8 cores!"). The total was right, the split was not: what a job used after the last reading before it ended was lost, and landed with Windows.
+  - The processor time of a job counts from its start until the last program in its job object is gone.
+  - Windows itself has its own line, measured for the kernel, interrupts and services too. "Short programs (agents, git)" is the rest.
+  - A program that started since the last look at the process list counts with all it used, not with 0.
 - **Testdeck sets its own limits, owner 2026-12-22** ("Remove the option from the user since it can become wrong"). Gone from Settings, the title bar and `config.toml`: test load, cores and memory kept free, memory per worker and script, workers per run, the CPU limit, switching by keyboard and mouse, and the times for stuck and silent jobs. The file had 0.1 GB per worker and no last resort. New: when free memory stays under 0.5 GB for 10 seconds, the newest job that can start again goes back to the front; one that cannot is never stopped.
 - **A run that fell back to the file queue returns to Testdeck, 2026-12-22.** While a new version was installed for 83 seconds, 25 waiting runs went to the file queue, two at a time, and stayed there.
 - **The installer replaces a script that a waiting run holds open, 2026-12-22.** `jt.sh` and `check-receipt.sh` stayed old for an hour, because node cannot rename over an open file on Windows; `mv` can.

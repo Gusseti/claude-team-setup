@@ -268,7 +268,7 @@ pub struct Capacity {
     pub cores_jobs: f32,
     /// Cores everything else keeps busy, Windows included.
     pub cores_other: f32,
-    /// The part of `cores_other` no program accounts for: Windows and short-lived processes.
+    /// The part of `cores_other` no program accounts for: Windows itself and programs that end within seconds.
     pub cores_windows: f32,
     pub cores_free: f32,
     /// RAM reserved for young jobs that they do not use yet.
