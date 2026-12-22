@@ -50,6 +50,17 @@ pub fn is_rdb(flag: bool, command: &str) -> bool {
     flag || command.contains(" --rdb")
 }
 
+/// How many peaks of a lint, type check or build are kept; the highest of them is what it reserves.
+const PEAK_RUNS: usize = 5;
+
+/// Adds a peak (GB) to the last ones of the same work.
+pub fn add_peak(peaks: &mut Vec<f32>, gb: f32) {
+    peaks.push(gb);
+    if peaks.len() > PEAK_RUNS {
+        peaks.remove(0);
+    }
+}
+
 /// How many runs an average goes back to, more or less: the usual time follows the work as it grows.
 const USUAL_RUNS: f64 = 20.0;
 
@@ -102,7 +113,11 @@ impl History {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.execute_batch(SCHEMA)?;
         // Columns added after the first release; a database that has them already says "duplicate column".
-        for column in ["label TEXT", "rdb INTEGER NOT NULL DEFAULT 0"] {
+        for column in [
+            "label TEXT",
+            "rdb INTEGER NOT NULL DEFAULT 0",
+            "peak_gb REAL",
+        ] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE jobs ADD COLUMN {column}"), []) {
                 if !e.to_string().contains("duplicate column") {
                     return Err(e.into());
@@ -124,8 +139,8 @@ impl History {
         let suites = serde_json::to_string(&j.failing_suites).unwrap_or_else(|_| "[]".into());
         tx.execute(
             "INSERT INTO jobs (ticket, kind, requester, command, cwd, workers, started_unix, ended_unix, duration_secs,
-                exit_code, end_reason, passed, failed, suites_total, failing_suites, label, rdb)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                exit_code, end_reason, passed, failed, suites_total, failing_suites, label, rdb, peak_gb)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 j.ticket,
                 kind_str(j.kind),
@@ -143,7 +158,8 @@ impl History {
                 j.suites_total,
                 suites,
                 j.label,
-                j.rdb
+                j.rdb,
+                j.peak_gb
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -163,7 +179,7 @@ impl History {
         let run = || -> rusqlite::Result<Vec<FinishedJob>> {
             let mut st = c.prepare_cached(
                 "SELECT ticket, kind, requester, command, cwd, workers, started_unix, ended_unix, duration_secs, exit_code,
-                    end_reason, passed, failed, suites_total, failing_suites, label, rdb
+                    end_reason, passed, failed, suites_total, failing_suites, label, rdb, peak_gb
                  FROM jobs WHERE ended_unix >= ?1 ORDER BY id DESC LIMIT ?2",
             )?;
             let rows = st.query_map(params![since_unix, limit], |r| {
@@ -190,6 +206,7 @@ impl History {
                     failing_suites: serde_json::from_str(&suites).unwrap_or_default(),
                     label: r.get(15)?,
                     rdb: r.get(16)?,
+                    peak_gb: r.get(17)?,
                 })
             })?;
             let mut jobs = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -232,24 +249,33 @@ impl History {
             let mut rows = st.query([])?;
             let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
             while let Some(r) = rows.next()? {
-                let Some(kind) = kind_of(&r.get::<_, String>(0)?) else {
-                    continue;
-                };
-                let (command, cwd): (String, String) = (r.get(1)?, r.get(2)?);
-                let requester: String = r.get(3)?;
-                let key = crate::naming::usual_key(&crate::naming::Work {
-                    kind,
-                    command: &command,
-                    cwd: &cwd,
-                    requester: &requester,
-                    label: None,
-                    rdb: is_rdb(r.get(4)?, &command),
-                });
-                add_run(sums.entry(key).or_default(), r.get(5)?);
+                if let Some(key) = row_key(r)? {
+                    add_run(sums.entry(key).or_default(), r.get(5)?);
+                }
             }
             Ok(sums)
         };
         log_err("job_averages", run())
+    }
+
+    /// The last peaks (GB) of the released lint, type check and build jobs by `naming::usual_key`.
+    pub fn job_peaks(&self) -> HashMap<String, Vec<f32>> {
+        let c = self.conn();
+        let run = || -> rusqlite::Result<HashMap<String, Vec<f32>>> {
+            let mut st = c.prepare_cached(
+                "SELECT kind, command, cwd, requester, rdb, peak_gb FROM jobs
+                 WHERE end_reason = 'released' AND peak_gb > 0 AND kind IN ('lint', 'tsc', 'build') ORDER BY id",
+            )?;
+            let mut rows = st.query([])?;
+            let mut peaks: HashMap<String, Vec<f32>> = HashMap::new();
+            while let Some(r) = rows.next()? {
+                if let Some(key) = row_key(r)? {
+                    add_peak(peaks.entry(key).or_default(), r.get(5)?);
+                }
+            }
+            Ok(peaks)
+        };
+        log_err("job_peaks", run())
     }
 
     /// The suite count of the newest job of this command that had one (the expected total for progress).
@@ -269,6 +295,23 @@ impl History {
             }
         }
     }
+}
+
+/// The `naming::usual_key` of a row that starts with kind, command, cwd, requester, rdb; None for an unknown kind.
+fn row_key(r: &rusqlite::Row) -> rusqlite::Result<Option<String>> {
+    let Some(kind) = kind_of(&r.get::<_, String>(0)?) else {
+        return Ok(None);
+    };
+    let (command, cwd): (String, String) = (r.get(1)?, r.get(2)?);
+    let requester: String = r.get(3)?;
+    Ok(Some(crate::naming::usual_key(&crate::naming::Work {
+        kind,
+        command: &command,
+        cwd: &cwd,
+        requester: &requester,
+        label: None,
+        rdb: is_rdb(r.get(4)?, &command),
+    })))
 }
 
 fn log_err<T: Default>(what: &str, r: rusqlite::Result<T>) -> T {
@@ -316,6 +359,7 @@ mod tests {
             failing_suites: Vec::new(),
             label: label.map(Into::into),
             rdb: false,
+            peak_gb: None,
         }
     }
 
@@ -356,6 +400,42 @@ mod tests {
         let mut sum = (1000.0, 1.0);
         (0..100).for_each(|_| add_run(&mut sum, 40.0));
         assert!((sum.0 / sum.1 - 40.0).abs() < 1.0, "{sum:?}");
+        drop(h);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn e8_the_peak_ram_of_a_check_is_kept_and_an_old_database_gets_the_column() {
+        let path = std::env::temp_dir().join(format!("td-peaks-{}.db", std::process::id()));
+        let _scratch_path = crate::mirror::Scratch(path.clone());
+        let _ = std::fs::remove_file(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(SCHEMA)
+            .unwrap();
+        let h = History::open(&path).unwrap();
+        let lint = |command: &str, peak_gb| FinishedJob {
+            kind: Kind::Lint,
+            peak_gb,
+            ..job(command, 10.0, None)
+        };
+        // Six runs from two checkouts: the last five count.
+        for (i, gb) in [20.0, 1.0, 11.5, 2.0, 3.0, 4.0].into_iter().enumerate() {
+            let command = format!("bash /{i}/heavy.sh npm run lint");
+            h.record(&lint(&command, Some(gb)));
+        }
+        h.record(&lint("npm run lint", None));
+        h.record(&FinishedJob {
+            end_reason: EndReason::Killed,
+            ..lint("npm run lint", Some(30.0))
+        });
+        h.record(&FinishedJob {
+            peak_gb: Some(6.0),
+            ..job("npx jest", 10.0, None)
+        });
+        let peaks: Vec<Vec<f32>> = h.job_peaks().into_values().collect();
+        assert_eq!(peaks, [vec![1.0, 11.5, 2.0, 3.0, 4.0]]);
+        assert_eq!(h.recent(0.0, 1)[0].peak_gb, Some(6.0));
         drop(h);
         let _ = std::fs::remove_file(&path);
     }

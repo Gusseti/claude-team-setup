@@ -5,7 +5,8 @@ use crate::lanes;
 use crate::mirror::{Mirror, MirrorJob};
 use crate::progress::JobProgress;
 use crate::scheduler::{
-    owner_cores, Capacity, EndReason, Env, Finished, Kind, Poll, Request, Scheduler, Secs, Ticket,
+    flat_ram, owner_cores, Capacity, EndReason, Env, Finished, Kind, Poll, Request, Scheduler,
+    Secs, Ticket,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -63,6 +64,11 @@ pub trait ProcCtl: Send + Sync {
     fn kill(&self, _t: Ticket) {}
     /// Terminates the members of the ticket's job and nothing else.
     fn end_job(&self, _t: Ticket) {}
+    /// Gives the job the same share of the CPU as every other job when they want more than there is: a weight, not a
+    /// limit. False when Windows refuses; the job then runs without.
+    fn share_cpu(&self, _t: Ticket) -> bool {
+        false
+    }
     /// Kills the job's native processes but neither the client shell nor any other Git Bash process (RAM requeue).
     /// Returns how many it killed (0 = nothing was stopped, so no RAM was freed).
     fn kill_descendants(&self, _t: Ticket) -> usize {
@@ -294,6 +300,8 @@ pub struct FinishedJob {
     pub failing_suites: Vec<String>,
     pub label: Option<String>,
     pub rdb: bool,
+    /// The most RAM its processes held at one time; None = never measured.
+    pub peak_gb: Option<f32>,
 }
 
 pub trait JobSink: Send + Sync {
@@ -351,6 +359,8 @@ pub struct Core {
     /// (seconds, runs) by `naming::usual_key`: loaded from history once at start, then added to as jobs end. Their
     /// average is the expected time of a job.
     pub job_stats: HashMap<String, (f64, f64)>,
+    /// The last RAM peaks (GB) of lint, type check and build jobs by the same key, loaded and added to the same way.
+    pub job_peaks: HashMap<String, Vec<f32>>,
     /// Ended jobs of the last `RIBBON_SECS`, oldest first.
     pub ribbon: VecDeque<Done>,
     /// What the guard did, newest first: (local minutes of the day, message).
@@ -388,6 +398,29 @@ impl Core {
     pub fn expected_secs(&self, req: &Request) -> Option<Secs> {
         let key = crate::naming::usual_key(&req.into());
         self.job_stats.get(&key).map(|(secs, runs)| secs / runs)
+    }
+
+    /// The RAM to reserve for this lint, type check or build: its highest peak of the last runs.
+    fn expected_ram(&self, req: &Request) -> Option<f32> {
+        if !flat_ram(req.kind) {
+            return None;
+        }
+        let key = crate::naming::usual_key(&req.into());
+        self.job_peaks.get(&key)?.iter().copied().reduce(f32::max)
+    }
+
+    /// Notes the RAM peak of a released lint, type check or build, for the same work that waits and comes later.
+    fn learn_peak(&mut self, f: &Finished) {
+        let run = &f.run;
+        if f.reason != EndReason::Released || !flat_ram(run.req.kind) || run.peak_gb <= 0.0 {
+            return;
+        }
+        let key = crate::naming::usual_key(&(&run.req).into());
+        crate::history::add_peak(self.job_peaks.entry(key).or_default(), run.peak_gb);
+        for i in 0..self.sched.queue.len() {
+            let ram = self.expected_ram(&self.sched.queue[i].req);
+            self.sched.queue[i].req.ram_gb = ram;
+        }
     }
 
     /// Adds to the ribbon and drops what is too old or too much.
@@ -445,6 +478,7 @@ impl Core {
     /// Keeps an ended job's object: after the grace, whatever still runs in it is a leftover.
     fn end(&mut self, f: &Finished) {
         self.meter.remove(&f.run.ticket);
+        self.learn_peak(f);
         self.ended.push(Leftover {
             ticket: f.run.ticket,
             requester: f.run.req.requester.clone(),
@@ -508,6 +542,15 @@ impl Core {
         // The baseline of the first interval.
         if let Some(u) = ctl.usage(t) {
             self.meter.entry(t).or_insert((now, u.cpu_secs));
+        }
+        // Every job but the gate gets the same share of a CPU that more than one of them wants.
+        let gate = self
+            .sched
+            .running
+            .iter()
+            .any(|r| r.ticket == t && r.req.kind == Kind::Gate);
+        if !gate {
+            ctl.share_cpu(t);
         }
         self.apply_limits(ctl, t, true);
     }
@@ -643,6 +686,7 @@ impl AppState {
             meter: HashMap::new(),
             job_cores: VecDeque::new(),
             job_stats: HashMap::new(),
+            job_peaks: HashMap::new(),
             ribbon: VecDeque::new(),
             guard_log: VecDeque::new(),
             cache_stats: CacheStats::default(),
@@ -766,6 +810,7 @@ impl AppState {
         // Read now, while the client waits for the answer: at the grant the pid may be another process's.
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
         self.with_admit(|c, now| {
+            req.ram_gb = c.expected_ram(&req);
             let gate_first = c.config.gate_first;
             c.sched.enqueue(req, now, gate_first)
         })
@@ -993,6 +1038,7 @@ impl AppState {
                     continue;
                 };
                 r.ram_gb = u.ram_bytes as f32 / MIB / 1024.0;
+                r.peak_gb = r.peak_gb.max(r.ram_gb);
                 let (at, cpu_secs) = c
                     .meter
                     .insert(t, (now, u.cpu_secs))
@@ -1159,6 +1205,7 @@ impl AppState {
             failing_suites: Vec::new(),
             label: r.req.label.clone(),
             rdb: r.req.rdb,
+            peak_gb: (r.peak_gb > 0.0).then_some(r.peak_gb),
         };
         if let Some(res) = r
             .req
@@ -1274,6 +1321,8 @@ mod tests {
         /// Start time per pid; a pid without one is unreadable.
         starts: Mutex<HashMap<u32, u64>>,
         usages: std::sync::atomic::AtomicUsize,
+        /// Working set every job reports, in MB; 0 = 3 MB.
+        ram_mb: std::sync::atomic::AtomicU64,
     }
     impl Recorder {
         fn log(&self, call: String) {
@@ -1323,10 +1372,17 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.jobs.lock().unwrap().get(&t).map(|(cpu, pids)| Usage {
                 cpu_secs: *cpu,
-                ram_bytes: 3 << 20,
+                ram_bytes: match self.ram_mb.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => 3 << 20,
+                    mb => mb << 20,
+                },
                 processes: pids.len() as u32,
                 native: true,
             })
+        }
+        fn share_cpu(&self, t: Ticket) -> bool {
+            self.log(format!("share {t}"));
+            true
         }
         fn members(&self, t: Ticket) -> Vec<u32> {
             self.jobs
@@ -1480,6 +1536,22 @@ mod tests {
             "{l:?}"
         );
         assert_eq!((l.ram_mb, l.cpu_secs), (3.0, 0.5));
+    }
+
+    #[test]
+    fn e10_the_processor_time_of_ended_programs_counts_in_their_job() {
+        let rec = Arc::new(Recorder::default());
+        let s = state_with(rec.clone());
+        let t = s.acquire(request(Some(21)));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Only the shell lives at both readings; the job's processor time holds the programs it ran in between.
+        rec.job(t, 5.0, &[21]);
+        s.tick();
+        let status = s.status_json();
+        let job = status["running"][0]["cores"].as_f64().unwrap();
+        // The fixed load is 10 % of 32 cores, all of which the job explains: nothing is left for the other line.
+        assert!(job > 3.2, "{status}");
+        assert_eq!(status["capacity"]["cores_other"], 0.0, "{status}");
     }
 
     #[test]
@@ -1763,6 +1835,7 @@ mod tests {
             rdb: false,
             elastic: false,
             pid_start: None,
+            ram_gb: None,
         }
     }
 
@@ -1820,6 +1893,62 @@ mod tests {
         s.tick();
         assert_eq!(s.lock().sched.running.len(), 1);
         assert!(dir.join("1").is_dir());
+    }
+
+    #[test]
+    fn e7_every_job_but_a_gate_gets_a_share_of_the_cpu() {
+        let rec = Arc::new(Recorder::default());
+        let s = state_with(rec.clone());
+        let t = grant(&s, request(Some(11)));
+        assert!(rec.took().contains(&format!("share {t}")));
+        s.release(t, None);
+        s.lock().config.gate_ask_in_user_mode = false;
+        let gate = Request {
+            kind: Kind::Gate,
+            ..request(Some(13))
+        };
+        let g = s.acquire(gate);
+        assert!(matches!(s.poll(g), Poll::Granted { .. }));
+        let calls = rec.took();
+        assert!(calls.iter().all(|c| !c.starts_with("share")), "{calls:?}");
+    }
+
+    #[test]
+    fn e8_the_peak_of_a_lint_is_what_the_next_one_of_any_checkout_reserves() {
+        let rec = Arc::new(Recorder::default());
+        let s = state_with(rec.clone());
+        let lint = |checkout: &str, pid| Request {
+            kind: Kind::Lint,
+            cwd: format!("D:/w/{checkout}/client"),
+            command: format!("bash /{checkout}/heavy.sh npm run lint"),
+            requester: checkout.into(),
+            max_workers: None,
+            ..request(Some(pid))
+        };
+        let reserved = |s: &Shared, t: Ticket| {
+            let c = s.lock();
+            let running = c.sched.running.iter().map(|r| (r.ticket, &r.req));
+            let mut all = running.chain(c.sched.queue.iter().map(|q| (q.ticket, &q.req)));
+            all.find(|r| r.0 == t).unwrap().1.ram_gb
+        };
+        let first = s.acquire(lint("wB1", 21));
+        assert_eq!(reserved(&s, first), None);
+        // Another one that already waits learns it too.
+        s.set_paused(true);
+        let waits = s.acquire(lint("wB2", 22));
+        for mb in [11 * 1024, 1024] {
+            rec.ram_mb.store(mb, std::sync::atomic::Ordering::Relaxed);
+            s.tick();
+        }
+        assert!(s.release(first, Some(0)));
+        assert_eq!(reserved(&s, waits), Some(11.0));
+        let later = s.acquire(lint("wB3", 23));
+        assert_eq!(reserved(&s, later), Some(11.0));
+        let other = s.acquire(Request {
+            cwd: "D:/w/wB3/server".into(),
+            ..lint("wB3", 24)
+        });
+        assert_eq!(reserved(&s, other), None, "another package");
     }
 
     #[test]
@@ -1975,6 +2104,7 @@ mod tests {
                     run_since: None,
                     files_left: None,
                     busy: 0,
+                    peak_gb: 0.0,
                 },
                 exit_code: Some(exit_code),
                 reason: EndReason::Released,

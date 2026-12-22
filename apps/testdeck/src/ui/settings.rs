@@ -182,7 +182,7 @@ fn load(ui: &mut Ui, d: &mut Config) {
     let help = "New jobs wait while less than this would be left.";
     let ram = &mut d.ram_free_min_gb;
     number(ui, "Memory kept free", help, ram, 0.0..=128.0, " GB");
-    let help = "What one worker of a test run is expected to need.";
+    let help = "For a run that names its own worker count, and a gate.";
     let ram = &mut d.ram_per_worker_gb;
     number(ui, "Memory per worker", help, ram, 0.1..=8.0, " GB");
     let help = "A run with a database and a build get at most 8.";

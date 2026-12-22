@@ -1028,6 +1028,7 @@ TEAM_RDB_IDLE_MIN=20 # minutes
             rdb,
             elastic: false,
             pid_start: None,
+            ram_gb: None,
         }
     }
 

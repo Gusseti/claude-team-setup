@@ -441,6 +441,7 @@ mod tests {
             run_since: None,
             files_left: None,
             busy: 0,
+            peak_gb: 0.0,
         }
     }
 
@@ -477,6 +478,7 @@ mod tests {
             },
             label: None,
             rdb: false,
+            peak_gb: None,
         };
         Done {
             start: 0.0,

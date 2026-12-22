@@ -17,7 +17,7 @@ const REST: &str = "Everything else";
 const BROWSERS: &str = "Agents' browsers";
 /// The programs of Windows itself, and what no read of the process list can name: processes that live for less than
 /// `EVERY_SECS`, and the ones Windows does not let Testdeck measure.
-pub const WINDOWS: &str = "Windows and short-lived";
+pub const WINDOWS: &str = "Windows and short programs";
 /// How many lines of test work without a ticket are shown before the others become one.
 const UNTRACKED: usize = 4;
 /// Parent links followed per process; a longer chain is a reused pid or a loop.

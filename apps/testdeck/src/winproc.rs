@@ -21,10 +21,12 @@ use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
     JobObjectBasicAccountingInformation, JobObjectBasicLimitInformation,
-    JobObjectBasicProcessIdList, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_LIMIT_INFORMATION,
-    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_AFFINITY,
-    JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+    JobObjectBasicProcessIdList, JobObjectCpuRateControlInformation, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0,
+    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_WEIGHT_BASED, JOB_OBJECT_LIMIT,
+    JOB_OBJECT_LIMIT_AFFINITY, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::{
@@ -35,6 +37,8 @@ use windows::Win32::System::Threading::{
 
 const STILL_ACTIVE: u32 = 259;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The same for every job (Windows allows 1 to 9).
+const CPU_WEIGHT: u32 = 5;
 
 pub struct WinProc;
 
@@ -139,6 +143,27 @@ impl ProcCtl for WinProc {
                 .is_ok()
             }
         })
+    }
+
+    fn share_cpu(&self, t: Ticket) -> bool {
+        let g = jobs();
+        let Some(job) = g.get(&t).and_then(|e| e.job) else {
+            return false;
+        };
+        let info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+            ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE
+                | JOB_OBJECT_CPU_RATE_CONTROL_WEIGHT_BASED,
+            Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 { Weight: CPU_WEIGHT },
+        };
+        unsafe {
+            SetInformationJobObject(
+                handle(job),
+                JobObjectCpuRateControlInformation,
+                std::ptr::addr_of!(info) as *const core::ffi::c_void,
+                std::mem::size_of_val(&info) as u32,
+            )
+            .is_ok()
+        }
     }
 
     fn usage(&self, t: Ticket) -> Option<Usage> {
@@ -545,7 +570,13 @@ mod tests {
     use super::*;
     use std::process::Child;
     use std::time::{Duration, Instant};
-    use windows::Win32::System::Threading::{GetPriorityClass, GetProcessAffinityMask};
+    use windows::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, GetProcessAffinityMask,
+    };
 
     // Each test uses its own ticket numbers: the job map is process-wide.
 
@@ -674,10 +705,12 @@ mod tests {
         );
         WinProc.track(t, root.id());
         let first = wait_for("the first ping", || pings(t).first().copied());
-        // The test's own mask may be restricted; lifting the limit gives every core.
-        let every = (u64::MAX >> (64 - crate::config::threads().clamp(1, 64))) as usize;
-        assert!(WinProc.limit(t, 0b1, true));
-        let low = (BELOW_NORMAL_PRIORITY_CLASS.0, 1);
+        // Only cores this process may use count: inside a Testdeck turn core 0 is not one, and lifting the limit gives
+        // the cores of that turn.
+        let own = priority_and_mask(std::process::id()).1;
+        let one = 1usize << own.trailing_zeros();
+        assert!(WinProc.limit(t, one as u64, true));
+        let low = (BELOW_NORMAL_PRIORITY_CLASS.0, one);
         assert_eq!(priority_and_mask(root.id()), low);
         assert_eq!(priority_and_mask(first), low);
         let later = wait_for("the second ping", || {
@@ -685,7 +718,7 @@ mod tests {
         });
         assert_eq!(priority_and_mask(later), low, "inherited, no walk");
         assert!(WinProc.limit(t, 0, false));
-        assert_eq!(priority_and_mask(later), (NORMAL_PRIORITY_CLASS.0, every));
+        assert_eq!(priority_and_mask(later), (NORMAL_PRIORITY_CLASS.0, own));
         WinProc.kill(t);
         let _ = root.wait();
         WinProc.forget(t);
@@ -853,5 +886,139 @@ mod tests {
         assert!(other.wait().is_ok());
         WinProc.forget(t);
         WinProc.forget(newer);
+    }
+
+    /// The four highest cores this process may use: the busy processes of the test stay on them.
+    fn four_cores() -> u64 {
+        let (mut own, mut system) = (0usize, 0usize);
+        unsafe {
+            GetProcessAffinityMask(GetCurrentProcess(), &mut own, &mut system).unwrap();
+        }
+        let (mut rest, mut mask) = (own as u64, 0);
+        for _ in 0..4 {
+            if rest != 0 {
+                let top = 1u64 << (63 - rest.leading_zeros());
+                (mask, rest) = (mask | top, rest & !top);
+            }
+        }
+        mask
+    }
+
+    /// Jobs with busy processes. All of them are also in one outer job that ends them when this is dropped or the
+    /// test process dies.
+    struct Burners {
+        outer: HANDLE,
+        jobs: Vec<Ticket>,
+        children: Vec<Child>,
+    }
+
+    impl Burners {
+        fn new() -> Self {
+            let outer = unsafe { CreateJobObjectW(None, windows::core::PCWSTR::null()) }.unwrap();
+            let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+                BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            unsafe {
+                SetInformationJobObject(
+                    outer,
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::addr_of!(info) as *const core::ffi::c_void,
+                    std::mem::size_of_val(&info) as u32,
+                )
+                .unwrap();
+            }
+            Self {
+                outer,
+                jobs: Vec::new(),
+                children: Vec::new(),
+            }
+        }
+
+        /// A job of `n` processes that each want a whole core, on the cores of `mask`.
+        fn job(&mut self, t: Ticket, n: usize, mask: u64) {
+            self.jobs.push(t);
+            for i in 0..n {
+                let child = spawn("cmd", &["/c", "for /l %i in (1,0,2) do @rem"]);
+                let pid = child.id();
+                self.children.push(child);
+                assert!(assign(self.outer, pid));
+                if i == 0 {
+                    WinProc.track(t, pid);
+                } else {
+                    let job = jobs().get(&t).unwrap().job.unwrap();
+                    assert!(assign(handle(job), pid));
+                }
+            }
+            assert!(WinProc.limit(t, mask, false));
+            assert!(WinProc.share_cpu(t), "Windows refused the CPU weight");
+        }
+    }
+
+    impl Drop for Burners {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.outer);
+            }
+            for child in &mut self.children {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            for &t in &self.jobs {
+                WinProc.forget(t);
+            }
+        }
+    }
+
+    #[test]
+    fn e7_two_jobs_get_about_the_same_cpu_however_many_processes_they_have() {
+        let (few, many) = (9013, 9014);
+        let mask = four_cores();
+        let mut burners = Burners::new();
+        // Both want more than the four cores: 4 processes against 16.
+        burners.job(few, 4, mask);
+        burners.job(many, 16, mask);
+        std::thread::sleep(Duration::from_millis(500));
+        let cpu = || [few, many].map(|t| WinProc.usage(t).unwrap().cpu_secs);
+        // Without the weights the 4 processes of 20 get a fifth; with them about two fifths were measured. Other load on
+        // the PC moves a single reading, so up to three are taken.
+        let mut shares = Vec::new();
+        for _ in 0..3 {
+            let before = cpu();
+            std::thread::sleep(Duration::from_secs(2));
+            let after = cpu();
+            let (a, b) = (after[0] - before[0], after[1] - before[1]);
+            shares.push(a / (a + b).max(0.01));
+            if shares.last().is_some_and(|&s| s >= 1.0 / 3.0) {
+                return;
+            }
+        }
+        panic!("the job with 4 processes got {shares:.2?} of the CPU time");
+    }
+
+    #[test]
+    fn a_job_with_a_cpu_weight_still_holds_a_nested_job() {
+        let (a, b) = (9015, 9016);
+        let mut root = spawn(
+            "cmd",
+            &[
+                "/c",
+                "ping -n 30 127.0.0.1 >nul & ping -n 30 127.0.0.1 >nul",
+            ],
+        );
+        WinProc.track(a, root.id());
+        assert!(WinProc.share_cpu(a));
+        let child = wait_for("the first ping", || pings(a).first().copied());
+        WinProc.track(b, child);
+        WinProc.share_cpu(b);
+        assert_eq!(WinProc.members(b), vec![child]);
+        assert!(WinProc.members(a).contains(&child));
+        WinProc.kill(a);
+        let _ = root.wait();
+        WinProc.forget(a);
+        WinProc.forget(b);
     }
 }

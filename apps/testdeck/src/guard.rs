@@ -278,6 +278,7 @@ mod tests {
                         rdb: false,
                         elastic: false,
                         pid_start: None,
+                        ram_gb: None,
                     },
                     workers: 1,
                     granted_at,
@@ -292,6 +293,7 @@ mod tests {
                     run_since: None,
                     files_left: None,
                     busy: 0,
+                    peak_gb: 0.0,
                 });
             }
         }
