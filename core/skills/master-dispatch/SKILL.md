@@ -58,7 +58,7 @@ Parts: <one builder per part, with its issues>
 Beside you: <each running batch, its PR and the files to stay out of>
 Staging now: <the master-status lines that matter for these areas>
 Branch <name>, review path <R (why) | S>.
-Proof: <the tests that prove each issue, the live check, the core set or the stock proof when they apply>
+Proof: <the tests that prove each issue, the live check, the stock proof when it applies; the core set only for a change of the database schema or a stock lock, once on the final commit (owner): else it runs twice a day on staging, `ticks.md`>
 ```
 
 `<master thread id>` is the machine key `TEAM_MASTER_THREAD` (`~/.claude/gate/team-setup.env`; `currentThreadId` from `t3_thread_list` when it is unset). The message is plain text: a slash command in a message from another thread is not run by Claude Code, so it names the file to read.
