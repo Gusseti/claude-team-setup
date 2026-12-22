@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # testdeck-swap.sh: build and start a new Testdeck without losing a job. Windows only.
-# usage: bash scripts/testdeck-swap.sh   (from any folder; build first: cargo build --release in apps/testdeck, so the pause is short)
-# Pauses the queue, waits up to 25 minutes until no job runs, installs the setup and the new exe, starts it through
-# explorer.exe (so it outlives the agent session) and resumes. Waiting runs line up again by themselves (testdeck-client.sh).
+# usage: bash scripts/testdeck-swap.sh   (from any folder)
+# Builds first: while Testdeck is away for a minute, waiting runs fall back to the slow file queue. Then it pauses the
+# queue, waits up to 25 minutes until no job runs, installs the setup and the new exe, starts it through explorer.exe (so it
+# outlives the agent session) and resumes. Waiting runs line up again by themselves (testdeck-client.sh).
 # The old exe and history stay beside the new ones as *.before-swap.
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 D="$(cygpath -u "$LOCALAPPDATA")/Testdeck"; Q=http://127.0.0.1:47123
 post() { curl -s -X POST -H 'Content-Type: application/json' -d '{}' $Q/$1; }
 run() { curl -s --max-time 3 $Q/status | python -c "import json,sys; print('n', len(json.load(sys.stdin)['running']))"; }
+(cd apps/testdeck && cargo build --release --locked --target-dir target -j 8) || exit 1
 post pause; echo " $(date +%T) paused"
 n=0; until [ "$(run)" = 'n 0' ]; do sleep 3; n=$((n+3)); [ $n -gt 1500 ] && { post resume; echo "still running after 25 min, resumed"; exit 1; }; done
 echo "$(date +%T) nothing runs (waited $n s)"
