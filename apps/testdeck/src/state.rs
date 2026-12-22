@@ -139,6 +139,9 @@ pub struct Load {
     pub cpu_avg: f32,
     pub ram_free_gb: f32,
     pub ram_total_gb: f32,
+    /// Memory Windows has promised to programs, and the most it can promise (RAM and page file); 0 = not known.
+    pub commit_gb: f32,
+    pub commit_limit_gb: f32,
     /// One point per tick for the last `LOAD_HISTORY_SECS`.
     pub history: VecDeque<LoadPoint>,
     /// CPU and RAM per running ticket, from its job object.
@@ -158,6 +161,9 @@ const RIBBON_JOBS: usize = 200;
 
 /// A job that usually takes at most this long may pass a big one that waits (`Core::is_quick`).
 const QUICK_SECS: Secs = 30.0;
+/// A test run of at most this many files is small, and from this many waiting ones on a team is told to join them.
+const SMALL_RUN: u32 = 2;
+const SMALL_RUNS: usize = 3;
 /// Guard messages the Jobs page keeps.
 const GUARD_LOG: usize = 5;
 
@@ -403,13 +409,15 @@ impl Core {
         self.job_stats.get(&key).map(|(secs, runs)| secs / runs)
     }
 
-    /// The RAM to reserve for this lint, type check or build: its highest peak of the last runs.
+    /// The RAM to reserve for this lint, type check, build or script: its highest peak of the last runs; for a script
+    /// that never ran, the one of the script with other arguments, else of the scripts in the same folder.
     fn expected_ram(&self, req: &Request) -> Option<f32> {
         if !flat_ram(req.kind) {
             return None;
         }
-        let key = crate::naming::usual_key(&req.into());
-        self.job_peaks.get(&key)?.iter().copied().reduce(f32::max)
+        let keys = crate::naming::peak_keys(&req.into());
+        let peaks = keys.iter().find_map(|key| self.job_peaks.get(key))?;
+        peaks.iter().copied().reduce(f32::max)
     }
 
     /// Usually done within half a minute with at most 1 GB, or a test run of one or two files without a database.
@@ -424,14 +432,23 @@ impl Core {
             && short != Some(false)
     }
 
-    /// Notes the RAM peak of a released lint, type check or build, for the same work that waits and comes later.
-    fn learn_peak(&mut self, f: &Finished) {
+    /// Completes a new request with what the broker knows: its true kind, its team, the RAM it needs, whether it is quick.
+    pub fn prepare(&self, req: &mut Request) {
+        req.kind = crate::history::true_kind(req.kind, &req.command);
+        req.team = crate::naming::team(&req.team, &req.requester, &req.cwd, &req.command);
+        req.ram_gb = self.expected_ram(req);
+        req.quick = self.is_quick(req);
+    }
+
+    /// Notes the RAM peak of a released lint, type check, build or script, for the same work that waits and comes later.
+    pub fn learn_peak(&mut self, f: &Finished) {
         let run = &f.run;
         if f.reason != EndReason::Released || !flat_ram(run.req.kind) || run.peak_gb <= 0.0 {
             return;
         }
-        let key = crate::naming::usual_key(&(&run.req).into());
-        crate::history::add_peak(self.job_peaks.entry(key).or_default(), run.peak_gb);
+        for key in crate::naming::peak_keys(&(&run.req).into()) {
+            crate::history::add_peak(self.job_peaks.entry(key).or_default(), run.peak_gb);
+        }
         for i in 0..self.sched.queue.len() {
             let ram = self.expected_ram(&self.sched.queue[i].req);
             self.sched.queue[i].req.ram_gb = ram;
@@ -792,6 +809,12 @@ impl AppState {
     /// Runs admission; returns how many jobs it granted.
     fn admit_locked(c: &mut Core, now: Secs, proc_ctl: &dyn ProcCtl) -> usize {
         let env = c.env(now);
+        if let Some(config) = &c.config_path {
+            let list = crate::priority::read(&config.with_file_name(crate::priority::FILE));
+            for q in c.sched.queue.iter_mut().filter(|q| !q.req.own_priority) {
+                q.req.priority = crate::priority::of(&list, &q.req);
+            }
+        }
         let grants = c.sched.admit(&c.config, &env);
         for &(t, _) in &grants {
             let pid = c.sched.running.iter().find(|r| r.ticket == t);
@@ -825,8 +848,7 @@ impl AppState {
         // Read now, while the client waits for the answer: at the grant the pid may be another process's.
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
         self.with_admit(|c, now| {
-            req.ram_gb = c.expected_ram(&req);
-            req.quick = c.is_quick(&req);
+            c.prepare(&mut req);
             let gate_first = c.config.gate_first;
             c.sched.enqueue(req, now, gate_first)
         })
@@ -904,6 +926,39 @@ impl AppState {
         };
         self.finish(f);
         true
+    }
+
+    /// What to tell the client of a waiting job: its team queues many small test runs that one run could do. Only from
+    /// the third such run on; None for every other job. Plain text without quotes: the client reads it with a pattern.
+    pub fn tip(&self, t: Ticket) -> Option<String> {
+        let c = self.lock();
+        let small = |r: &Request| r.kind == Kind::Jest && r.suites.is_some_and(|n| n <= SMALL_RUN);
+        let me = &c.sched.queue.iter().find(|q| q.ticket == t)?.req;
+        // One run takes one folder, and files with or without a database.
+        let same: Vec<_> = c
+            .sched
+            .queue
+            .iter()
+            .filter(|q| {
+                let r = &q.req;
+                small(r) && (r.team(), r.rdb, &r.cwd) == (me.team(), me.rdb, &me.cwd)
+            })
+            .collect();
+        let before = same.iter().filter(|q| q.ticket < t).count();
+        if !small(me) || before + 1 < SMALL_RUNS {
+            return None;
+        }
+        let files: Vec<&str> = same.iter().filter_map(|q| q.req.label.as_deref()).collect();
+        let mut files = files.join(" ").replace(['"', '\\'], "");
+        if files.chars().count() > 400 {
+            files = files.chars().take(400).collect::<String>() + " ...";
+        }
+        let rdb = if me.rdb { "--rdb " } else { "" };
+        Some(format!(
+            "{} test runs of 1 or 2 files of yours wait here. Next time send them as one run, it is done sooner: \
+             jt.sh {rdb}{files}",
+            same.len()
+        ))
     }
 
     /// Cancels a queued request; its client gets a "cancelled" answer.
@@ -1264,7 +1319,7 @@ impl AppState {
                     "ticket": r.ticket, "kind": r.req.kind, "requester": r.req.requester, "command": r.req.command,
                     "workers": r.workers, "elapsed_secs": (now - r.granted_at).round() as u64,
                     "win_pid": r.req.win_pid, "below_normal": r.below_normal,
-                    "stalled": r.stalled,
+                    "stalled": r.stalled, "idle": r.idle, "team": crate::naming::who(&r.req),
                     "cores": c.load.per_ticket.get(&r.ticket).map(|l| l.cpu),
                     "ram_mb": c.load.per_ticket.get(&r.ticket).map(|l| l.ram_mb),
                     "progress": c.progress.get(&r.ticket), "label": r.req.label, "rdb": r.req.rdb,
@@ -1280,7 +1335,7 @@ impl AppState {
             .map(|(i, q)| {
                 json!({
                     "ticket": q.ticket, "kind": q.req.kind, "requester": q.req.requester, "command": q.req.command,
-                    "priority": q.req.priority, "position": i + 1,
+                    "priority": q.req.priority, "position": i + 1, "team": crate::naming::who(&q.req),
                     "why": q.why, "label": q.req.label, "rdb": q.req.rdb,
                 })
             })
@@ -1296,10 +1351,15 @@ impl AppState {
             c.load.ram_free_gb
         );
         let capacity = c.capacity(now);
+        let room = crate::hold::room(&c.load);
         json!({
+            // What holds the queue back, in one or two plain sentences, and whether another agent team fits on the PC.
+            "hold": crate::hold::sentence(&c),
+            "room_for_team": room.is_ok(), "room_why": room.err(),
             "line": line, "paused": c.sched.paused, "user_mode": user_mode, "foreign_busy": c.foreign_busy,
             "free_cores": capacity.free_cores, "capacity": capacity,
-            "load": { "cpu_avg": c.load.cpu_avg, "ram_free_gb": c.load.ram_free_gb },
+            "load": { "cpu_avg": c.load.cpu_avg, "ram_free_gb": c.load.ram_free_gb,
+                "commit_gb": c.load.commit_gb, "commit_limit_gb": c.load.commit_limit_gb },
             // One line per `others::Part`; names and figures only. The cores add up to `capacity.cores_other`.
             "others": c.load.others.lines(capacity.cores_other),
             "databases": c.load.others.databases,
@@ -1839,7 +1899,9 @@ mod tests {
             cwd: String::new(),
             command: "jest".into(),
             requester: "test".into(),
+            team: String::new(),
             priority: 0,
+            own_priority: false,
             log_glob: None,
             shell_pid: None,
             win_pid,
@@ -2142,6 +2204,7 @@ mod tests {
                     last_heartbeat: granted_at,
                     below_normal: false,
                     stalled: false,
+                    idle: false,
                     cpu_mask: 0,
                     used_cores: None,
                     ram_gb: 0.0,

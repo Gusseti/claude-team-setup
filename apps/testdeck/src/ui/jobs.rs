@@ -188,7 +188,12 @@ fn headline(snap: &Snapshot) -> (String, String) {
         format!("Next: {} ({}). {why}.", q.named.name, q.requester)
     });
     let title = format!("{} running, {waiting} waiting", plural(running, "job"));
-    (title, next)
+    // What holds the queue back says more than the next job, whose reason stands in its row.
+    let about = match snap.hold.is_empty() {
+        true => next,
+        false => snap.hold.clone(),
+    };
+    (title, about)
 }
 
 /// The broker's wait reason in a few words; the full one stands in the details.
@@ -457,6 +462,7 @@ fn nothing(cat: Cat) -> (String, &'static str) {
         Cat::Checks => "Types, lint and the rule scripts show here.",
         Cat::Builds => "App and server builds show here.",
         Cat::Browser => "Runs of the real app in a hidden browser show here.",
+        Cat::Scripts => "Scripts of the agents show here.",
         Cat::Gate => "The full check before a release shows here.",
     };
     let name = match cat {
@@ -623,6 +629,7 @@ fn running(ui: &mut Ui, r: &RunRow, progress: Option<&JobProgress>, place: Place
     let failed = format!("{} failed", far.failed);
     let (big, small) = match (r.stalled, far.failed) {
         (true, _) => (("Stuck?", p.short), ("no work seen", p.short)),
+        _ if r.idle => (("Idle", p.mut_), ("others use its place", p.mut_)),
         (_, 0) => ((&*far.big, p.ink), (&*far.small, p.mut_)),
         _ => ((&*far.big, p.ink), (&*failed, p.late)),
     };

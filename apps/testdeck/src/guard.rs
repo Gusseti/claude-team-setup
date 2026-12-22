@@ -20,10 +20,19 @@ const RAM_MIN_AGE_SECS: Secs = 10.0;
 /// `sleep` and a `curl` every 5 s) runs in the job and uses some CPU of its own.
 const STALL_CPU_CORES: f64 = 0.02;
 
+/// A job is idle when it averaged less than this many cores for `IDLE_SECS` without a new line in its log. It is not
+/// ended, and it counts again as soon as it works.
+const IDLE_CPU_CORES: f64 = 0.1;
+pub const IDLE_SECS: Secs = 120.0;
+/// An idle job that uses this many cores works again.
+const AWAKE_CORES: f32 = 0.5;
+
 #[derive(Default)]
 pub struct Guard {
     tracker: Tracker,
     activity: HashMap<Ticket, Activity>,
+    /// The same over `IDLE_SECS`.
+    rest: HashMap<Ticket, Activity>,
     /// Tickets already toasted as stalled.
     toasted: HashSet<Ticket>,
     last_ram_kill: Option<Secs>,
@@ -39,8 +48,15 @@ struct Activity {
 }
 
 impl Activity {
-    /// Takes one sample; true when the job did nothing for `window` seconds.
-    fn stalled(&mut self, now: Secs, load: &JobLoad, log_len: u64, window: Secs) -> bool {
+    /// Takes one sample; true when the job used less than `cores` for `window` seconds.
+    fn stalled(
+        &mut self,
+        now: Secs,
+        load: &JobLoad,
+        log_len: u64,
+        window: Secs,
+        cores: f64,
+    ) -> bool {
         // Growth of the log is work; a job with only shells in it waits, it does not hang.
         if log_len != self.log_len || !load.native {
             self.log_len = log_len;
@@ -51,10 +67,7 @@ impl Activity {
             self.samples.pop_front();
         }
         let (since, cpu) = self.samples[0];
-        load.native
-            && window > 0.0
-            && now - since >= window
-            && load.cpu_secs - cpu < STALL_CPU_CORES * window
+        load.native && window > 0.0 && now - since >= window && load.cpu_secs - cpu < cores * window
     }
 }
 
@@ -107,6 +120,7 @@ pub fn tick(s: &AppState, now: Secs) {
     }
     let live: HashSet<Ticket> = jobs.iter().map(|j| j.ticket).collect();
     g.activity.retain(|t, _| live.contains(t));
+    g.rest.retain(|t, _| live.contains(t));
     g.toasted.retain(|t| live.contains(t));
     g.tracker.retain(&live);
 
@@ -126,7 +140,7 @@ pub fn tick(s: &AppState, now: Secs) {
 
     // Stall guard (0 minutes = off). A job without a job object cannot be judged.
     let window = f64::from(stall_minutes) * 60.0;
-    let mut stalled = HashSet::new();
+    let (mut stalled, mut idle) = (HashSet::new(), HashSet::new());
     for j in &jobs {
         let Some(load) = loads.get(&j.ticket) else {
             continue;
@@ -135,8 +149,17 @@ pub fn tick(s: &AppState, now: Secs) {
         let a = g.activity.entry(j.ticket).or_default();
         // A job that waits for a lane has nothing to do yet, whatever runs in it: it counts as only shells.
         let mut load = *load;
+        // Only shells for two minutes is idle too. A lane wait is not: its cores must be there when the lane comes.
+        let waits = JobLoad {
+            native: !j.lane_wait,
+            ..load
+        };
+        let rest = g.rest.entry(j.ticket).or_default();
+        if j.kind != Kind::Gate && rest.stalled(now, &waits, log_len, IDLE_SECS, IDLE_CPU_CORES) {
+            idle.insert(j.ticket);
+        }
         load.native &= !j.lane_wait;
-        if a.stalled(now, &load, log_len, window) {
+        if a.stalled(now, &load, log_len, window, STALL_CPU_CORES) {
             stalled.insert(j.ticket);
             if g.toasted.insert(j.ticket) {
                 let body = format!(
@@ -156,6 +179,7 @@ pub fn tick(s: &AppState, now: Secs) {
         let mut c = s.lock();
         for r in c.sched.running.iter_mut() {
             r.stalled = stalled.contains(&r.ticket);
+            r.idle = idle.contains(&r.ticket) && r.used_cores.unwrap_or(0.0) < AWAKE_CORES;
         }
         c.progress = progress;
     }
@@ -266,7 +290,9 @@ mod tests {
                         cwd: String::new(),
                         command: "jest".into(),
                         requester: "test".into(),
+                        team: String::new(),
                         priority: 0,
+                        own_priority: false,
                         log_glob: None,
                         shell_pid: None,
                         win_pid: Some(pid),
@@ -286,6 +312,7 @@ mod tests {
                     last_heartbeat: granted_at,
                     below_normal: false,
                     stalled: false,
+                    idle: false,
                     cpu_mask: 0,
                     used_cores: None,
                     ram_gb: 0.0,
@@ -497,5 +524,46 @@ mod tests {
         );
         assert!(ctl.killed.lock().unwrap().is_empty());
         assert_eq!(running(&s), vec![10]);
+    }
+
+    #[test]
+    fn e2_a_job_that_does_almost_nothing_for_two_minutes_is_idle_until_it_works() {
+        let (_, s) = setup(
+            0,
+            &[(10, Kind::Script, false, 0.0), (20, Kind::Jest, false, 0.0)],
+        );
+        s.lock().load.ram_free_gb = 8.0;
+        s.lock().sched.running[1].phase = Some("lane-wait".into());
+        // One tick every 10 s: `cores` each, the first job only in shells.
+        let mut cpu = 0.0;
+        let mut run = |from: u32, to: u32, cores: f64| {
+            for t in (from..to).step_by(10) {
+                cpu += cores * 10.0;
+                let load = JobLoad {
+                    cpu_secs: cpu,
+                    native: false,
+                    ..Default::default()
+                };
+                let mut c = s.lock();
+                c.load.per_ticket.extend([(10, load), (20, load)]);
+                c.sched.running[0].used_cores = Some(cores as f32);
+                drop(c);
+                tick(&s, f64::from(t));
+            }
+            let c = s.lock();
+            (c.sched.running[0].idle, c.sched.running[1].idle)
+        };
+        assert_eq!(run(0, 120, 0.05), (false, false), "not yet two minutes");
+        assert_eq!(
+            run(120, 140, 0.05),
+            (true, false),
+            "a lane wait is not idle"
+        );
+        assert_eq!(run(140, 150, 1.0), (false, false), "it works again");
+        assert_eq!(
+            run(150, 600, 0.2),
+            (false, false),
+            "a slow test is not idle"
+        );
     }
 }

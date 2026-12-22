@@ -29,6 +29,7 @@ pub struct Palette {
     pub checks: [Color32; 2],
     pub builds: [Color32; 2],
     pub browser: [Color32; 2],
+    pub scripts: [Color32; 2],
     pub gate: [Color32; 2],
     /// Other programs, and test work without a ticket.
     pub other: Color32,
@@ -56,6 +57,7 @@ pub const LIGHT: Palette = Palette {
     checks: [hex(0x2463B4), hex(0xDAE7F8)],
     builds: [hex(0x6C47AB), hex(0xE8DFF6)],
     browser: [hex(0xA03470), hex(0xF6DEEA)],
+    scripts: [hex(0x0B6B7D), hex(0xD2EBF0)],
     gate: [hex(0x141414), hex(0xE2E2E2)],
     other: hex(0xA3A3A3),
     leak: hex(0xC27A12),
@@ -78,6 +80,7 @@ pub const DARK: Palette = Palette {
     checks: [hex(0x7FB6F7), hex(0x1B3350)],
     builds: [hex(0xBAA0F4), hex(0x33284D)],
     browser: [hex(0xF290C3), hex(0x4A2138)],
+    scripts: [hex(0x62CBDE), hex(0x15404A)],
     gate: [hex(0xF2F2F2), hex(0x383838)],
     other: hex(0x6B6B6B),
     leak: hex(0xF2B65A),

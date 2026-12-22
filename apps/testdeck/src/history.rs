@@ -1,4 +1,5 @@
 //! Job history in SQLite (`history.db` in Testdeck's data folder): one row per ended job, one row per failing suite.
+use crate::naming;
 use crate::scheduler::{EndReason, Kind};
 use crate::state::{FinishedJob, JobSink};
 use anyhow::Context;
@@ -41,6 +42,7 @@ pub fn kind_str(k: Kind) -> &'static str {
         Kind::Build => "build",
         Kind::Tsc => "tsc",
         Kind::Lint => "lint",
+        Kind::Script => "script",
         Kind::Gate => "gate",
     }
 }
@@ -73,9 +75,16 @@ pub fn add_run(sum: &mut (f64, f64), secs: f64) {
 }
 
 fn kind_of(s: &str) -> Option<Kind> {
-    [Kind::Jest, Kind::Build, Kind::Tsc, Kind::Lint, Kind::Gate]
-        .into_iter()
-        .find(|&k| kind_str(k) == s)
+    [
+        Kind::Jest,
+        Kind::Build,
+        Kind::Tsc,
+        Kind::Lint,
+        Kind::Script,
+        Kind::Gate,
+    ]
+    .into_iter()
+    .find(|&k| kind_str(k) == s)
 }
 
 fn reason_str(r: EndReason) -> &'static str {
@@ -187,7 +196,10 @@ impl History {
                 let suites: String = r.get(14)?;
                 Ok(FinishedJob {
                     ticket: r.get(0)?,
-                    kind: kind_of(&r.get::<_, String>(1)?).unwrap_or(Kind::Build),
+                    kind: true_kind(
+                        kind_of(&r.get::<_, String>(1)?).unwrap_or(Kind::Build),
+                        &r.get::<_, String>(3)?,
+                    ),
                     requester: r.get(2)?,
                     command: r.get(3)?,
                     cwd: r.get(4)?,
@@ -249,7 +261,7 @@ impl History {
             let mut rows = st.query([])?;
             let mut sums: HashMap<String, (f64, f64)> = HashMap::new();
             while let Some(r) = rows.next()? {
-                if let Some(key) = row_key(r)? {
+                if let Some(key) = row_keys(r, naming::usual_key)? {
                     add_run(sums.entry(key).or_default(), r.get(5)?);
                 }
             }
@@ -258,18 +270,18 @@ impl History {
         log_err("job_averages", run())
     }
 
-    /// The last peaks (GB) of the released lint, type check and build jobs by `naming::usual_key`.
+    /// The last peaks (GB) of the released lint, type check, build and script jobs by `naming::peak_keys`.
     pub fn job_peaks(&self) -> HashMap<String, Vec<f32>> {
         let c = self.conn();
         let run = || -> rusqlite::Result<HashMap<String, Vec<f32>>> {
             let mut st = c.prepare_cached(
                 "SELECT kind, command, cwd, requester, rdb, peak_gb FROM jobs
-                 WHERE end_reason = 'released' AND peak_gb > 0 AND kind IN ('lint', 'tsc', 'build') ORDER BY id",
+                 WHERE end_reason = 'released' AND peak_gb > 0 AND kind IN ('lint', 'tsc', 'build', 'script') ORDER BY id",
             )?;
             let mut rows = st.query([])?;
             let mut peaks: HashMap<String, Vec<f32>> = HashMap::new();
             while let Some(r) = rows.next()? {
-                if let Some(key) = row_key(r)? {
+                for key in row_keys(r, naming::peak_keys)?.unwrap_or_default() {
                     add_peak(peaks.entry(key).or_default(), r.get(5)?);
                 }
             }
@@ -297,15 +309,26 @@ impl History {
     }
 }
 
-/// The `naming::usual_key` of a row that starts with kind, command, cwd, requester, rdb; None for an unknown kind.
-fn row_key(r: &rusqlite::Row) -> rusqlite::Result<Option<String>> {
+/// `heavy.sh` and older versions call a script a build.
+pub fn true_kind(kind: Kind, command: &str) -> Kind {
+    match kind {
+        Kind::Build if !naming::is_build(command) => Kind::Script,
+        _ => kind,
+    }
+}
+
+/// The keys of a row that starts with kind, command, cwd, requester, rdb; None for an unknown kind.
+fn row_keys<T>(
+    r: &rusqlite::Row,
+    keys: impl Fn(&naming::Work) -> T,
+) -> rusqlite::Result<Option<T>> {
     let Some(kind) = kind_of(&r.get::<_, String>(0)?) else {
         return Ok(None);
     };
     let (command, cwd): (String, String) = (r.get(1)?, r.get(2)?);
     let requester: String = r.get(3)?;
-    Ok(Some(crate::naming::usual_key(&crate::naming::Work {
-        kind,
+    Ok(Some(keys(&naming::Work {
+        kind: true_kind(kind, &command),
         command: &command,
         cwd: &cwd,
         requester: &requester,
@@ -438,5 +461,49 @@ mod tests {
         assert_eq!(h.recent(0.0, 1)[0].peak_gb, Some(6.0));
         drop(h);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn e1_scripts_of_older_versions_teach_what_a_new_one_of_their_folder_needs() {
+        let path = std::env::temp_dir().join(format!("td-family-{}.db", std::process::id()));
+        let _scratch_path = crate::mirror::Scratch(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let h = History::open(&path).unwrap();
+        for (command, gb) in [
+            ("node a1.mjs", 0.9),
+            ("node a2.mjs x", 1.4),
+            ("npm run build", 6.0),
+        ] {
+            h.record(&FinishedJob {
+                kind: Kind::Build,
+                cwd: r"D:\hunt".into(),
+                peak_gb: Some(gb),
+                ..job(&format!("bash /c/x/heavy.sh {command}"), 10.0, None)
+            });
+        }
+        assert_eq!(h.recent(0.0, 9)[0].kind, Kind::Script);
+        assert_eq!(h.recent(0.0, 9)[2].kind, Kind::Build);
+        let config = crate::config::Config {
+            mirror_dir: crate::mirror::scratch_dir("family"),
+            ..Default::default()
+        };
+        let s = crate::state::AppState::new(config, None, crate::state::Deps::fake());
+        let mut c = s.lock();
+        c.job_peaks = h.job_peaks();
+        for (command, cwd, want) in [
+            ("node a2.mjs y", r"D:\hunt", Some(1.4)),
+            ("node a2.mjs y", r"D:\else", Some(1.4)),
+            ("node a3.mjs", r"D:\hunt", Some(1.4)),
+            ("node a3.mjs", r"D:\else", None),
+            ("npm run build", r"D:\hunt", Some(6.0)),
+        ] {
+            let mut req: crate::scheduler::Request = serde_json::from_value(serde_json::json!({
+                "kind": "build", "cwd": cwd, "command": format!("bash /c/x/heavy.sh {command}"),
+                "requester": "test", "priority": 0
+            }))
+            .unwrap();
+            c.prepare(&mut req);
+            assert_eq!(req.ram_gb, want, "{command} in {cwd}");
+        }
     }
 }

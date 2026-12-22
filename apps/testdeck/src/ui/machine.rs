@@ -17,15 +17,21 @@ pub(crate) enum User {
     Other,
 }
 
-const USERS: [User; 7] = [
+const USERS: [User; 8] = [
     User::Job(Cat::Tests),
     User::Job(Cat::Checks),
     User::Job(Cat::Builds),
     User::Job(Cat::Browser),
+    User::Job(Cat::Scripts),
     User::Job(Cat::Gate),
     User::Leak,
     User::Other,
 ];
+
+/// The places of the two last ones in `USERS`.
+const LEAK: usize = USERS.len() - 2;
+const OTHER: usize = USERS.len() - 1;
+type PerUser<T> = [T; USERS.len()];
 
 /// What the list below shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -49,8 +55,8 @@ impl Filter {
 /// Cores and GB per user, in the order of `USERS`; the test databases count with the tests.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Usage {
-    cores: [f32; 7],
-    ram_gb: [f32; 7],
+    cores: PerUser<f32>,
+    ram_gb: PerUser<f32>,
 }
 
 impl Usage {
@@ -65,35 +71,38 @@ impl Usage {
         u.cores[0] += snap.databases.cores;
         u.ram_gb[0] += snap.databases.ram_gb;
         for g in &snap.others {
-            let leak = usize::from(matches!(g.part, Part::Untracked | Part::Browsers));
-            u.cores[6 - leak] += g.cores;
-            u.ram_gb[6 - leak] += g.ram_gb;
+            let at = match g.part {
+                Part::Untracked | Part::Browsers => LEAK,
+                _ => OTHER,
+            };
+            u.cores[at] += g.cores;
+            u.ram_gb[at] += g.ram_gb;
         }
         if snap.others.is_empty() {
-            u.cores[6] = snap.cores_other;
+            u.cores[OTHER] = snap.cores_other;
         }
         // Memory no program owns (caches, the kernel) is not free either.
-        let named: f32 = u.ram_gb[..6].iter().sum();
-        u.ram_gb[6] = (snap.ram_total_gb - snap.ram_free_gb - named).max(0.0);
+        let named: f32 = u.ram_gb[..OTHER].iter().sum();
+        u.ram_gb[OTHER] = (snap.ram_total_gb - snap.ram_free_gb - named).max(0.0);
         u
     }
 
     /// Cores of the test work without a ticket.
     pub fn leak(&self) -> f32 {
-        self.cores[5]
+        self.cores[LEAK]
     }
 }
 
 /// Whole cores per user that add up to the rounded sum, at most `total`: the parts with the largest remainder are
 /// rounded up.
-pub(crate) fn squares(cores: &[f32; 7], total: u32) -> [u32; 7] {
+pub(crate) fn squares(cores: &PerUser<f32>, total: u32) -> PerUser<u32> {
     let sum: f32 = cores.iter().sum();
     let most = total as f32;
     let scale = if sum > most { most / sum } else { 1.0 };
     let exact = cores.map(|c| c.max(0.0) * scale);
     let mut whole = exact.map(|c| c.floor() as u32);
     let mut left = ((sum * scale).round() as u32).saturating_sub(whole.iter().sum());
-    let mut order: Vec<usize> = (0..7).collect();
+    let mut order: Vec<usize> = (0..USERS.len()).collect();
     order.sort_by(|&a, &b| exact[b].fract().total_cmp(&exact[a].fract()));
     for i in order {
         if left == 0 {
@@ -181,7 +190,7 @@ fn cores(
     ui: &mut Ui,
     snap: &Snapshot,
     use_: &Usage,
-    counts: &[u32; 7],
+    counts: &PerUser<u32>,
     filter: Filter,
     narrow: bool,
 ) {
@@ -272,7 +281,7 @@ fn memory(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: Filter) {
 }
 
 /// The names with their colours; pressing one shows only its jobs.
-fn key(ui: &mut Ui, snap: &Snapshot, counts: &[u32; 7], filter: &mut Filter, narrow: bool) {
+fn key(ui: &mut Ui, snap: &Snapshot, counts: &PerUser<u32>, filter: &mut Filter, narrow: bool) {
     let jobs = snap.running.len() + snap.queue.len();
     let jobs = super::plural(jobs, "job");
     let cores = |n: u32| super::plural(n as usize, "core");
@@ -291,7 +300,7 @@ fn key(ui: &mut Ui, snap: &Snapshot, counts: &[u32; 7], filter: &mut Filter, nar
         };
         chips.push((Filter::Only(cat), name, Some(*user), cores(counts[i])));
     }
-    let rest = cores(counts[5] + counts[6]);
+    let rest = cores(counts[LEAK] + counts[OTHER]);
     chips.push((Filter::Other, "Other programs", Some(User::Other), rest));
     let draw = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
@@ -361,24 +370,24 @@ mod tests {
 
     #[test]
     fn the_squares_add_up_to_the_whole_cores_and_never_pass_the_pc() {
-        let sum = |c: &[f32; 7], total| squares(c, total).iter().sum::<u32>();
+        let sum = |c: &super::PerUser<f32>, total| squares(c, total).iter().sum::<u32>();
         assert_eq!(
-            squares(&[14.6, 2.4, 3.4, 0.0, 0.0, 2.6, 4.4], 32),
-            [15, 2, 3, 0, 0, 3, 4]
+            squares(&[14.6, 2.4, 3.4, 0.0, 0.0, 0.0, 2.6, 4.4], 32),
+            [15, 2, 3, 0, 0, 0, 3, 4]
         );
         assert_eq!(
-            sum(&[0.4, 0.4, 0.4, 0.0, 0.0, 0.0, 0.0], 32),
+            sum(&[0.4, 0.4, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0], 32),
             1,
             "1.2 cores are one square"
         );
         assert_eq!(
-            sum(&[30.0, 2.0, 5.0, 0.0, 0.0, 1.0, 9.0], 32),
+            sum(&[30.0, 2.0, 5.0, 0.0, 0.0, 0.0, 1.0, 9.0], 32),
             32,
             "never more than the PC has"
         );
-        assert_eq!(sum(&[0.0; 7], 8), 0);
+        assert_eq!(sum(&[0.0; 8], 8), 0);
         assert_eq!(
-            sum(&[9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 8),
+            sum(&[9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 8),
             8,
             "a PC with 8 cores"
         );

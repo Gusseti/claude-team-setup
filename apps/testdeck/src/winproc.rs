@@ -274,6 +274,22 @@ fn taskkill_tree(win_pid: u32) {
         .status();
 }
 
+/// (GB Windows has promised to programs, the most it can promise): RAM and page file together.
+pub fn commit_gb() -> Option<(f32, f32)> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `m` is a valid MEMORYSTATUSEX with its length set.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    let gb = |bytes: u64| bytes as f32 / 1024.0 / 1024.0 / 1024.0;
+    Some((
+        gb(m.ullTotalPageFile - m.ullAvailPageFile),
+        gb(m.ullTotalPageFile),
+    ))
+}
+
 /// Local wall-clock time as minutes after midnight (the night window).
 pub fn local_minutes() -> u32 {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };

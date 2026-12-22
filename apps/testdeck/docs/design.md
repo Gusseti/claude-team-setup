@@ -15,7 +15,7 @@ Colours, text sizes and weights are in `src/style.rs` (a light and a dark palett
 `src/ui/theme.rs`. A page never writes a hex value. The palette follows Windows unless Settings says light or dark.
 
 - Text: ink for names and values, muted for what explains them.
-- Categories (`naming::Cat`): Tests green, Checks blue, Builds purple, Browser checks pink, Release gate and test work
+- Categories (`naming::Cat`): Tests green, Checks blue, Builds purple, Browser checks pink, Scripts teal, Release gate and test work
   without a ticket orange, other programs grey. Each has a strong tone (squares, dots) and a pale one (the fill of a row).
 - Red is for failed and destructive only. Every coloured state also has a word.
 - The digits of the font all have the same width, so a running clock does not move the text beside it.
@@ -34,6 +34,7 @@ Each page starts with a sentence (`theme::head`), one muted line and its control
 - Jobs: notes (stalled job, stopped lane, leftovers, broker), the machine box, the running rows by category, Waiting, Just
   finished, Other programs, Last 30 minutes. From `theme::NARROW` up the details stand in a column of 356 px beside the list; under it
   they take the place of the list, with Back.
+- The line under the title says what holds the queue back (`hold.rs`), for a person who is no programmer.
 - Machine box: one square per whole core, rounded so that squares and numbers agree; outlined squares are the cores kept
   for the owner. The memory bar has the same colours. The names below are the key and the filter.
 - Databases: one row per database, then Last 30 minutes.

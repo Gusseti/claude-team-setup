@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 674 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), old and new: median wait 1,699 and 109 s, 90 % under 4,061 and 2,206 s, longest 4,407 and 3,225 s. The idle share of the processor stays about 60 %: memory is what is full.
+  - A command through `heavy.sh` that is no build, type check or lint is a script: 1 GB, or what scripts like it used.
+  - A job that does nothing for 2 minutes is shown as idle, and others use its place.
+  - Teams take turns, told apart by thread or session; a job that waited 15 minutes goes first. A limit of jobs per team changed nothing in the replay, so there is none.
+  - `priorities.txt` in Testdeck's data folder: the Master sets which batch goes first.
+  - A waiting job holds 1 or 2 processes (3 to 5 before) and starts none while it waits; a job that starts no longer wakes all the others.
+  - The Jobs page and `/status` say in plain words what holds the queue back; `room_for_team` says whether another team fits.
 - **The installer replaces a script that a waiting run holds open, 2026-12-22.** `jt.sh` and `check-receipt.sh` stayed old for an hour, because node cannot rename over an open file on Windows; `mv` can.
 - **One ledger, 2026-12-22.** The rules named no path, so batches wrote their login claims to a second file the Master does not read. `ui.md` and `batch.md` name the path now.
 - **Quick jobs do not wait behind a big one, 2026-12-22.** 1,256 of 2,102 jobs in a day took at most 30 s, and 22 jobs waited behind one test run that waited for memory. A quick job (30 s and 1 GB, or one or two test files) now passes a job that waits, three at a time.

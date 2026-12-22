@@ -17,7 +17,7 @@
 # and how many are proven. TESTDECK_NO_CACHE=1 runs every file. A run with --rdb and the gate always do.
 # No totals (learn R169): a run that exits 0 but printed no "Tests:" line with at least 1 test exits 1. Twice a run
 # ended that way (once after a Testdeck low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
-# rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
+# rest of this script as a child (JT_TOTALS_WRAP), which writes a copy of its output (_jt_tee), and checks that.
 set -u
 if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   # The tests run with core.fsmonitor off, whatever the user's git config says: with it on, the first git command in a test's
@@ -39,7 +39,9 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   # the run log as "tm" (ms): total, slot (queue wait), lane (real-DB lane wait), pre (npx and jest start-up before the
   # first suite), span (first suite start to last suite end), busy (sum of the suite times), run (wall time of jest), w, n.
   JT_TIMING_FILE="$(mktemp)"; export JT_TIMING_FILE; _jt_t0=$(date +%s%3N)
-  JT_TOTALS_WRAP=1 bash "${BASH_SOURCE[0]}" "$@" | tee "$_jt_out"; _jt_rc=${PIPESTATUS[0]}
+  JT_TOTALS_WRAP=1 JT_OUT_FILE="$_jt_out" bash "${BASH_SOURCE[0]}" "$@"; _jt_rc=$?
+  # The copy (_jt_tee) is complete once its tee is gone.
+  if { read -r _jt_tp < "$_jt_out.tee"; } 2>/dev/null; then while kill -0 "$_jt_tp" 2>/dev/null; do sleep 0.1; done; fi
   echo "total=$(( $(date +%s%3N) - _jt_t0 ))" >> "$JT_TIMING_FILE"
   case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac
   if [ "$_jt_rc" -eq 0 ] && [ -z "$_jt_list" ] && ! sed 's/\x1b\[[0-9;]*m//g' "$_jt_out" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
@@ -48,8 +50,15 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   # learn R182: one line per run in the worktree's git folder, so `jt-runlog.mjs check` can show that an E-line test
   # failed before the source change of its commit.
   [ -n "$_jt_list" ] || node "$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs" record "$_jt_rc" "$@" >/dev/null 2>&1
-  rm -f "$_jt_out" "$JT_TIMING_FILE"; exit "$_jt_rc"
+  rm -f "$_jt_out" "$_jt_out.tee" "$JT_TIMING_FILE"; exit "$_jt_rc"
 fi
+# _jt_tee: from here on the output also goes to the file the outer jt.sh checks. Called once the run has its turn (or a stored
+# result), so a run that waits in the queue holds no tee.
+_jt_tee() {
+  [ -n "${JT_OUT_FILE:-}" ] || return 0
+  exec 1> >(exec tee "$JT_OUT_FILE")
+  echo $! > "$JT_OUT_FILE.tee"; unset JT_OUT_FILE
+}
 # _jt_tm <name> <value>: one timing fact for the run log (a no-op when no outer jt.sh made the side file).
 _jt_tm() { [ -n "${JT_TIMING_FILE:-}" ] && echo "$1=$2" >> "$JT_TIMING_FILE"; return 0; }
 # The nested jt.sh of the --rdb path: the time since its parent gave up the slot is the wait for a real-DB lane.
@@ -127,6 +136,7 @@ _jt_store() {
 _jt_hit() {
   local head=${1%%$'\n'*} st code age
   read -r st code age <<<"$head"
+  _jt_tee
   [ "$head" != "$1" ] && printf '%s\n' "${1#*$'\n'}"
   _jt_tm cache "$2"
   if [ "$2" = cached ]; then
@@ -232,6 +242,7 @@ if [ -z "$JT_NESTED" ]; then
 fi
 _jt_ts=$(date +%s%3N)
 if [ -z "$JT_NESTED" ]; then TD_REQUEUE_OK=1 slot_take; else slot_take; fi
+_jt_tee
 [ -z "$JT_NESTED" ] && _jt_tm slot $(( $(date +%s%3N) - _jt_ts ))
 if [ "${1:-}" = "--rdb" ]; then
   shift

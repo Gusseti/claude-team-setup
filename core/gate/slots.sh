@@ -62,7 +62,7 @@ _slot_ram_wait() {
   done
 }
 
-_slot_live() { local p; p="$(cat "$1/pid" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+_slot_live() { local p=""; { read -r p < "$1/pid"; } 2>/dev/null; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 _slot_reap() { [ -d "$1" ] && ! _slot_live "$1" && [ -n "$(find "$1" -maxdepth 0 -mmin +0.1 2>/dev/null)" ] && rm -rf "$1"; }
 
 # Ask Testdeck: 0 granted (the EXIT trap releases), 1 not available (use the file queue); cancelled exits 3.

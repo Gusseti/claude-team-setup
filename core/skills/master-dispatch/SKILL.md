@@ -19,6 +19,8 @@ The Master Thread is the user's console. For big work it never builds and never 
 
 ## Load cap (owner)
 
+- **Room first:** before a launch read `room_for_team` in `curl -s http://127.0.0.1:47123/status`; while it is `false` launch nothing (`room_why` and `hold` say why).
+- **Important work first:** you write `%LOCALAPPDATA%/Testdeck/priorities.txt`, one `<batch, folder or thread id> = <number>` per line, higher first (fix batches 5, search teams 0); Testdeck reads it at every turn. Take a line out when its batch ends.
 - At most 6 `Batch` threads at once, and keep all six places filled: when one ends, launch the next batch of "Next up" that the owner has ordered. Exception to the cap: a staging-red fix batch starts at once, one thread above it.
 - Order: staging reds, then `type: bug` newest first, then other issues, unless the owner gave another order.
 - Two running batches must not touch the same area (same service folder, page or test folder); queue the second if they would. Children of one epic are one batch, or the later siblings wait for it.

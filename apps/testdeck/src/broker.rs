@@ -103,8 +103,11 @@ struct AcquireBody {
     command: String,
     #[serde(default)]
     requester: String,
+    /// Absent: the client named none, and the priority file decides.
+    priority: Option<i32>,
+    /// The agent thread or session that asks.
     #[serde(default)]
-    priority: i32,
+    team: String,
     log_glob: Option<String>,
     /// The exact path of the job's log; wins over `log_glob`.
     log_path: Option<String>,
@@ -123,7 +126,8 @@ struct AcquireBody {
 }
 
 /// New request (`kind` ...) or re-poll (`ticket`). A new waiting request answers at once so the client can show
-/// its position; a re-poll waits up to `LONG_POLL` for a grant, a cancel or a position change.
+/// its position; a re-poll waits up to `LONG_POLL` for a grant or a cancel. A new position alone waits for the next
+/// reply: with 90 waiting jobs every job that started woke all of them.
 async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Response {
     let (ticket, fresh) = match (b.ticket, b.kind) {
         (Some(t), _) => (t, false),
@@ -133,7 +137,9 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 cwd: b.cwd,
                 command: b.command,
                 requester: b.requester,
-                priority: b.priority,
+                team: b.team,
+                priority: b.priority.unwrap_or(0),
+                own_priority: b.priority.is_some(),
                 log_glob: b.log_path.or(b.log_glob),
                 shell_pid: b.shell_pid,
                 win_pid: b.win_pid,
@@ -159,7 +165,6 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
         }
     };
     let deadline = tokio::time::Instant::now() + LONG_POLL;
-    let mut first_position = None;
     loop {
         let notified = s.notify.notified();
         tokio::pin!(notified);
@@ -173,16 +178,14 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
             }
             Poll::Unknown => return ok(false),
             Poll::Waiting { position, why } => {
-                let moved = first_position.is_some_and(|p| p != position);
-                if !(fresh || moved || tokio::time::Instant::now() >= deadline) {
-                    first_position.get_or_insert(position);
+                if !(fresh || tokio::time::Instant::now() >= deadline) {
                     tokio::select! {
                         _ = &mut notified => {}
                         _ = tokio::time::sleep_until(deadline) => {}
                     }
                     continue;
                 }
-                json!({"status": "waiting", "ticket": ticket, "position": position, "why": why})
+                json!({"status": "waiting", "ticket": ticket, "position": position, "why": why, "tip": s.tip(ticket)})
             }
         };
         return Json(reply).into_response();
@@ -626,6 +629,73 @@ mod tests {
             .contains("200"));
             assert!(!s.lock().sched.paused);
             assert!(http(port, "GET", "/health", None).contains("200"));
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e3_the_third_small_test_run_of_a_team_is_told_to_send_them_as_one() {
+        let (s, port, _stop) = admission("e3-tip", 64.0).await;
+        tokio::task::spawn_blocking(move || {
+            s.set_paused(true);
+            let run = |team: &str, label: &str, suites: u32| {
+                ask(
+                    port,
+                    &format!(r#"{{"kind":"jest","team":"{team}","cwd":"D:/t","label":"{label}","suites":{suites}}}"#),
+                )
+            };
+            for label in ["a.test.ts", "b.test.ts"] {
+                assert!(run("t1", label, 1)["tip"].is_null());
+            }
+            assert!(run("t2", "x.test.ts", 1)["tip"].is_null(), "another team");
+            assert!(run("t1", "meta/", 90)["tip"].is_null(), "a big run");
+            let third = run("t1", "c.test.ts", 2);
+            let tip = third["tip"].as_str().unwrap();
+            assert!(tip.starts_with("3 test runs"), "{tip}");
+            assert!(tip.ends_with("jt.sh a.test.ts b.test.ts c.test.ts"), "{tip}");
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e5_the_priority_file_decides_unless_the_client_names_a_priority() {
+        let (s, port, _stop) = admission("e5-file", 64.0).await;
+        let dir = std::env::temp_dir().join(format!("td-prio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _scratch = crate::mirror::Scratch(dir.clone());
+        s.lock().config_path = Some(dir.join("config.toml"));
+        std::fs::write(dir.join(crate::priority::FILE), "b1090 = 5\n").unwrap();
+        tokio::task::spawn_blocking(move || {
+            s.set_paused(true);
+            for body in [
+                r#"{"kind":"jest","requester":"b1091-x"}"#,
+                r#"{"kind":"jest","requester":"b1090-x"}"#,
+                r#"{"kind":"jest","requester":"b1090-x","priority":0}"#,
+                r#"{"kind":"jest","requester":"b1092-x","priority":7}"#,
+            ] {
+                ask(port, body);
+            }
+            let order = |s: &Shared| -> Vec<(u64, i64)> {
+                let st = s.status_json();
+                let queue = st["queue"].as_array().unwrap();
+                queue
+                    .iter()
+                    .map(|q| {
+                        (
+                            q["ticket"].as_u64().unwrap(),
+                            q["priority"].as_i64().unwrap(),
+                        )
+                    })
+                    .collect()
+            };
+            assert_eq!(order(&s), [(4, 7), (2, 5), (1, 0), (3, 0)]);
+            // Read again at the next admission.
+            std::fs::write(dir.join(crate::priority::FILE), "b1091 = 9\n").unwrap();
+            s.set_paused(true);
+            assert_eq!(order(&s), [(1, 9), (4, 7), (2, 0), (3, 0)]);
+            let _ = std::fs::remove_dir_all(&dir);
         })
         .await
         .unwrap();

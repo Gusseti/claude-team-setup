@@ -243,6 +243,11 @@ fn running(ui: &mut Ui, r: &RunRow, snap: &Snapshot, alone: bool) {
         let text = format!("Stuck? It did no work and wrote nothing for {minutes} min.");
         ui.label(theme::text(text, 15.0, Weight::Semi, p.short));
     }
+    if r.idle && !r.stalled {
+        ui.add_space(12.0);
+        let text = "It did almost nothing for 2 minutes, so others use its place. It counts again when it works.";
+        ui.label(theme::text(text, 15.0, Weight::Regular, p.mut_));
+    }
     failed(ui, "Failed so far", progress.map_or(&[], |p| &p.failing));
     let mut rows = Vec::new();
     // Beside the list its row says it.

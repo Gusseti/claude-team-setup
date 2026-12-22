@@ -185,6 +185,9 @@ fn load(ui: &mut Ui, d: &mut Config) {
     let help = "For a run that names its own worker count, and a gate.";
     let ram = &mut d.ram_per_worker_gb;
     number(ui, "Memory per worker", help, ram, 0.1..=8.0, " GB");
+    let help = "For a script that was never measured.";
+    let ram = &mut d.ram_script_gb;
+    number(ui, "Memory per script", help, ram, 0.1..=8.0, " GB");
     let help = "A run with a database and a build get at most 8.";
     let most = &mut d.max_workers_per_job;
     number(ui, "Workers per test run, at most", help, most, 1..=64, "");

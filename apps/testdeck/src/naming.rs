@@ -13,15 +13,17 @@ pub enum Cat {
     Checks,
     Builds,
     Browser,
+    Scripts,
     Gate,
 }
 
 impl Cat {
-    pub const ALL: [Cat; 5] = [
+    pub const ALL: [Cat; 6] = [
         Cat::Tests,
         Cat::Checks,
         Cat::Builds,
         Cat::Browser,
+        Cat::Scripts,
         Cat::Gate,
     ];
 
@@ -32,6 +34,7 @@ impl Cat {
             Cat::Checks => "Checks",
             Cat::Builds => "Builds",
             Cat::Browser => "Browser checks",
+            Cat::Scripts => "Scripts",
             Cat::Gate => "Release gate",
         }
     }
@@ -41,6 +44,7 @@ impl Cat {
             Kind::Jest => Cat::Tests,
             Kind::Build => Cat::Builds,
             Kind::Tsc | Kind::Lint => Cat::Checks,
+            Kind::Script => Cat::Scripts,
             Kind::Gate => Cat::Gate,
         }
     }
@@ -120,6 +124,109 @@ pub fn usual_key(w: &Work) -> String {
         w.rdb,
         place.unwrap_or_default()
     )
+}
+
+/// Whether a command of kind "build" builds something. `heavy.sh` calls every command it does not know a build; what is
+/// none counts as a script, which needs far less RAM.
+pub fn is_build(command: &str) -> bool {
+    strip_gate_script(command)
+        .split(|c: char| c.is_whitespace() || "\"';&|()".contains(c))
+        .map(file_name)
+        .any(|w| {
+            w == "build"
+                || w.starts_with("build:")
+                || w.starts_with("browser-check.")
+                || matches!(w, "cargo" | "msbuild")
+        })
+}
+
+/// What a script is known by when the same command never ran: its file name without the arguments, then the folder it
+/// lies in. Its RAM is read from the last runs of either (`Core::expected_ram`).
+pub fn script_family(w: &Work) -> [Option<String>; 2] {
+    let line = strip_shell(strip_gate_script(w.command));
+    let ends = [".mjs", ".cjs", ".js", ".ts", ".sh", ".py", ".ps1"];
+    let file = line
+        .split(|c: char| c.is_whitespace() || "\"';&|()=".contains(c))
+        .find(|word| ends.iter().any(|end| word.ends_with(end)));
+    let Some(file) = file else {
+        return [None, Some(folder_key(w.cwd))];
+    };
+    let name = file_name(file);
+    let dir = file[..file.len() - name.len()].trim_end_matches(['/', '\\']);
+    let folder = match dir.starts_with('/') || dir.contains(':') {
+        true => folder_key(dir),
+        false => folder_key(&format!("{}/{dir}", w.cwd)),
+    };
+    [Some(format!("script\t{name}")), Some(folder)]
+}
+
+/// `/d/a/b`, `D:\a\b\` and `d:/a/b` are one folder.
+fn folder_key(path: &str) -> String {
+    let path = path.replace('\\', "/").to_lowercase().replace("/./", "/");
+    let path = path.trim_end_matches("/.").trim_end_matches('/');
+    let drive = path.as_bytes();
+    let path = match drive.len() > 2 && drive[0] == b'/' && drive[2] == b'/' {
+        true => format!("{}:{}", &path[1..2], &path[2..]),
+        false => path.to_string(),
+    };
+    format!("folder\t{path}")
+}
+
+/// The keys a RAM peak is kept under: the same work, and for a script its family.
+pub fn peak_keys(w: &Work) -> Vec<String> {
+    let mut keys = vec![usual_key(w)];
+    if w.kind == Kind::Script {
+        keys.extend(script_family(w).into_iter().flatten());
+    }
+    keys
+}
+
+/// The number of a batch in a name or a path: `1096` for `b1096-link`, `wB1096` or `D:/x/B1096/run.mjs`. A session id in
+/// a path (`...-b101-...`) is none.
+fn batch(text: &str) -> Option<&str> {
+    text.split(['/', '\\', ' ', '"', '\''])
+        .filter(|part| !is_session(part))
+        .flat_map(|part| part.split(|c: char| !c.is_ascii_alphanumeric()))
+        .find_map(|word| {
+            let word = word.strip_prefix('w').unwrap_or(word);
+            let digits = word.strip_prefix(['b', 'B'])?;
+            let number = (2..=5).contains(&digits.len());
+            (number && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+        })
+}
+
+/// `81c5ebfe-7d9e-410b-b81d-7d2790952019`.
+fn is_session(part: &str) -> bool {
+    part.len() == 36
+        && part.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// Who asks, for the turns of the queue: the thread the client names, else the batch in the checkout, the folder or the
+/// command, else the session whose folder it runs in, else the checkout. Many teams work from one checkout or from a
+/// folder called "scratchpad", so the checkout alone put them all in one.
+pub fn team(sent: &str, requester: &str, cwd: &str, command: &str) -> String {
+    if !sent.is_empty() {
+        return sent.to_string();
+    }
+    if let Some(n) = [requester, cwd, command].into_iter().find_map(batch) {
+        return format!("b{n}");
+    }
+    let session = cwd.split(['/', '\\']).find(|part| is_session(part));
+    session.unwrap_or(requester).to_string()
+}
+
+/// What a team is called on the page: its batch, else the checkout.
+pub fn who(req: &Request) -> String {
+    match [&req.requester, &req.cwd, &req.command]
+        .into_iter()
+        .find_map(|text| batch(text))
+    {
+        Some(n) => format!("B{n}"),
+        None => req.requester.clone(),
+    }
 }
 
 /// Whether each ESLint call of a command names its files, or a list made by `$(...)`, and nothing else heavy runs beside
@@ -732,6 +839,99 @@ mod tests {
             ("npx jest src/a.test.ts", "npx jest src/a.test.ts"),
         ] {
             assert_eq!(strip_gate_script(full), shown, "{full}");
+        }
+    }
+
+    #[test]
+    fn e1_a_script_is_no_build() {
+        for build in [
+            "npx next build --webpack",
+            "npm run build",
+            "npm run build:css",
+            "bash -c cd client && npx next build",
+            "node ../scripts/browser-check.mjs",
+            "cargo test -j 8",
+            "bash -c cd x; cargo clippy",
+        ] {
+            assert!(
+                is_build(&format!("bash /c/x/gate/heavy.sh {build}")),
+                "{build}"
+            );
+        }
+        for script in [
+            "node a1-10.mjs",
+            "bash D:/x/builder/run.sh a",
+            "node build-report.mjs",
+            "bash -c until grep -q done out; do sleep 3; done; node b.mjs",
+        ] {
+            assert!(
+                !is_build(&format!("bash /c/x/gate/heavy.sh {script}")),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
+    fn e1_a_script_is_known_by_its_name_and_its_folder() {
+        let family = |command: &str, cwd: &str| {
+            script_family(&Work {
+                kind: Kind::Script,
+                command: &format!("bash /c/x/gate/heavy.sh {command}"),
+                cwd,
+                requester: "",
+                label: None,
+                rdb: false,
+            })
+            .map(Option::unwrap_or_default)
+        };
+        let hunt = r"D:\repo\hunt\b1086";
+        let a = family("node c9-lostbin.mjs R5 6", hunt);
+        assert_eq!(a, ["script\tc9-lostbin.mjs", "folder\td:/repo/hunt/b1086"]);
+        assert_eq!(a, family("bash -c \"node ./c9-lostbin.mjs R7\"", hunt));
+        assert_eq!(
+            a,
+            family("node /d/repo/hunt/b1086/c9-lostbin.mjs", r"D:\other")
+        );
+        assert_eq!(family("node t3/map.mjs", r"D:\s")[1], "folder\td:/s/t3");
+        assert_eq!(family("npx playwright test", r"D:\s\")[1], "folder\td:/s");
+    }
+
+    #[test]
+    fn e3_a_team_is_its_thread_else_its_batch_else_its_session() {
+        const S: &str = "e0a8fac2-9f05-4258-b101-946679901af7";
+        let scratch = format!(r"C:\Temp\claude\{S}\scratchpad");
+        for (sent, requester, cwd, command, want) in [
+            ("mcp:1", "b1096-link", "", "", "mcp:1"),
+            ("", "b1096-link", "", "", "b1096"),
+            ("", "wB1081", "", "", "b1081"),
+            (
+                "",
+                "repo",
+                r"D:\repo\hunt\B1087-tools",
+                "node a.mjs",
+                "b1087",
+            ),
+            (
+                "",
+                "repo",
+                r"D:\repo",
+                "node D:/repo/hunt/b1084/T3/16a.js",
+                "b1084",
+            ),
+            ("", "scratchpad", &scratch, "node s2-20.mjs", S),
+            (
+                "",
+                "repo",
+                r"D:\repo",
+                "node b1.mjs b12345678 ab1096",
+                "repo",
+            ),
+        ] {
+            assert_eq!(
+                team(sent, requester, cwd, command),
+                want,
+                "{requester} {cwd}"
+            );
         }
     }
 }

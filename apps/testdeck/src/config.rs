@@ -40,6 +40,8 @@ pub struct Config {
     pub ram_per_worker_gb: f32,
     /// RAM a lint, type check or build that was never measured is expected to need.
     pub ram_flat_gb: f32,
+    /// RAM a script is expected to need when neither it nor one like it was measured.
+    pub ram_script_gb: f32,
     /// Most workers one job gets. A real-database run (`rdb`) that names no number of its own gets at most 8.
     pub max_workers_per_job: u32,
     /// Cores kept for the owner: no job but the gate runs on them, and none reserves them.
@@ -106,6 +108,7 @@ impl Default for Config {
             port: 47123,
             ram_per_worker_gb: 0.5,
             ram_flat_gb: 3.0,
+            ram_script_gb: 1.0,
             max_workers_per_job: 16,
             cores_reserved: 2,
             cores_reserved_user: 4,

@@ -20,6 +20,7 @@ pub(crate) fn cat_colors(p: &Palette, cat: Cat) -> [Color32; 2] {
         Cat::Checks => p.checks,
         Cat::Builds => p.builds,
         Cat::Browser => p.browser,
+        Cat::Scripts => p.scripts,
         Cat::Gate => p.gate,
     }
 }

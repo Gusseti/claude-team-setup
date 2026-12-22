@@ -41,6 +41,7 @@ impl LoadSource for SysMon {
         load.cpu_avg = self.cpu.iter().map(|&(_, c)| c).sum::<f32>() / self.cpu.len() as f32;
         load.ram_free_gb = self.sys.available_memory() as f32 / GIB;
         load.ram_total_gb = self.sys.total_memory() as f32 / GIB;
+        (load.commit_gb, load.commit_limit_gb) = crate::winproc::commit_gb().unwrap_or_default();
         load.push(LoadPoint {
             t: now,
             cpu,

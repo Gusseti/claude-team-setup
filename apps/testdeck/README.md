@@ -46,6 +46,26 @@ job get at most 8 unless they name a number. A job that does not fit does not ho
 first two minutes it waits. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
+**The order: priority, then turns** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first. Among equals the
+agent teams take turns: the first waiting job of each team, then the second of each; a running job counts as a turn taken.
+A team is the thread or session that asks (`TESTDECK_TEAM`, else the T3 thread, else the Claude session), else the batch
+number in its checkout, folder or command, else the checkout. A job that waited 15 minutes goes before every other one but
+a gate, so none waits for ever. A big job that everything waits for keeps its place until it starts, and so does a job you
+move by hand. From the third waiting test run of one or two files on, a team is told to send them as one run (only told,
+never refused).
+
+**The priority file** is `%LOCALAPPDATA%\Testdeck\priorities.txt`, written by whoever hands out the work and read each time
+jobs are admitted. One rule per line; the first that fits decides, and no rule means 0:
+
+```
+# name = priority (higher goes first)
+B1096 = 5
+hunt = -1
+```
+
+The name is a batch, a checkout, a folder in the path, or a thread id, as a whole word (`B109` does not fit `b1096-link`).
+A job that sets `TD_PRIORITY` keeps its own number.
+
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or
 waits. Fewer files and a lower "Workers per jest run, at most" lower the floor; a run of one file has none. Testdeck
@@ -62,6 +82,15 @@ files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started 
 reserves the highest of the last five runs of the same work, in any checkout, for as long as the job runs. Work never
 measured counts 3 GB (`ram_flat_gb` in `config.toml`) for its first minute. A job whose RAM does not fit waits; with no
 other job running it starts.
+
+**A script needs less** (owner 2026-12-22). A command through `heavy.sh` that is no build, type check or lint is a script.
+It reserves the highest of the last five runs of the same command, else of the same script file with other arguments, else
+of the scripts in the same folder; never measured, 1 GB (`ram_script_gb`, Settings). Measured on 350 scripts: 0.3 GB too
+much on average, where the 3 GB of before were 1.8 GB too much.
+
+**An idle job gives its place away.** A job that used less than 0.1 cores for 2 minutes without a new line in its log is
+shown as idle: what it reserved and does not use goes to others. It is not ended, and it counts again as soon as it works.
+A run that waits for a database lane is never idle; a gate still waits for idle jobs.
 
 **Windows shares the cores between the jobs.** Every job but a gate has the same CPU weight on its job object, so when
 two jobs want more CPU than there is, the one with many processes does not take it all; a job alone may use every core
@@ -94,6 +123,20 @@ job that has just ended is not booked as another program. Its lines on the Jobs 
 `cargo` process that did not ask for a turn, with the folder of its checkout: that is a leak to close), the four
 largest programs, and "Windows and short programs". A job's own cores are the processor time of its job object between
 two readings, so the programs it starts and ends in between count in the job, not in that last line.
+
+## What `/status` says
+
+- `hold`: what holds the queue back and who causes it, in plain words ("Memory is full: 24 Claude programs use 8 GB. B1090
+  has 19 waiting jobs."); empty when nothing waits. The Jobs page shows the same sentence.
+- `room_for_team`: whether the PC has room for another agent team, `room_why` why not. No room: under 3 GB of free memory on
+  average over 5 minutes, or under 6 GB left of what Windows can promise to programs (RAM and page file).
+
+A waiting job costs one process (`heavy.sh`) or two (`jt.sh`): the shell itself asks and waits, without `curl` or `tee`.
+
+## Replay
+
+`cargo run --release --example replay -- <history.db> <from unix> <to unix>` puts the jobs of a day through the scheduler
+with simulated time and memory and prints how long they wait. Run it before and after a change of the scheduler.
 
 ## Checks
 

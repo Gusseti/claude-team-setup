@@ -48,6 +48,8 @@ pub(crate) struct RunRow {
     /// Average duration of the same work in history.
     pub expected_secs: Option<f64>,
     pub stalled: bool,
+    /// Others use its place (`Running::idle`).
+    pub idle: bool,
     /// What the client reported: "lane-wait", "lane-start", "run".
     pub phase: Option<String>,
     pub lane: Option<String>,
@@ -100,6 +102,8 @@ pub(crate) struct Snapshot {
     pub script_seen: Option<u32>,
     /// The last automatic `jt-*` cleanup: (local minutes, folders, bytes).
     pub jt_cleaned: Option<(u32, usize, u64)>,
+    /// What holds the queue back (`hold::sentence`).
+    pub hold: String,
     /// The gate waiting for Allow / Later, with its requester.
     pub gate_asking: Option<(Ticket, String)>,
 }
@@ -135,6 +139,7 @@ impl Hub {
                     ram_gb: load.map(|l| l.ram_mb / 1024.0),
                     expected_secs: c.expected_secs(&r.req),
                     stalled: r.stalled,
+                    idle: r.idle,
                     phase: r.phase.clone(),
                     lane: r.lane.clone(),
                 }
@@ -183,6 +188,7 @@ impl Hub {
             config: c.config.clone(),
             script_seen: c.script_seen,
             jt_cleaned: c.jt_cleaned,
+            hold: crate::hold::sentence(&c),
             gate_asking,
         }
     }
@@ -433,6 +439,7 @@ mod tests {
             last_heartbeat: 0.0,
             below_normal: false,
             stalled: false,
+            idle: false,
             cpu_mask: 0,
             used_cores: None,
             ram_gb: 0.0,
@@ -453,6 +460,7 @@ mod tests {
             enqueued_at: 0.0,
             last_poll: 0.0,
             why: why.into(),
+            placed: false,
         }
     }
 
@@ -850,7 +858,7 @@ mod tests {
                 &drawn,
                 &[
                     "1 job running, 1 waiting",
-                    "Next: Build (wB470). Waits for free memory.",
+                    "Memory is full: 12 Claude programs use 2 GB.",
                     "I am using the PC",
                     "Pause queue",
                     "cores busy",

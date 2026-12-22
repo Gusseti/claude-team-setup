@@ -13,7 +13,8 @@
 #   td_release [exit code]   releases the ticket and stops the heartbeats
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
-# TD_PRIORITY (integer). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
+# TD_PRIORITY (integer; without it Testdeck reads its priorities.txt), TESTDECK_TEAM (who asks, for the turns of the queue; default the T3
+# thread, else the Claude session). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
 # worker count may change while it runs: testdeck-runner.js).
 
@@ -24,6 +25,26 @@ _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
 _td_post() {
   curl -s --connect-timeout 1 --max-time "$3" -H 'Content-Type: application/json' \
     -X POST --data-binary "$2" "$(_td_url)$1" 2>/dev/null
+}
+
+# _td_ask <var> <path> <json> <max seconds>: the same POST by this shell itself, body in var: a waiting job then holds no
+# curl and no subshell (measured 2026-12-22: 93 waiting jobs held 672 bash processes).
+_td_ask() {
+  local LC_ALL=C _fd _line _body="" _ok=""   # C: Content-Length counts bytes
+  printf -v "$1" '%s' ""
+  { exec {_fd}<>"/dev/tcp/127.0.0.1/${TESTDECK_PORT:-47123}"; } 2>/dev/null || return 1
+  # A broker that closes the connection must not end this script.
+  trap '' PIPE
+  printf 'POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' \
+    "$2" "${#3}" "$3" 2>/dev/null >&"$_fd"
+  trap - PIPE
+  {
+    while IFS= read -r -t "$4" -u "$_fd" _line; do [ "$_line" = $'\r' ] && { _ok=1; break; }; done
+    [ -n "$_ok" ] && IFS= read -r -d '' -t "$4" -u "$_fd" _body
+  } 2>/dev/null
+  exec {_fd}>&-
+  printf -v "$1" '%s' "$_body"
+  [ -n "$_body" ]
 }
 
 # _td_get <var> <json> <key>: sets var to a flat string or integer field of the JSON, "" when missing.
@@ -94,7 +115,7 @@ td_up() {
 }
 
 td_acquire() {
-  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb pr cmd req paths
+  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb pr="" cmd req tm tip told="" paths
   local cwd=$PWD tmp="${TMPDIR:-/tmp}" sep=/
   [ -n "${TESTDECK_DISABLE:-}" ] && return 1
   command -v curl >/dev/null 2>&1 || return 1
@@ -107,9 +128,10 @@ td_acquire() {
   fi
   # Windows pid with the builtin read: an external `cat` may be rewritten by a hook in agent shells.
   { read -r w < "/proc/$$/winpid"; } 2>/dev/null
-  case "${TD_PRIORITY:-0}" in ''|*[!0-9-]*) pr=0;; *) pr=${TD_PRIORITY:-0};; esac
+  if [[ ${TD_PRIORITY:-} =~ ^-?[0-9]{1,4}$ ]]; then pr=",\"priority\":$((TD_PRIORITY < 0 ? -(10#${TD_PRIORITY#-}) : 10#$TD_PRIORITY))"; fi
   if [ -n "${TD_COMMAND:-}" ]; then cmd=$TD_COMMAND; else _td_cmdline cmd; fi
   req=$(_td_requester)
+  _td_esc tm "${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"
   _td_esc kind "$kind"
   _td_esc cwd "$cwd"
   _td_esc cmd "$cmd"
@@ -118,7 +140,7 @@ td_acquire() {
     _td_esc lg "$tmp${sep}jt-$$-*${sep}jest.log"
     lg="\"$lg\""
   fi
-  body="{\"kind\":\"$kind\",\"cwd\":\"$cwd\",\"command\":\"$cmd\",\"requester\":\"$req\",\"priority\":$pr,\"shell_pid\":$$,\"win_pid\":${w:-null},\"log_glob\":$lg"
+  body="{\"kind\":\"$kind\",\"cwd\":\"$cwd\",\"command\":\"$cmd\",\"requester\":\"$req\",\"team\":\"$tm\"$pr,\"shell_pid\":$$,\"win_pid\":${w:-null},\"log_glob\":$lg"
   # RAM requeue (docs/PHASE2.md): TD_REQUEUE_OK=1 = this caller can rerun its command; TD_REQUEUE_OF = the ticket
   # this request replaces (it goes to the queue head).
   [ -n "${TD_REQUEUE_OK:-}" ] && body+=",\"requeue_ok\":true"
@@ -136,7 +158,7 @@ td_acquire() {
   while :; do
     # Before the first request and every re-poll, so dead dirs cannot keep a queued request waiting.
     _td_reap
-    resp=$(_td_post /acquire "$body" 30) || resp=""
+    _td_ask resp /acquire "$body" 30
     _td_get st "$resp" status
     case "$st" in
       granted)
@@ -158,6 +180,8 @@ td_acquire() {
           else echo "queue: waiting in Testdeck, position $p${eta:+, about $eta s}" >&2; fi
           seen="$p|$why"; said=$SECONDS
         fi
+        _td_get tip "$resp" tip
+        [ -n "$tip" ] && [ -z "$told" ] && { echo "queue: $tip" >&2; told=1; }
         body="{\"ticket\":${TD_TICKET:-0}}";;
       cancelled)
         TD_TICKET=""
