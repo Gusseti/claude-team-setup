@@ -7,7 +7,8 @@
   - Teams take turns, told apart by thread or session; the priority of a waiting job rises every 15 minutes. A limit of jobs per team changed nothing in the replay, so there is none.
   - `priorities.txt` in Testdeck's data folder: the Master sets which batch goes first.
   - A waiting job holds 1 or 2 processes (3 to 5 before) and starts none while it waits; a job that starts no longer wakes all the others.
-  - The Jobs page and `/status` say in plain words what holds the queue back; `room_for_team` says whether another team fits.
+  - Smaller jobs that fit pass the first job while it waits for memory, for five minutes from when it stands first. The two minutes counted from when it lined up, so in a long queue nothing passed. Replay of 862 jobs, before and after: median wait 1,136 and 349 s, 90 % under 2,964 and 2,546 s, longest 3,939 and 4,595 s.
+  - The Jobs page and `/status` say in plain words what holds the queue back; `room_for_team` says whether another team fits: not while 10 jobs wait or the processor is full.
 - **The installer replaces a script that a waiting run holds open, 2026-12-22.** `jt.sh` and `check-receipt.sh` stayed old for an hour, because node cannot rename over an open file on Windows; `mv` can.
 - **One ledger, 2026-12-22.** The rules named no path, so batches wrote their login claims to a second file the Master does not read. `ui.md` and `batch.md` name the path now.
 - **Quick jobs do not wait behind a big one, 2026-12-22.** 1,256 of 2,102 jobs in a day took at most 30 s, and 22 jobs waited behind one test run that waited for memory. A quick job (30 s and 1 GB, or one or two test files) now passes a job that waits, three at a time.

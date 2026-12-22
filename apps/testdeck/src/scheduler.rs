@@ -50,9 +50,10 @@ const WORKERS_PER_CORE: f32 = 1.5;
 /// and a build or another job that has no use for many cores get at most this many. A jest run has no cap but the
 /// setting, its files, the free cores and the free RAM.
 const OTHER_WORKER_CAP: u32 = 8;
-/// A job that does not fit lets a smaller one behind it start, but only while it has waited less than this long: a
-/// first job is never starved. The same time as `STARVATION_SECS`, where the first job gets its grant.
-pub const BACKFILL_SECS: Secs = 120.0;
+/// A first job that does not fit lets a smaller one behind it start, but only this long, counted from when it was first
+/// in line and did not fit (not from when it lined up: in a long queue every job has waited longer, and nothing would
+/// pass). Replayed 2026-12-22: 120 s had a median wait of 563 s, 300 s 349 s, and 600 s made the longest wait 800 s longer.
+pub const BACKFILL_SECS: Secs = 300.0;
 
 /// After that only quick jobs still pass (`Request::quick`), this many at a time, so the big one is not held for long.
 const QUICK_AT_ONCE: usize = 3;
@@ -172,6 +173,8 @@ pub struct Queued {
     pub why: String,
     /// Moved by hand, or stopped for low RAM and back at the head: it keeps its place, whoever's turn it is.
     pub placed: bool,
+    /// Since when it is first in line and does not fit: from here `BACKFILL_SECS` count.
+    pub blocked_since: Option<Secs>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -462,6 +465,7 @@ impl Scheduler {
             last_poll: now,
             why: String::new(),
             placed: false,
+            blocked_since: None,
         };
         if q.req.requeue_of.is_some() {
             self.queue.insert(0, Queued { placed: true, ..q });
@@ -738,7 +742,7 @@ impl Scheduler {
 
     /// Grants from the head of the queue while the next job fits; returns (ticket, workers) per grant and leaves
     /// every job still queued with the reason it waits. A job that does not fit lets a smaller one behind it start
-    /// while it has waited less than `BACKFILL_SECS`; after that only quick jobs pass it, and a gate is never passed.
+    /// for `BACKFILL_SECS`; after that only quick jobs pass it, and a gate is never passed.
     pub fn admit(&mut self, cfg: &Config, env: &Env) -> Vec<(Ticket, u32)> {
         let mut grants = Vec::new();
         self.arrange(cfg.gate_first, env.now);
@@ -767,12 +771,14 @@ impl Scheduler {
                 Ok(workers) => workers,
                 Err(why) => {
                     let gate = q.req.kind == Kind::Gate;
-                    // A job that waited long enough keeps the queue in order behind it, except for quick jobs.
-                    quick_only |= !q.req.quick && env.now - q.enqueued_at >= BACKFILL_SECS;
-                    if quick_only && blocked.is_none() {
-                        self.held = Some(q.ticket);
+                    let ticket = q.ticket;
+                    // The first job that does not fit keeps its place, and after its time the order behind it too.
+                    if blocked.is_none() && !q.req.quick {
+                        self.held = Some(ticket);
+                        let since = *self.queue[i].blocked_since.get_or_insert(env.now);
+                        quick_only = env.now - since >= BACKFILL_SECS;
                     }
-                    blocked.get_or_insert((q.ticket, why));
+                    blocked.get_or_insert((ticket, why));
                     if gate {
                         break;
                     }
@@ -1631,9 +1637,9 @@ mod tests {
         }
     }
 
-    /// E5c: a job that does not fit does not hold a smaller one behind it that does, for at most 120 seconds.
+    /// E5c: a job that does not fit does not hold a smaller one behind it that does, for at most `BACKFILL_SECS`.
     #[test]
-    fn e5c_a_small_job_passes_a_big_one_that_does_not_fit_for_two_minutes_only() {
+    fn e5c_a_small_job_passes_a_big_one_that_does_not_fit_for_five_minutes_only() {
         // A job of ours runs, so the RAM it holds comes free again and the big one has something to wait for.
         let mut s = queued(&[Kind::Tsc]);
         s.admit(&modern(), &env(900.0, 0.0, 100.0));
@@ -1646,11 +1652,11 @@ mod tests {
         assert_eq!(s.queue.len(), 1, "the big one still waits, first in line");
         assert_eq!(s.queue[0].req.kind, Kind::Build);
         assert!(s.queue[0].why.contains("memory"), "{}", s.queue[0].why);
-        // Another small one fits as well. Until the big one has waited 120 s it may pass; after that nothing does.
+        // Another small one fits as well. Until the big one stood first for 300 s it may pass; after that nothing does.
         s.enqueue(small_job(), 1010.0, true);
-        assert!(s.admit(&modern(), &env(1119.0, 0.0, 4.5)).len() == 1);
-        s.enqueue(small_job(), 1119.0, true);
-        assert!(s.admit(&modern(), &env(1120.0, 0.0, 6.0)).is_empty());
+        assert!(s.admit(&modern(), &env(1309.0, 0.0, 4.5)).len() == 1);
+        s.enqueue(small_job(), 1309.0, true);
+        assert!(s.admit(&modern(), &env(1310.0, 0.0, 5.9)).is_empty());
         assert_eq!(
             s.queue.len(),
             2,
@@ -1659,7 +1665,45 @@ mod tests {
         assert_eq!(s.queue[0].req.kind, Kind::Build);
     }
 
-    /// A big job that waited its two minutes is still passed by quick ones, three at a time, and by nothing else.
+    /// The live queue of 2026-12-22: a run of 12 workers waits for memory (needs 4.8 GB, 4.3 GB is free), every job lined
+    /// up long ago, and behind it stand database runs and lint runs that fit. They pass it for five minutes, then it is
+    /// the next one that starts, whatever came in between.
+    #[test]
+    fn small_jobs_pass_a_first_job_that_waits_for_memory_in_an_old_queue_and_it_starts_after_its_five_minutes(
+    ) {
+        let cfg = owner();
+        let mut s = Scheduler::new();
+        let lint = || Request {
+            ram_gb: Some(0.3),
+            ..req(Kind::Lint)
+        };
+        s.enqueue(elastic(111), 0.0, true);
+        assert_eq!(s.admit(&cfg, &env(0.0, 0.0, 9.1)).len(), 1);
+        let big = s.enqueue(elastic(111), 1.0, true);
+        for _ in 0..3 {
+            s.enqueue(small_job(), 2.0, true);
+        }
+        s.enqueue(lint(), 2.0, true);
+        // 9.1 GB is free and the young run has 4.8 GB of it promised: 4.3 GB. They waited 20 minutes already.
+        s.running[0].granted_at = 1200.0;
+        let passed = s.admit(&cfg, &env(1200.0, 0.0, 9.1));
+        assert_eq!(passed.len(), 4, "all the small ones start: {passed:?}");
+        assert_eq!(s.queue[0].ticket, big);
+        assert!(
+            s.queue[0].why.contains("needs 4.8 GB"),
+            "{}",
+            s.queue[0].why
+        );
+        // Small ones keep coming; at 1,500 s its time is over and only it may start.
+        s.enqueue(lint(), 1499.0, true);
+        assert_eq!(s.admit(&cfg, &env(1499.0, 0.0, 4.3)).len(), 1);
+        s.enqueue(lint(), 1500.0, true);
+        assert!(s.admit(&cfg, &env(1500.0, 0.0, 4.3)).is_empty());
+        let next = s.admit(&cfg, &env(1570.0, 0.0, 4.9));
+        assert_eq!(next[0].0, big, "the memory that came free is for the first");
+    }
+
+    /// A big job that had its five minutes is still passed by quick ones, three at a time, and by nothing else.
     #[test]
     fn quick_jobs_pass_a_big_one_that_waits_three_at_a_time() {
         let quick = || Request {
@@ -1673,7 +1717,8 @@ mod tests {
         for _ in 0..4 {
             s.enqueue(quick(), 1000.0, true);
         }
-        let granted = s.admit(&modern(), &env(1130.0, 0.0, 5.9));
+        s.queue[0].blocked_since = Some(1000.0);
+        let granted = s.admit(&modern(), &env(1300.0, 0.0, 5.9));
         assert_eq!(granted.len(), 3, "three quick ones start");
         assert!(s.running[1..].iter().all(|r| r.req.quick));
         let left: Vec<bool> = s.queue.iter().map(|q| q.req.quick).collect();
@@ -1886,7 +1931,7 @@ mod tests {
     }
 
     #[test]
-    fn e3_without_the_ram_of_its_floor_a_run_waits_and_a_small_job_passes_for_two_minutes() {
+    fn e3_without_the_ram_of_its_floor_a_run_waits_and_a_small_job_passes_for_five_minutes() {
         let cfg = owner();
         let mut s = Scheduler::new();
         s.enqueue(elastic(111), 1000.0, true);
@@ -1902,10 +1947,10 @@ mod tests {
             "Waits for memory: needs 4.8 GB, 3.2 GB is free."
         );
         s.enqueue(small_job(), 1100.0, true);
-        assert_eq!(s.admit(&cfg, &env(1119.0, 0.0, 3.2)).len(), 1);
-        s.enqueue(small_job(), 1119.0, true);
-        assert!(s.admit(&cfg, &env(1120.0, 0.0, 3.2)).is_empty());
-        assert_eq!(s.queue.len(), 2, "nothing passes it after two minutes");
+        assert_eq!(s.admit(&cfg, &env(1300.0, 0.0, 3.2)).len(), 1);
+        s.enqueue(small_job(), 1300.0, true);
+        assert!(s.admit(&cfg, &env(1301.0, 0.0, 3.2)).is_empty());
+        assert_eq!(s.queue.len(), 2, "nothing passes it after five minutes");
     }
 
     #[test]
@@ -2231,22 +2276,23 @@ mod tests {
             ..script("a")
         };
         let big = s.enqueue(big, 1001.0, true);
-        // Nobody else waits, so it is the head after two minutes, although it is the second turn of its team.
+        // Nobody else waits, so it is the head, although it is the second turn of its team.
         s.admit(&modern(), &env(1130.0, 0.0, 5.0));
+        // Its five minutes at the head are over.
         for i in 0..4 {
             let team = format!("new{i}");
-            s.enqueue(script(&team), 1131.0, true);
+            s.enqueue(script(&team), 1430.0, true);
         }
-        assert!(s.admit(&modern(), &env(1131.0, 0.0, 5.0)).is_empty());
+        assert!(s.admit(&modern(), &env(1430.0, 0.0, 5.0)).is_empty());
         assert_eq!(s.queue[0].ticket, big);
         // A higher priority still goes first.
         let high = Request {
             priority: 5,
             ..script("c")
         };
-        let high = s.enqueue(high, 1132.0, true);
-        assert_eq!(s.admit(&modern(), &env(1132.0, 0.0, 5.0))[0].0, high);
-        let grants = s.admit(&modern(), &env(1200.0, 0.0, 9.5));
+        let high = s.enqueue(high, 1431.0, true);
+        assert_eq!(s.admit(&modern(), &env(1431.0, 0.0, 5.0))[0].0, high);
+        let grants = s.admit(&modern(), &env(1500.0, 0.0, 9.5));
         assert_eq!(grants[0].0, big);
     }
 

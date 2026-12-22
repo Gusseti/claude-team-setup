@@ -140,7 +140,7 @@ fn main() -> anyhow::Result<()> {
     let start = jobs.first().map_or(0.0, |j| j.came);
     let (mut next, mut done, mut now) = (0, 0, start);
     let mut mine: HashMap<Ticket, usize> = HashMap::new();
-    let mut waits: Vec<(f64, Kind)> = Vec::new();
+    let mut waits: Vec<(f64, Kind, u32)> = Vec::new();
     let mut teams: HashMap<String, Vec<f64>> = HashMap::new();
     // Seconds with a waiting job, the idle cores and the running jobs in them, and seconds short of memory.
     let (mut queued, mut idle, mut running, mut short) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
@@ -190,7 +190,7 @@ fn main() -> anyhow::Result<()> {
         let config = c.config.clone();
         for (t, _) in c.sched.admit(&config, &env) {
             let j = &jobs[mine[&t]];
-            waits.push((now - j.came, j.req.kind));
+            waits.push((now - j.came, j.req.kind, j.req.suites.unwrap_or(0)));
             let who = testdeck::naming::team("", &j.req.requester, &j.req.cwd, &j.req.command);
             teams.entry(who).or_default().push(now - j.came);
         }
@@ -203,8 +203,12 @@ fn main() -> anyhow::Result<()> {
         now += 1.0;
     }
     let _ = std::fs::remove_dir_all(slots);
-    let show = |name: &str, kinds: &dyn Fn(Kind) -> bool| {
-        let mut w: Vec<f64> = waits.iter().filter(|w| kinds(w.1)).map(|w| w.0).collect();
+    let show = |name: &str, kinds: &dyn Fn(Kind, u32) -> bool| {
+        let mut w: Vec<f64> = waits
+            .iter()
+            .filter(|w| kinds(w.1, w.2))
+            .map(|w| w.0)
+            .collect();
         w.sort_by(f64::total_cmp);
         println!(
             "{name:12} {:4} jobs, wait median {:5.0} s, p90 {:5.0} s, longest {:5.0} s",
@@ -214,9 +218,10 @@ fn main() -> anyhow::Result<()> {
             at(&w, 1.0)
         );
     };
-    show("all", &|_| true);
-    show("test runs", &|k| k == Kind::Jest);
-    show("the others", &|k| k != Kind::Jest);
+    show("all", &|_, _| true);
+    show("test runs", &|k, _| k == Kind::Jest);
+    show("12+ files", &|k, files| k == Kind::Jest && files >= 12);
+    show("the others", &|k, _| k != Kind::Jest);
     let mut medians: Vec<f64> = teams
         .into_values()
         .map(|mut w| {
