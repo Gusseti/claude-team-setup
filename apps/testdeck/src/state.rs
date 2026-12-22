@@ -1351,7 +1351,7 @@ impl AppState {
             c.load.ram_free_gb
         );
         let capacity = c.capacity(now);
-        let room = crate::hold::room(&c.load);
+        let room = crate::hold::room(&c);
         json!({
             // What holds the queue back, in one or two plain sentences, and whether another agent team fits on the PC.
             "hold": crate::hold::sentence(&c),

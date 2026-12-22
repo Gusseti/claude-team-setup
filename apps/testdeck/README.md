@@ -129,8 +129,9 @@ two readings, so the programs it starts and ends in between count in the job, no
 
 - `hold`: what holds the queue back and who causes it, in plain words ("Memory is full: 24 Claude programs use 8 GB. B1090
   has 19 waiting jobs."); empty when nothing waits. The Jobs page shows the same sentence.
-- `room_for_team`: whether the PC has room for another agent team, `room_why` why not. No room: under 3 GB of free memory on
-  average over 5 minutes, or under 6 GB left of what Windows can promise to programs (RAM and page file).
+- `room_for_team`: whether the PC has room for another agent team, `room_why` why not. No room: 10 or more
+  jobs wait, or over the last 5 minutes the processor was at the limit for new jobs (85 %) or under 3 GB of memory was free,
+  or under 6 GB is left of what Windows can promise to programs (RAM and page file).
 
 A waiting job costs one process (`heavy.sh`) or two (`jt.sh`): the shell itself asks and waits, without `curl` or `tee`.
 

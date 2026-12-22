@@ -3,7 +3,7 @@
 use crate::guard::IDLE_SECS;
 use crate::others::Part;
 use crate::scheduler::{Kind, Secs};
-use crate::state::{Core, Load};
+use crate::state::Core;
 
 /// Memory another agent team needs: its own programs (about 1 GB, measured 2026-12-22) and one job. Free RAM is the
 /// average of `ROOM_SECS`, since it jumps with every job.
@@ -13,18 +13,32 @@ const TEAM_COMMIT_GB: f32 = 6.0;
 const ROOM_SECS: Secs = 300.0;
 /// Less than this left of the memory Windows can promise is close to the limit.
 const COMMIT_TIGHT_GB: f32 = 6.0;
+/// So many waiting jobs are enough work for the PC: another team would only make the queue longer.
+const LONG_QUEUE: usize = 10;
 /// A team fills the queue with at least this many waiting jobs, and at least a third of all.
 const MANY: usize = 5;
 
 /// Err says why there is no room.
-pub fn room(load: &Load) -> Result<(), String> {
+pub fn room(c: &Core) -> Result<(), String> {
+    let load = &c.load;
+    let waiting = c.sched.queue.len();
+    if waiting >= LONG_QUEUE {
+        return Err(format!(
+            "{waiting} jobs wait already; another team fits when fewer than {LONG_QUEUE} wait."
+        ));
+    }
     let now = load.history.back().map_or(0.0, |p| p.t);
     let late = load.history.iter().rev();
-    let free: Vec<f32> = late
-        .take_while(|p| now - p.t <= ROOM_SECS)
-        .map(|p| p.ram_free_gb)
-        .collect();
-    let free = free.iter().sum::<f32>() / free.len().max(1) as f32;
+    let late: Vec<_> = late.take_while(|p| now - p.t <= ROOM_SECS).collect();
+    let n = late.len().max(1) as f32;
+    let cpu = late.iter().map(|p| p.cpu).sum::<f32>() / n;
+    if cpu >= c.config.cpu_threshold {
+        return Err(format!(
+            "The processor was {cpu:.0} % busy in the last 5 minutes; another team fits below {:.0} %.",
+            c.config.cpu_threshold
+        ));
+    }
+    let free = late.iter().map(|p| p.ram_free_gb).sum::<f32>() / n;
     if free < TEAM_RAM_GB {
         return Err(format!(
             "Only {free:.1} GB of memory was free in the last 5 minutes; another team needs {TEAM_RAM_GB:.0}."
@@ -223,28 +237,34 @@ mod tests {
     }
 
     #[test]
-    fn room_for_a_team_needs_free_ram_over_five_minutes_and_memory_windows_can_still_give() {
-        let mut load = Load {
-            commit_gb: 40.0,
-            commit_limit_gb: 60.0,
-            ..Load::default()
-        };
-        let at = |load: &mut Load, t: f64, ram_free_gb| {
-            load.push(LoadPoint {
+    fn room_for_a_team_needs_a_short_queue_a_free_processor_and_memory() {
+        let s = state();
+        let at = |t: f64, cpu, ram_free_gb| {
+            let mut c = s.lock();
+            c.load.push(LoadPoint {
                 t,
-                cpu: 0.0,
+                cpu,
                 ram_free_gb,
             })
         };
-        // Long ago it was full; the last five minutes have 4 GB on average.
-        at(&mut load, 0.0, 0.1);
-        at(&mut load, 1000.0, 1.0);
-        at(&mut load, 1100.0, 7.0);
-        assert_eq!(room(&load), Ok(()));
-        load.commit_gb = 55.0;
-        assert!(room(&load).unwrap_err().contains("5 GB left of the 60 GB"));
-        load.commit_gb = 40.0;
-        at(&mut load, 1200.0, 0.5);
-        assert!(room(&load).unwrap_err().starts_with("Only 2.8 GB"));
+        let no = || room(&s.lock()).unwrap_err();
+        (s.lock().load.commit_gb, s.lock().load.commit_limit_gb) = (40.0, 60.0);
+        // Long ago it was full; the last five minutes have 4 GB and half the processor on average.
+        at(0.0, 100.0, 0.1);
+        at(1000.0, 90.0, 1.0);
+        at(1100.0, 10.0, 7.0);
+        wait(&s, "b1", 9, "");
+        assert_eq!(room(&s.lock()), Ok(()));
+        s.lock().load.commit_gb = 55.0;
+        assert!(no().contains("5 GB left of the 60 GB"));
+        s.lock().load.commit_gb = 40.0;
+        at(1200.0, 10.0, 0.5);
+        assert!(no().starts_with("Only 2.8 GB"));
+        for t in 1501..1510 {
+            at(t as f64, 97.0, 9.0);
+        }
+        assert!(no().starts_with("The processor was 97 % busy"), "{}", no());
+        wait(&s, "b2", 1, "");
+        assert!(no().starts_with("10 jobs wait already"), "{}", no());
     }
 }
