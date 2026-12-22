@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Shorter and clearer rules, owner 2026-12-22.** The rule files went from about 30,800 to 25,300 words. Long paragraphs are lists now, the history behind a rule is in git, and `(owner)` marks a rule only the owner changes. A second agent compared old and new and every rule it missed is back.
+  - **The full check runs at the same time as the review** (it ran after it), and the reds of both go into one fix round.
+  - The Master keeps six batches open (the text said four). Dead rules are out: the second reviewer, the fallback to other providers, sweep batches and the full gate after a number of PRs.
+  - **Agents write short, plain, whole sentences**; "caveman style" is gone.
+  - **Builders in a normal batch run at medium effort**, like their thread. Schema work and every other batch stay at high.
+  - **No step limit for helpers**: a helper stops and reports when it is stuck.
+  - Compaction at 500,000 tokens (was 400,000). The redo log of the test databases is 1 GB (was 256 MB).
 - **Opus 5.6 and Sonnet 5.6, owner 2026-12-21**: the rules name `claude-opus-5-6` and `claude-sonnet-5-6` instead of the 5.5 models, at the same price; Haiku stays at 5.5. The short names `opus` and `sonnet` in an `Agent` call mean 5.6 only from Claude Code 2.1.354, so every machine runs `claude update` first.
 - **Test runs use the whole PC and share it while they run, owner 2026-12-19** ("utilize 100% of pc and dynamicly load balance"). Jest keeps the worker count it starts with, so 562 runs in one day stayed on 2 workers, often with 15 cores free. The new `core/gate/testdeck-runner.js` asks Testdeck (`POST /workers`) how many workers it may use now; Testdeck hands out free cores and takes some back for a job that waits (`Scheduler::rebalance`). `JT_BIG_WORKERS` and `JT_MIN_WORKERS` are gone: nothing needs them.
   - `testdeck-sequencer.js` starts the longest files first, also in a new worktree, so one long file no longer runs alone at the end.

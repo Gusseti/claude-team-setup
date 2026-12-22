@@ -24,4 +24,4 @@ The test database helper and any harness rule of this project.
 
 ## Reviews
 
-The second reviewer, the tenant key, the writes that count as CRITICAL, the hosting config files.
+The tenant key, the writes that count as CRITICAL, the hosting config files.

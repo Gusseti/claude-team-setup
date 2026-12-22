@@ -141,12 +141,12 @@ Examples: `config/team-setup.env.example` (machine) and `project-template/.claud
 
 ## Generic rules plus a project overlay
 
-The rule files in `core/` hold only what is true for any project. What names one project's stack, tools or decisions (the second reviewer, the ORM and test commands, the hosting CLI, protected folders, project-specific lessons) lives in the project, in three optional files the project checks in:
+The rule files in `core/` hold only what is true for any project. What names one project's stack, tools or decisions (the critical areas, the ORM and test commands, the hosting CLI, protected folders, project-specific lessons) lives in the project, in three optional files the project checks in:
 
 | File in the project | Read by | Holds |
 |---|---|---|
-| `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the second reviewer, merge and check commands, brief additions, stack lessons |
-| `.claude/team/agents.md` | every agent: the section `## All agents` and the section of its own role | project tools, commands an agent must never run, tenant key, harness helpers |
+| `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the critical areas, merge and check commands, brief additions, stack lessons |
+| `.claude/team/agents.md` | every subagent: the section `## All agents` and the sections that fit its job | project tools, commands an agent must never run, tenant key, harness helpers |
 
 The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the claim label (`TEAM_CLAIM_LABEL`)") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
 

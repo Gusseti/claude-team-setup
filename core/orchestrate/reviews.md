@@ -1,11 +1,28 @@
-# Orchestrate: Reviews: verdicts, late commits and small problems
+# Orchestrate: verdicts, late commits, small problems
 
-Read this file at the step the pointer in `~/.claude/commands/orchestrate.md` names.
+Read this file before you ask for the review.
 
-- **Verdicts on the PR and late commits (owner rule 2026-11-24, learn S19, B264, B304, B312):** each reviewer's verdict is its own PR comment, posted when that review ends (reviewer, verdict, head SHA, blocking items), your ruling a separate one; a PR without them is not reviewed. A commit after the last verdict gets a delta verdict from the Opus reviewer before the merge, except a commit that changes only comments, docs, release notes or test files and passes its check: it gets the comment `No-review (head <sha>): text-only` or `No-review (head <sha>): test-only` instead (owner 2026-11-27); a clean merge of `origin/<base>` with a passing check needs none, and the merge guard refuses a head with own changes after the reviewed one (owner 2026-11-25). A second reviewer that cannot run: write `Reviewer gap (head <sha>): <name> could not run: <error>` on the PR and merge on the Opus verdict; skip a reviewer that `master-status.md` marks `REVIEWER OUT` (owner 2026-11-25). An Opus reviewer whose last verdict is REQUEST CHANGES on an older head and that cannot run on the final head holds the merge: the PR stays open until it gives a verdict on the final head, or the owner decides; a `Ruling` comment does not replace that verdict (owner 2026-11-25, learn B349).
+## Verdicts on the PR
 
-- **Small problems (owner 2026-12-19: no list any more).** Before the PR's review the batch fixes the small problems in the files its PR already changes, when the fix is small (about 30 lines) and safe: one pass, one commit. The review's small fixes go into the one fix round with the blocking ones. Everything else is dropped: not written down, not counted, not posted on an issue. A suggested fix is a hint: check its path and premise against the code first, and fix only the part the code supports (learn B284, B285). A review point that offers two fixes takes the smaller, text before code (learn B306). A text-only fix in a file the PR touches is made before the merge, with the waiver comment the merge guard asks for (learn R249). Never start a new review round for a small point (owner 2026-11-25).
+- The reviewer's verdict is its own PR comment, posted when the review ends (reviewer, verdict, head SHA, blocking items); your ruling is a separate one. A PR without a verdict or a waiver is not reviewed.
+- A commit after the verdict gets a delta verdict from an Opus reviewer before the merge. Exceptions: a commit that changes only comments, docs or release notes, or only test files, and passes its check, gets `No-review (head <sha>): text-only` or `No-review (head <sha>): test-only`; a clean merge of `origin/<base>` with a passing check needs nothing. The merge guard refuses a head with own changes after the reviewed one.
+- A reviewer whose last verdict is REQUEST CHANGES on an older head and that cannot run on the final head holds the merge: the PR stays open until a verdict on the final head exists, or the owner decides. A `Ruling` comment does not replace that verdict.
 
-- **A missing test on a critical path (owner 2026-12-12).** When a reviewer lists a `Missing tests` item on a critical path (the critical areas of `~/.claude/orchestrate/review.md`), the orchestrator runs that mutation before the merge, in the PR's worktree with no uncommitted tracked change: it makes the change the item describes with `Edit`, runs the named suites once through the test queue with `TESTDECK_NO_CACHE=1` (`jt.sh`; a cached green proves nothing, and the mutation run is the reason the PR body names), and takes the change back with the reverse `Edit`, never with `git checkout`, `restore` or `stash` (`build.md`, Worktrees); `git diff --quiet` must pass before anything else runs. A run that stays green means the test is missing and it is written in this PR. Critical paths only; elsewhere the item follows the fix loop.
+## Small problems (owner): no list
 
-- **What is passed on.** A batch never files an issue for a leftover. Its report names only: work that must close before an OFF switch is turned on (one line per switch), a staging red, an owner step, an expected result that is not met, and at most 3 `BUG:` lines in the format of the house rules ("Small problems"). The Master files an issue for a `BUG:` line that holds on `origin/<integration branch>`, or drops it.
+- Before the review the batch fixes the small problems in the files its PR already changes, when the fix is small (about 30 lines) and safe: one pass, one commit. The review's small fixes go into the one fix round. Everything else is dropped: not written down, not counted, not posted on an issue.
+- A suggested fix is a hint: check its path and premise against the code first, and fix only the part the code supports. A point that offers two fixes takes the smaller, text before code. A text-only fix in a file the PR touches is made before the merge, with its waiver comment. Never start a new review round for a small point.
+
+## A missing test on a critical path (owner)
+
+When the reviewer lists a `Missing tests` item on a critical path, run that mutation before the merge, in the PR's worktree with no uncommitted tracked change:
+
+1. Make the change the item describes with `Edit`.
+2. Run the named suites once through `jt.sh` with `TESTDECK_NO_CACHE=1` (a cached green proves nothing; the mutation run is the reason the PR body names).
+3. Take the change back with the reverse `Edit`, never with `git checkout`, `restore` or `stash`. `git diff --quiet` must pass before anything else runs.
+
+A run that stays green means the test is missing, and it is written in this PR. Elsewhere the item follows the fix round.
+
+## What is passed on
+
+A batch never files an issue for a leftover. Its report names only: work that must close before an OFF switch is turned on (one line per switch), a staging red, an owner step, an expected result that is not met, and at most 3 `BUG:` lines in the format of the house rules ("Small problems"). The Master files an issue for a `BUG:` line that holds on `origin/<integration branch>`, or drops it.

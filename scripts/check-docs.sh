@@ -49,8 +49,6 @@ has 'CRITICAL (review deeply' core/orchestrate/review.md "the list of critical a
   || fail "an instruction of the retired learn step is back (grep the words of this line in core/, config/, project-template/, settings/)"
 ! grep -rqE 'NITS:|TEAM_NITS_ISSUE|TEAM_PARKED_ISSUE|nits-lint|nit-triage' core config project-template settings \
   || fail "the list of small problems is back (owner 2026-12-19: there is none)"
-has '(learn B' core/commands/orchestrate.md "the learned rules keep their tags"
-has '(learn R' core/rules/CLAUDE.md "the learned rules keep their tags"
 ! grep -rqiE 'setup thread|weekly review|learn row|weekly question|learn-weekly' core/commands core/orchestrate core/skills core/rules project-template \
   || fail "an instruction file names the setup thread, the weekly review or a learn row (prompt audit 2, NM1)"
 for f in reviews lanes ui tracker git-pr build check finish developer; do
@@ -63,8 +61,9 @@ for f in builder-rules archify; do
 done
 has 'timeout 270' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 hasnot 'at most 600000' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
-has '(13) fixtures' core/rules/builder-self-check.md "the self-check list lives in builder-self-check.md"
-hasnot '(13) fixtures' core/commands/orchestrate.md "orchestrate.md no longer holds the self-check list"
+for n in 1 2 4 13 25; do has "^$n\\. \\*\\*" core/rules/builder-self-check.md "the self-check list keeps its numbers: project overlays name items by number"; done
+! grep -rnE '\(learn [A-Z]*[0-9]|\(owner [0-9]' core/commands core/orchestrate core/rules/builder-self-check.md core/skills/master-dispatch/SKILL.md core/skills/master-dispatch/briefs.md core/skills/master-dispatch/ticks.md \
+  || fail "a rule text carries its history again (owner 2026-12-22: write '(owner)', the date and the story are in git)"
 for d in plugins/*/ vendor/skills/*/ vendor/playbooks/*/; do
   [ -d "$d" ] || continue
   grep -qF "\`${d%/}/\`" THIRD-PARTY-NOTICES.md || fail "THIRD-PARTY-NOTICES.md has no row for ${d%/}"

@@ -4,11 +4,11 @@ Read by `/orchestrate` and by the `master-dispatch` skill. These rules add to th
 
 ## Names behind the generic words
 
-One line each: the test runner, the type check, the build, the linter, the ORM, and the folders the generic rules leave open (areas a sweep must not touch, where codemods live).
+One line each: the test runner, the type check, the build, the linter, the ORM, and the folders the generic rules leave open (areas a broad clean-up must not touch, where codemods live).
 
 ## Reviews
 
-A second reviewer (name, model, how to tell whether it has quota), when the project uses one, and any review rule that sets a value for this project (for example which kinds of PR get which reviewer).
+Any review rule that sets a value for this project: the critical areas that get a review by another agent, and what the reviewer must look at there.
 
 ## Builder self-check and lanes
 
@@ -20,7 +20,7 @@ Merge rules for migrations and schema changes, the exact build and test commands
 
 ## Master dispatch additions
 
-Lines the Master adds to a batch brief, status-file entries specific to this stack, the staging health command, report types beyond the generic ones, and learn rules that name this project's tools.
+Lines the Master adds to a batch brief, status-file entries specific to this stack, the staging health command, and report types beyond the generic ones.
 
 ## Project lessons (stack-specific)
 

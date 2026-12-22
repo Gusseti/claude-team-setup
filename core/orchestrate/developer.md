@@ -1,6 +1,6 @@
 # Orchestrate: working as a developer on somebody else's project
 
-Read this when the machine file `~/.claude/gate/team-setup.env` does not say `TEAM_ROLE="owner"`. One person owns the project: they choose the work, approve risky changes and release. Everything else in `orchestrate.md` stays the same, except for the lines here (owner 2026-12-16).
+Read this when the machine file `~/.claude/gate/team-setup.env` does not say `TEAM_ROLE="owner"`. One person owns the project: they choose the work, approve risky changes and release. Everything else in `orchestrate.md` stays the same, except for the lines here (owner).
 
 - **Your work is what is assigned to you.** Your login is `gh api user -q .login`; your list is `gh issue list --assignee @me --state open`. Never start an issue that is assigned to somebody else or to nobody: ask the owner to assign it. A problem you find on the way becomes a new issue without an assignee, not extra work in your pull request.
 - **Claim** with your own label, `TEAM_CLAIM_LABEL_OWN` in the machine file, and the comment `Claimed: branch <name>`. An issue that carries another claim label, another assignee or an open PR is taken.

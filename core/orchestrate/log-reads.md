@@ -1,6 +1,6 @@
 # Reading Railway and Sentry
 
-Read this before you look at logs, metrics, deployments or errors. Long output is for a cheap agent: start a plain agent with `model: "haiku"`, this file's path, one question, the service or environment and the time window; it returns at most 20 lines. A short look you do yourself. (Until 2026-12-19 these were the agents `railway` and `sentry`.)
+Read this before you look at logs, metrics, deployments or errors. Long output is for a cheap agent: start a plain agent with `model: "haiku"`, this file's path, one question, the service or environment and the time window; it returns at most 20 lines. A short look you do yourself.
 
 ## Railway
 
