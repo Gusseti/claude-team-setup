@@ -10,20 +10,20 @@ secs=270; text='[exited with code'; quiet=""
 while getopts s:t:q o; do case $o in s) secs=$OPTARG ;; t) text=$OPTARG ;; q) quiet=1 ;; *) exit 2 ;; esac; done
 shift $((OPTIND - 1))
 [ $# -gt 0 ] && [[ $secs =~ ^[0-9]+$ ]] || { echo "usage: await.sh [-s seconds] [-t text] [-q] <output file> ..." >&2; exit 2; }
+# One look: is the text there. The file is read through $fd, so afterwards only what is written later is new to _grew.
+_look() { [ -n "$fd" ] && exec {fd}<&-; fd=""; [ -r "$f" ] && exec {fd}<"$f" && grep -qF -- "$text" <&"$fd"; }
+_grew() { local LC_ALL=C new="" some=""; while [ $SECONDS -lt "$secs" ] && IFS= read -r -N 65536 -u "$fd" new; do some=1; done; [ -n "$some$new" ]; }
 rc=0
 for f in "$@"; do
-  fd=""; part=""; found=""
-  while :; do
-    [ -z "$fd" ] && [ -r "$f" ] && exec {fd}<"$f"
-    if [ -n "$fd" ]; then
-      # Each line is read once; the last one can still grow.
-      while IFS= read -r -u "$fd" line; do case "$part$line" in *"$text"*) found=1 ;; esac; part=""; done
-      part+=$line
-      case "$part" in *"$text"*) found=1 ;; esac
-    fi
-    [ -n "$found" ] && break
-    [ $SECONDS -ge "$secs" ] && { rc=124; break; }
-    team_nap 2
+  fd=""; n=0
+  until _look; do
+    # Looks again when the file grew, and every 20 seconds: a file that was cut or replaced does not grow.
+    while :; do
+      [ $SECONDS -ge "$secs" ] && { rc=124; break 2; }
+      team_nap 2; n=$((n + 1))
+      if [ -n "$fd" ]; then _grew && break; elif [ -r "$f" ]; then break; fi
+      [ $((n % 10)) = 0 ] && break
+    done
   done
   [ -n "$fd" ] && exec {fd}<&-
   [ -n "$quiet" ] || [ ! -r "$f" ] || tail -n 30 "$f"

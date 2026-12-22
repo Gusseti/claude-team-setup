@@ -59,6 +59,7 @@ _slot_ram_wait() {
     [ "$free" -ge $(( min * 1024 )) ] && return 0
     [ -z "$said" ] && { echo "queue: waiting for RAM ($free MB free; a second heavy job starts at $min GB free, TEAM_HEAVY_MIN_FREE_GB)" >&2; said=1; }
     sleep 5
+    _slot_td && return 1
   done
 }
 
@@ -101,7 +102,8 @@ slot_take() {
     exit 4
   fi
   if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
-  _slot_ram_wait
+  # Not 0: Testdeck answered during that wait and granted the run.
+  _slot_ram_wait || { export JT_SLOT_HELD=1; return 0; }
   local said="" i d
   MYSLOT=""
   while :; do

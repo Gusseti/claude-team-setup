@@ -19,6 +19,7 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
   out=$(bash install.sh --apply 2>&1); printf '%s\n' "$out" | grep -E "summary|refus|held|FAIL|error" | cut -c1-200
   case "$out" in *"install: refused"*) sleep 3 ;; *) break ;; esac
 done
+case "$out" in *"install: refused"*) post resume; echo "the scripts were not installed, so the app stays the old one too; resumed"; exit 1 ;; esac
 cp -p "$D/testdeck.exe" "$D/testdeck.exe.before-swap"; cp -p "$D/history.db" "$D/history.db.before-swap"
 powershell.exe -NoProfile -Command 'Stop-Process -Name testdeck -Force; Wait-Process -Name testdeck -Timeout 10 -ErrorAction SilentlyContinue' 2>&1 | head -3
 bash install.sh --testdeck --apply 2>&1 | tail -4 | cut -c1-200

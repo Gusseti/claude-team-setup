@@ -42,12 +42,30 @@ function wrap(cmd) {
 // await.sh, which starts no program while it waits (owner 2026-12-22). Every file has to end; another loop stays as it is.
 const LOOP = /\btimeout (\d+) bash -c (["'])until ((?:(?!\2)[^\n]|(?<=\\)")+?); do sleep \d+(?:\.\d+)?; done\2/g;
 const LOOK = /^grep -qF (?:"|'|\\")\[exited with code(?:"|'|\\") (?:"([^"'\\]+)"|'([^"'\\]+)'|\\"([^"'\\]+)\\"|([^\s"'\\;|&]+))$/;
+// Whether a command starts at `end`: not inside quotes (there the loop is only text), and after a separator.
+function startsCommand(cmd, end) {
+  let q = null; let from = 0;
+  for (let i = 0; i < end; i++) {
+    const c = cmd[i];
+    if (c === '\\' && q !== "'") { i++; continue; }
+    if (q) { if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (/[;|&\n(]/.test(c)) from = i + 1;
+  }
+  return !q && /^\s*(?:(?:do|then|else|\{)\s+)?$/.test(cmd.slice(from, end));
+}
 function quietWait(cmd) {
-  const out = cmd.replace(LOOP, (loop, secs, quote, looks) => {
-    const files = looks.split(' && ').map((l) => { const m = LOOK.exec(l.trim()); return m && (m[1] || m[2] || m[3] || m[4]); });
-    // In single quotes a $ belongs to the inner shell, and a quoted ~ or * would no longer expand.
-    if (files.some((f) => !f || /[`~*?]/.test(f) || (quote === "'" && f.includes('$')))) return loop;
-    return `bash ~/.claude/gate/await.sh -q -s ${secs} ${files.map((f) => `"${f}"`).join(' ')}`;
+  if (cmd.includes('<<')) return null; // the loop can be the text of a file
+  const out = cmd.replace(LOOP, (loop, secs, quote, looks, at) => {
+    if (!startsCommand(cmd, at)) return loop;
+    const files = looks.split(' && ').map((l) => {
+      const m = LOOK.exec(l.trim());
+      const f = m && (m[1] || m[2] || m[3] || m[4]);
+      // In single quotes a $ belongs to the inner shell, and a quoted ~, * or {a,b} would no longer expand.
+      if (!f || /[`~*?{[]/.test(f) || (quote === "'" && f.includes('$'))) return null;
+      return m[4] && f.includes('$') ? f : `"${f}"`; // an unquoted variable can hold several paths
+    });
+    return files.includes(null) ? loop : `bash ~/.claude/gate/await.sh -q -s ${secs} ${files.join(' ')}`;
   });
   return out === cmd ? null : out;
 }
@@ -150,11 +168,17 @@ if (require.main === module && process.argv[2] !== '--self-test') {
   const w = (c, want) => { const got = quietWait(c); if (got !== want) { console.error('FAIL quietWait', c, got); process.exitCode = 1; } };
   const A = 'bash ~/.claude/gate/await.sh -q -s 270';
   w(`timeout 270 bash -c 'until grep -qF "[exited with code" C:/t/a.output; do sleep 5; done'; tail -n 30 C:/t/a.output`, `${A} "C:/t/a.output"; tail -n 30 C:/t/a.output`);
-  w(`O=/t/a; timeout 270 bash -c "until grep -qF '[exited with code' $O; do sleep 5; done"; cat $O`, `O=/t/a; ${A} "$O"; cat $O`);
+  w(`O=/t/a; timeout 270 bash -c "until grep -qF '[exited with code' $O; do sleep 5; done"; cat $O`, `O=/t/a; ${A} $O; cat $O`);
   w(`timeout 270 bash -c "until grep -qF '[exited with code' '$O'; do sleep 3; done"`, `${A} "$O"`);
   w(`timeout 270 bash -c 'until grep -qF "[exited with code" "C:/t b/a"; do sleep 5; done'`, `${A} "C:/t b/a"`);
   w(`timeout 270 bash -c "until grep -qF '[exited with code' /t/a && grep -qF '[exited with code' /t/b; do sleep 5; done"`, `${A} "/t/a" "/t/b"`);
   w(`timeout 270 bash -c "until grep -qF \\"[exited with code\\" /t/a; do sleep 5; done"`, `${A} "/t/a"`);
+  // As text it stays: in a file, a message, a search, another shell. After a separator it is a command.
+  const L = `timeout 270 bash -c 'until grep -qF "[exited with code" /t/a; do sleep 5; done'`;
+  for (const c of [`cat > r.md <<'EOF'\n${L}\nEOF`, `git commit -m "use ${L}"`, `ssh h "${L.replace(/"/g, '\\"')}"`, `echo ${L}`]) w(c, null);
+  w(`grep -rn "timeout 270 bash -c 'until grep -qF '[exited with code' /t/a; do sleep 5; done'" core`, null);
+  w(`cd /t && ${L} || echo late`, `cd /t && ${A} "/t/a" || echo late`); w(`for i in 1 2; do ${L}; done`, `for i in 1 2; do ${A} "/t/a"; done`);
+  w(L.replace('/t/a', '/t/{a,b}'), null);
   // Others are left alone: one of two files, another text, a variable of the inner shell, a pattern, another test.
   w(`timeout 270 bash -c "until grep -qF '[exited with code' /t/a || grep -qF '[exited with code' /t/b; do sleep 5; done"`, null);
   w(`timeout 270 bash -c "until grep -qF 'Tests:' /t/a; do sleep 5; done"`, null); w(`timeout 270 bash -c 'until grep -qF "[exited with code" $O; do sleep 5; done'`, null);

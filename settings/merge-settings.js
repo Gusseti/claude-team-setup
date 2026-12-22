@@ -24,10 +24,10 @@ const changes = [];
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// hooks. An entry is known by its script under .../hooks/ and the words after it, in either form (`command` alone, or with `args`).
+// hooks. An entry is known by its script under .claude/hooks/ and the words after it, in either form (`command` alone, or with `args`).
 const bs = String.fromCharCode(92);
 const words = h => [h.command, ...(h.args || [])].join(' ');
-const key = h => { const x = words(h).split(bs).join('/'); const i = x.indexOf('/hooks/'); return i < 0 ? x : 'hooks:' + x.slice(i + 7).replace(/["']/g, '').trim(); };
+const key = h => { const x = words(h).split(bs).join('/'); const i = x.indexOf('/.claude/hooks/'); return i < 0 ? x : 'hooks:' + x.slice(i + 15).replace(/["']/g, '').trim(); };
 const script = h => key(h).split(/\s+/)[0];
 const home = require('os').homedir().split(bs).join('/');
 if (!isObj(cur.hooks)) cur.hooks = {};

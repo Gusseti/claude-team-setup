@@ -27,6 +27,12 @@ const END = 'red\nblue\n\n[exited with code 0]'; // the harness writes no line e
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(500); fs.writeFileSync(late, 'x\n[exited wi'); await wait(2500); fs.appendFileSync(late, 'th code 1]');
     assert.strictEqual(await ended, 0); assert.strictEqual(out, 'x\n[exited with code 1]');
+    // A log of 20 MB is looked through at once, and one that is cut and written again is seen.
+    const big = file('big', 'line of a log\n'.repeat(1500000) + END);
+    const t = Date.now(); assert.deepStrictEqual(run('-q', big), [0, '']); assert.ok(Date.now() - t < 15000, `${Date.now() - t} ms`);
+    const cut = file('cut', 'long old text\n'.repeat(50));
+    const q = spawn('bash', [sh, '-q', '-s', '60', cut]); const cutEnded = new Promise((resolve) => q.on('close', resolve));
+    await wait(1500); fs.writeFileSync(cut, END); assert.strictEqual(await cutEnded, 0);
     console.log('await selftest: ok');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 })().catch((e) => { console.log(e); process.exit(1); });

@@ -748,6 +748,8 @@ impl Scheduler {
         self.arrange(cfg.gate_first, env.now);
         self.gate_asking = None;
         let mut blocked: Option<(Ticket, String)> = None;
+        // Whether the first job that is not quick and does not fit was found.
+        let mut big = false;
         let mut quick_only = false;
         let mut i = 0;
         // Held gates (outside the night window, or snoozed with Later) neither sit at the head nor block others.
@@ -773,7 +775,9 @@ impl Scheduler {
                     let gate = q.req.kind == Kind::Gate;
                     let ticket = q.ticket;
                     // The first job that does not fit keeps its place, and after its time the order behind it too.
-                    if blocked.is_none() && !q.req.quick {
+                    // A quick job before it does not count: it passes the others anyway.
+                    if !big && !q.req.quick {
+                        big = true;
                         self.held = Some(ticket);
                         let since = *self.queue[i].blocked_since.get_or_insert(env.now);
                         quick_only = env.now - since >= BACKFILL_SECS;
@@ -1725,6 +1729,26 @@ mod tests {
         let left: Vec<bool> = s.queue.iter().map(|q| q.req.quick).collect();
         assert_eq!(left, [false, false, true], "the big one stays first");
         assert_eq!(s.queue[0].req.kind, Kind::Build);
+    }
+
+    /// A quick job that does not fit stands before the big one: the five minutes of the big one count all the same.
+    #[test]
+    fn a_quick_job_that_waits_first_does_not_stop_the_clock_of_the_big_one_behind_it() {
+        let mut s = queued(&[Kind::Tsc]);
+        s.admit(&modern(), &env(900.0, 0.0, 100.0));
+        let quick = Request {
+            quick: true,
+            ram_gb: Some(2.0),
+            ..req(Kind::Lint)
+        };
+        s.enqueue(quick, 1000.0, true);
+        let big = s.enqueue(big_job(), 1001.0, true);
+        s.enqueue(small_job(), 1002.0, true);
+        assert_eq!(s.admit(&modern(), &env(1002.0, 0.0, 4.5)).len(), 1);
+        s.enqueue(small_job(), 1303.0, true);
+        assert!(s.admit(&modern(), &env(1303.0, 0.0, 4.5)).is_empty());
+        let i = s.index(big).unwrap();
+        assert_eq!(s.queue[i].blocked_since, Some(1002.0));
     }
 
     /// A gate waits for the whole PC: nothing starts behind it while it waits, whatever fits.
