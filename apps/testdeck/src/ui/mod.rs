@@ -20,7 +20,6 @@ use crate::naming::Named;
 use crate::progress::JobProgress;
 use crate::scheduler::Ticket;
 use crate::state::{CacheStats, Done, Leftover, LoadPoint, Shared};
-pub(crate) use settings::load_select;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,7 +80,6 @@ pub(crate) struct Snapshot {
     /// Manual toggle or auto-detected.
     pub user_mode: bool,
     pub user_manual: bool,
-    pub idle_secs: Option<u64>,
     pub foreign_busy: u32,
     pub cores_usable: u32,
     pub cores_owner: u32,
@@ -171,7 +169,6 @@ impl Hub {
             paused: c.sched.paused,
             user_mode: c.user_mode(),
             user_manual: c.user_mode_manual,
-            idle_secs: c.idle_secs,
             foreign_busy: c.foreign_busy,
             cores_usable: capacity.cores_usable,
             cores_owner: capacity.cores_owner,
@@ -768,16 +765,8 @@ mod tests {
                 &[
                     "Changes apply at once",
                     "How hard tests may work",
-                    "Test load",
-                    "Cores kept for you",
-                    "Memory kept free",
-                    "Memory per worker",
-                    "Workers per test run, at most",
-                    "New jobs wait from a CPU load of",
-                    "When you use the PC",
-                    "Notice it by itself",
-                    "Cores kept for you then",
-                    "You count as away after",
+                    "Testdeck decides this by itself",
+                    "1 core and 1.0 GB of memory stay free",
                     "Release gates",
                     "A gate takes the whole PC",
                     "A gate goes first",
@@ -790,10 +779,6 @@ mod tests {
                     "Keep the test caches small",
                     "Test caches, at most",
                     "All test folders, at most",
-                    "Safety",
-                    "Mark a job as stuck after",
-                    "Stop the newest job when free memory is under",
-                    "Give up a silent job after",
                     "Earlier results",
                     "Use the result of the same run again",
                     "14 answered from an earlier run, 6 joined the same run. Hit rate 50 %.",
@@ -822,7 +807,14 @@ mod tests {
                     "Folder of the scripts",
                 ],
             );
-            for gone in ["Install", "Roll back", "slot"] {
+            for gone in [
+                "Install",
+                "Roll back",
+                "slot",
+                "Test load",
+                "Memory per",
+                "at most 16",
+            ] {
                 assert!(!drawn.contains(gone), "{gone:?} is drawn:\n{drawn}");
             }
         }

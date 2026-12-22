@@ -10,7 +10,6 @@ pub mod folders;
 pub mod guard;
 pub mod history;
 pub mod hold;
-pub mod idle;
 pub mod instance;
 pub mod known_red;
 pub mod lanes;
@@ -146,7 +145,6 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         lanes: lane_host,
         proc_ctl: Arc::new(winproc::WinProc),
         sink: history.clone(),
-        idle: Arc::new(idle::WinIdle),
         load: Box::new(sysmon::SysMon::default()),
         procs: others::ProcSampler::system(),
     };

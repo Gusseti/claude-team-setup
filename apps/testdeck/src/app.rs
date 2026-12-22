@@ -2,7 +2,7 @@
 //! `--hidden` starts it hidden, and a failed start (a taken port) is explained in the window with a Try again button.
 use crate::tray;
 use crate::{ui, Core, Options, PAGES};
-use egui::{vec2, Align, Align2, Id, Layout, Role, Sense, Ui, UiBuilder, WidgetInfo};
+use egui::{vec2, Align2, Id, Role, Sense, Ui, WidgetInfo};
 use ui::theme::{self, Weight};
 
 pub struct App {
@@ -77,21 +77,6 @@ impl App {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, word);
             self.nav(ui, 16.0, 24.0);
-            let Some(core) = &self.core else { return };
-            let rest = UiBuilder::new()
-                .max_rect(ui.available_rect_before_wrap())
-                .layout(Layout::right_to_left(Align::Center));
-            let mut ui = ui.new_child(rest);
-            let before = core.shared.lock().config.clone();
-            let mut config = before.clone();
-            ui::load_select(&mut ui, "test-load", &mut config, 97.0);
-            ui.add_space(10.0);
-            ui.label(theme::text("Test load", 15.0, Weight::Regular, p.mut_));
-            if config != before {
-                if let Err(e) = core.shared.set_config(config) {
-                    eprintln!("testdeck: cannot save config.toml: {e:#}");
-                }
-            }
         });
     }
 

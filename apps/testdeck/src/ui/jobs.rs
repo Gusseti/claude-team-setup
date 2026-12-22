@@ -150,8 +150,7 @@ fn using(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
         shared.set_user_mode(!snap.user_manual);
     }
     words.on_hover_text(
-        "Keeps more cores free and runs jobs at low priority, so the PC stays quick. Settings can let it switch by \
-         itself when you use the keyboard or mouse.",
+        "Keeps more cores free and runs jobs at low priority, so the PC stays quick.",
     );
 }
 
@@ -518,16 +517,9 @@ fn notes(ui: &mut Ui, st: &mut State, snap: &Snapshot, usage: &Usage) -> Option<
         }
     }
     if snap.user_mode {
-        let how = match snap.idle_secs {
-            Some(s) if !snap.user_manual => {
-                let ago = clock(s as f64);
-                format!("Last input {ago} ago; jobs run at low priority.")
-            }
-            _ => "Jobs run at low priority.".into(),
-        };
         let cores = plural(snap.cores_owner as usize, "core");
         let bold = format!("You are using the PC: {cores} stay free.");
-        theme::note(ui, "user", p.btn, &bold, &how, false);
+        theme::note(ui, "user", p.btn, &bold, "Jobs run at low priority.", false);
     }
     go
 }

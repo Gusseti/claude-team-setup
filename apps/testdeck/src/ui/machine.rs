@@ -179,7 +179,7 @@ fn caption(ui: &mut Ui, snap: &Snapshot, busy: u32, total: u32, narrow: bool) {
         put(ui, pos2(x, rect.center().y), align, galley);
     }
     r.on_hover_text(format!(
-        "{} cores stay free for you, and {:.1} GB of memory stays free (Settings)",
+        "{} cores stay free for you, and {:.1} GB of memory stays free",
         snap.cores_owner, snap.config.ram_free_min_gb
     ));
 }

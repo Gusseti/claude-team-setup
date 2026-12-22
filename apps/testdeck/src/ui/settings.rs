@@ -2,7 +2,7 @@
 //! window.
 use super::theme::{self, Weight, PRESS};
 use super::{ai, Snapshot};
-use crate::config::{Config, Look, LOAD_LEVELS};
+use crate::config::{Config, Look};
 use crate::state::Shared;
 use egui::{vec2, DragValue, Id, Ui};
 
@@ -78,8 +78,7 @@ pub(crate) fn leave(st: &mut State, shared: &Shared) {
 }
 
 fn left(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
-    theme::group(ui, "How hard tests may work", "", |ui| load(ui, d));
-    theme::group(ui, "When you use the PC", "", |ui| pc_use(ui, d));
+    theme::group(ui, "How hard tests may work", "", |ui| limits(ui, d));
     theme::group(ui, "The app", "", |ui| app(ui, d, st));
     ai::show(ui, &mut st.ai, snap.script_seen);
 }
@@ -87,7 +86,6 @@ fn left(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
 fn right(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot, shared: &Shared) {
     theme::group(ui, "Release gates", "", |ui| gates(ui, d, &mut st.night));
     theme::group(ui, "Housekeeping", "", |ui| housekeeping(ui, d));
-    theme::group(ui, "Safety", "", |ui| safety(ui, d));
     theme::group(ui, "Earlier results", "", |ui| cache(ui, d, snap));
     theme::group(ui, "Lists of tests", "", |ui| {
         super::lists::flaky(ui, &mut st.lists, &mut d.flaky_suites);
@@ -143,82 +141,15 @@ fn drag<T: egui::emath::Numeric>(
     });
 }
 
-/// The test load presets: what `d` has now, and a list to pick another one from.
-pub(crate) fn load_select(ui: &mut Ui, id: &str, d: &mut Config, width: f32) {
-    let threads = crate::config::threads();
-    let level = d.matching_load(threads);
-    let shown = level.map_or("Custom", |l| LOAD_LEVELS[usize::from(l.min(3))]);
-    let r = theme::select(ui, id, "Test load", shown, width, |ui| {
-        for (l, name) in LOAD_LEVELS.iter().enumerate() {
-            let l = l as u8;
-            let mut preset = d.clone();
-            preset.set_load(l, threads);
-            let tip = format!(
-                "{} cores kept for you, new jobs wait from {:.0} % CPU, {:.0} GB of memory kept free, at most {} \
-                 workers per test run",
-                preset.cores_reserved,
-                preset.cpu_threshold,
-                preset.ram_free_min_gb,
-                preset.max_workers_per_job,
-            );
-            let pick = ui.selectable_label(level == Some(l), *name);
-            if pick.on_hover_text(tip).clicked() {
-                *d = preset;
-            }
-        }
-    });
-    r.on_hover_text("How much of this PC the tests may use");
-}
-
-fn load(ui: &mut Ui, d: &mut Config) {
-    let threads = crate::config::threads();
-    theme::row(ui, "Test load", "Sets the values below", LIST, |ui, _| {
-        load_select(ui, "load-preset", d, 90.0);
-    });
-    let rest = threads.saturating_sub(d.cores_reserved);
-    let help = format!("Tests may use the other {rest}.");
-    let cores = &mut d.cores_reserved;
-    number(ui, "Cores kept for you", &help, cores, 0..=64, "");
-    let help = "New jobs wait while less than this would be left.";
-    let ram = &mut d.ram_free_min_gb;
-    number(ui, "Memory kept free", help, ram, 0.0..=128.0, " GB");
-    let help = "For a run that names its own worker count, and a gate.";
-    let ram = &mut d.ram_per_worker_gb;
-    number(ui, "Memory per worker", help, ram, 0.1..=8.0, " GB");
-    let help = "For a script that was never measured.";
-    let ram = &mut d.ram_script_gb;
-    number(ui, "Memory per script", help, ram, 0.1..=8.0, " GB");
-    let help = "A run with a database and a build get at most 8.";
-    let most = &mut d.max_workers_per_job;
-    number(ui, "Workers per test run, at most", help, most, 1..=64, "");
-    let help = "Of the whole PC, over 10 seconds.";
-    let cpu = &mut d.cpu_threshold;
-    number(
-        ui,
-        "New jobs wait from a CPU load of",
-        help,
-        cpu,
-        5.0..=100.0,
-        " %",
+/// The limits have no controls: a value set by hand went wrong and held the queue back (owner 2026-12-22).
+fn limits(ui: &mut Ui, d: &Config) {
+    let cores = super::plural(d.cores_reserved as usize, "core");
+    let help = format!(
+        "{cores} and {:.1} GB of memory stay free. A build, type check, lint or script gets the memory its last runs \
+         used. When free memory stays under {:.1} GB, the newest job that can start again goes back to the front.",
+        d.ram_free_min_gb, d.ram_kill_free_gb
     );
-}
-
-fn pc_use(ui: &mut Ui, d: &mut Config) {
-    let help = "From the keyboard and the mouse.";
-    check(ui, "Notice it by itself", help, &mut d.auto_user_mode);
-    let help = format!("Instead of {}. Running jobs keep theirs.", d.cores_reserved);
-    let cores = &mut d.cores_reserved_user;
-    number(ui, "Cores kept for you then", &help, cores, 0..=64, "");
-    let help = "So long after the last key or mouse move.";
-    let minutes = &mut d.idle_minutes;
-    number(
-        ui,
-        "You count as away after",
-        help,
-        minutes,
-        1..=240,
-        " min",
-    );
+    theme::row(ui, "Testdeck decides this by itself", &help, 0.0, |_, _| {});
 }
 
 fn gates(ui: &mut Ui, d: &mut Config, night: &mut [String; 2]) {
@@ -292,26 +223,6 @@ fn housekeeping(ui: &mut Ui, d: &mut Config) {
         1.0..=2000.0,
         " GB",
     );
-}
-
-fn safety(ui: &mut Ui, d: &mut Config) {
-    let help = "Without work or new output.";
-    let minutes = &mut d.stall_minutes;
-    number(
-        ui,
-        "Mark a job as stuck after",
-        help,
-        minutes,
-        1..=240,
-        " min",
-    );
-    let help = "It goes back to the front of the queue.";
-    let name = "Stop the newest job when free memory is under";
-    number(ui, name, help, &mut d.ram_kill_free_gb, 0.0..=128.0, " GB");
-    let help = "Its script stopped answering. What it left still counts as load.";
-    let name = "Give up a silent job after";
-    let secs = &mut d.heartbeat_timeout_secs;
-    number(ui, name, help, secs, 5..=600, " s");
 }
 
 fn cache(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
@@ -397,7 +308,7 @@ mod tests {
             claude: dir.clone(),
         });
         let mut draft = hub.snapshot().config;
-        draft.stall_minutes = 33;
+        draft.cache_ttl_hours = 33;
         st.pending = Some(draft);
         let ctx = egui::Context::default();
         let frame = |st: &mut State, events: Vec<egui::Event>| {
@@ -416,18 +327,18 @@ mod tests {
             modifiers: Default::default(),
         };
         frame(&mut st, vec![button(true)]);
-        assert_eq!(shared.lock().config.stall_minutes, 10, "still held");
+        assert_eq!(shared.lock().config.cache_ttl_hours, 24, "still held");
         frame(&mut st, vec![button(false)]);
-        assert_eq!(shared.lock().config.stall_minutes, 33);
-        assert_eq!(Config::load(&path).unwrap().stall_minutes, 33, "saved");
+        assert_eq!(shared.lock().config.cache_ttl_hours, 33);
+        assert_eq!(Config::load(&path).unwrap().cache_ttl_hours, 33, "saved");
         frame(&mut st, Vec::new());
         assert_eq!(shared.lock().config.disk_limit_gb, 5000.0);
         // A value still held when the page stops being drawn is saved too.
         let mut held = hub.snapshot().config;
-        held.stall_minutes = 44;
+        held.cache_ttl_hours = 44;
         st.pending = Some(held);
         leave(&mut st, &shared);
-        assert_eq!(Config::load(&path).unwrap().stall_minutes, 44);
+        assert_eq!(Config::load(&path).unwrap().cache_ttl_hours, 44);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

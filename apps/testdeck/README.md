@@ -38,10 +38,12 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 
 ## How a job is admitted
 
-A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). The cores kept
-for the owner, the CPU limit for new jobs and the RAM reserve are set on the Settings page (the Test load presets set
-all four at once). Workers per jest run: the setting "Workers per jest run, at most" (16 by default), the number of test
-files, the free cores and the free RAM decide; a real-database run (`rdb`), which shares one lane, and a build or another
+A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). Testdeck
+sets the limits itself (`Config::set_limits`, owner 2026-12-22: values set by hand went wrong), so Settings and
+`config.toml` have none: 1 core and 1 GB of RAM stay free (more RAM on a PC with over 32 GB), and when free RAM stays under
+0.5 GB for 10 seconds the newest job that can start again goes back to the head of the queue; a gate and a job that could not start
+again are never stopped. Workers per jest run: the threads of the PC, the number of test files, the free cores and the free RAM
+decide; a real-database run (`rdb`), which shares one lane, and a build or another
 job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for the
 first five minutes it stands first in line. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
@@ -80,12 +82,12 @@ files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started 
 
 **Lint, type checks and builds reserve the RAM they really use.** Testdeck notes the peak of each (`history.db`) and
 reserves the highest of the last five runs of the same work, in any checkout, for as long as the job runs. Work never
-measured counts 3 GB (`ram_flat_gb` in `config.toml`) for its first minute. A job whose RAM does not fit waits; with no
+measured counts 3 GB for its first minute. A job whose RAM does not fit waits; with no
 other job running it starts.
 
 **A script needs less** (owner 2026-12-22). A command through `heavy.sh` that is no build, type check or lint is a script.
 It reserves the highest of the last five runs of the same command, else of the same script file with other arguments, else
-of the scripts in the same folder; never measured, 1 GB (`ram_script_gb`, Settings). Measured on 350 scripts: 0.3 GB too
+of the scripts in the same folder; never measured, 1 GB. Measured on 350 scripts: 0.3 GB too
 much on average, where the 3 GB of before were 1.8 GB too much.
 
 **An idle job gives its place away.** A job that used less than 0.1 cores (a script: 0.25) for 2 minutes without a new line in its log is

@@ -180,17 +180,13 @@ fn e4_a_taken_port_is_explained_and_no_second_queue_starts() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
-/// E3: the first start copies the Toolboks add-on's files once, upgrades the old default and leaves the source alone.
+/// E3: the first start copies the Toolboks add-on's files once and leaves the source alone.
 #[test]
 fn e3_the_first_start_copies_the_old_data_and_leaves_the_source_alone() {
     let root = scratch("migrate");
     let old = root.join("old");
     std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(
-        old.join("config.toml"),
-        "ram_per_worker_gb = 0.75\nmax_workers_per_job = 8\n",
-    )
-    .unwrap();
+    std::fs::write(old.join("config.toml"), "cache_ttl_hours = 48\n").unwrap();
     std::fs::write(old.join("known-red.txt"), "a/b\n").unwrap();
     let before: Vec<_> = ["config.toml", "known-red.txt"]
         .map(|n| std::fs::read(old.join(n)).unwrap())
@@ -203,7 +199,7 @@ fn e3_the_first_start_copies_the_old_data_and_leaves_the_source_alone() {
         "a/b\n"
     );
     let config = std::fs::read_to_string(data.join("config.toml")).unwrap();
-    assert!(config.contains("ram_per_worker_gb = 0.5"), "{config}");
+    assert!(config.contains("cache_ttl_hours = 48"), "{config}");
     assert!(data.join("migrated-from-toolboks.txt").exists());
     let after: Vec<_> = ["config.toml", "known-red.txt"]
         .map(|n| std::fs::read(old.join(n)).unwrap())

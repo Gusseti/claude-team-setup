@@ -425,7 +425,7 @@ mod tests {
         // A scratch mirror dir: the default one is the machine-wide slot dir.
         let config = Config {
             mirror_dir: crate::mirror::scratch_dir("broker"),
-            ..Config::default()
+            ..Config::round_limits()
         };
         let shared = AppState::new(config, None, Deps::fake());
         shared.lock().cores = 32;
@@ -464,7 +464,7 @@ mod tests {
         let config = Config {
             mirror_dir: crate::mirror::scratch_dir(tag),
             ram_free_min_gb: 3.0,
-            ..Config::default()
+            ..Config::round_limits()
         };
         let mut deps = Deps::fake();
         deps.load = Box::new(FixedLoad {
@@ -605,7 +605,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_post_without_a_json_content_type_is_refused() {
-        let shared = AppState::new(Config::default(), None, Deps::fake());
+        let shared = AppState::new(Config::round_limits(), None, Deps::fake());
         let (port, _stop) = bind(&shared, 0).await.unwrap();
         let s = shared.clone();
         tokio::task::spawn_blocking(move || {

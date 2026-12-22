@@ -2,8 +2,9 @@
 //! - Stall guard: a running job that used almost no CPU and whose log did not grow for `stall_minutes` is marked
 //!   stalled (in `/status` and the UI) and toasted once. A job that only waits in its shells (a lane wait) never is.
 //!   The same pass reads the jest logs into `Core::progress`.
-//! - RAM guard: when free RAM falls under `ram_kill_free_gb`, the newest non-gate job is stopped, preferring one
-//!   whose client can rerun it (`requeue_ok`); see docs/PHASE2.md "RAM requeue". At most one stop per minute.
+//! - RAM guard: when free RAM stays under `ram_kill_free_gb` for `RAM_LOW_SECS`, the newest job whose client can rerun it
+//!   (`requeue_ok`) is stopped and lines up at the head; see docs/PHASE2.md "RAM requeue". A gate and a job that could
+//!   not start again are never stopped (owner 2026-12-22). At most one stop per minute.
 use crate::notify;
 use crate::progress::{JobProgress, Tracker};
 use crate::scheduler::{Kind, Secs, Ticket};
@@ -13,6 +14,8 @@ use std::time::{Duration, SystemTime};
 
 /// At most one RAM-guard stop per this many seconds: freed memory takes a moment to show in the free RAM figure.
 const RAM_KILL_SPACING_SECS: Secs = 60.0;
+/// Free RAM jumps with every job: it has to stay low this long.
+const RAM_LOW_SECS: Secs = 10.0;
 /// The RAM guard only stops jobs granted at least this long ago: a fresh grant has not started its work yet, so
 /// stopping it frees nothing and its client would run the whole command before it learns of the requeue.
 const RAM_MIN_AGE_SECS: Secs = 10.0;
@@ -39,6 +42,8 @@ pub struct Guard {
     /// Tickets already toasted as stalled.
     toasted: HashSet<Ticket>,
     last_ram_kill: Option<Secs>,
+    /// Since when free RAM is under the line.
+    low_since: Option<Secs>,
     /// The gate already toasted as asking.
     asked: Option<Ticket>,
 }
@@ -193,52 +198,36 @@ pub fn tick(s: &AppState, now: Secs) {
 
     // RAM guard (0 = off; a zero reading means no sample yet).
     let low = ram_kill > 0.0 && ram_free > 0.0 && ram_free < ram_kill;
-    if !low
+    if !low {
+        g.low_since = None;
+        return;
+    }
+    if now - *g.low_since.get_or_insert(now) < RAM_LOW_SECS
         || g.last_ram_kill
             .is_some_and(|t| now - t < RAM_KILL_SPACING_SECS)
     {
         return;
     }
-    // Candidates: requeue_ok jobs newest first, then the others newest first. A requeue_ok job with no native work
-    // (nothing to stop) is skipped, never killed whole; only a real stop counts for the 60 s spacing.
+    // Newest first. A job with no native work (nothing to stop) is skipped; only a real stop counts for the 60 s spacing.
     let mut cands: Vec<&Job> = jobs
         .iter()
-        .filter(|j| j.kind != Kind::Gate && now - j.granted_at >= RAM_MIN_AGE_SECS)
+        .filter(|j| j.requeue_ok && j.kind != Kind::Gate && now - j.granted_at >= RAM_MIN_AGE_SECS)
         .collect();
-    cands.sort_by(|a, b| {
-        b.requeue_ok
-            .cmp(&a.requeue_ok)
-            .then(b.granted_at.total_cmp(&a.granted_at))
-    });
+    cands.sort_by(|a, b| b.granted_at.total_cmp(&a.granted_at));
     drop(guard);
-    let mut stopped = None;
-    for j in cands {
-        if !j.requeue_ok || s.requeue(j.ticket) {
-            stopped = Some(j);
-            break;
-        }
-    }
-    let Some(j) = stopped else { return };
+    let Some(j) = cands.into_iter().find(|j| s.requeue(j.ticket)) else {
+        return;
+    };
     s.guard
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .last_ram_kill = Some(now);
-    let (title, body) = if j.requeue_ok {
-        let body = format!(
-            "{}: stopped the {} run at {ram_free:.1} GB free RAM; it is requeued at the head of the queue.",
-            j.requester,
-            crate::history::kind_str(j.kind)
-        );
-        ("Testdeck: low RAM, job requeued", body)
-    } else {
-        s.kill(j.ticket);
-        let body = format!(
-            "{}: killed the {} run at {ram_free:.1} GB free RAM. Its client cannot rerun it, so this is final.",
-            j.requester,
-            crate::history::kind_str(j.kind)
-        );
-        ("Testdeck: low RAM, job killed", body)
-    };
+    let title = "Testdeck: low RAM, job requeued";
+    let body = format!(
+        "{}: stopped the {} run at {ram_free:.1} GB free RAM; it is requeued at the head of the queue.",
+        j.requester,
+        crate::history::kind_str(j.kind)
+    );
     s.lock().log_guard(body.clone());
     s.repaint();
     eprintln!("testdeck: RAM guard, ticket {}: {body}", j.ticket);
@@ -283,7 +272,7 @@ mod tests {
         deps.proc_ctl = ctl.clone();
         let config = Config {
             mirror_dir: crate::mirror::scratch_dir("guard"),
-            ..Config::default()
+            ..Config::round_limits()
         };
         let s = AppState::new(config, None, deps);
         {
@@ -449,6 +438,24 @@ mod tests {
         assert!(ctl.descendants.lock().unwrap().is_empty());
     }
 
+    /// Free RAM is low at 90 s and still at 100 s, where the guard may act.
+    fn low_for_ten_seconds(s: &Shared) {
+        tick(s, 90.0);
+        tick(s, 100.0);
+    }
+
+    #[test]
+    fn a_short_dip_in_free_ram_stops_nothing() {
+        let (ctl, s) = setup(1, &[(10, Kind::Jest, true, 0.0)]);
+        tick(&s, 90.0);
+        tick(&s, 99.0);
+        s.lock().load.ram_free_gb = 8.0;
+        tick(&s, 100.0);
+        s.lock().load.ram_free_gb = 1.0;
+        tick(&s, 101.0);
+        assert!(ctl.descendants.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn low_ram_requeues_the_newest_rerunnable_job_old_enough_and_never_the_gate() {
         let (ctl, s) = setup(
@@ -461,7 +468,7 @@ mod tests {
                 (50, Kind::Gate, true, 99.0),
             ],
         );
-        tick(&s, 100.0);
+        low_for_ten_seconds(&s);
         assert_eq!(*ctl.descendants.lock().unwrap(), vec![20]);
         assert!(
             ctl.killed.lock().unwrap().is_empty(),
@@ -474,7 +481,7 @@ mod tests {
     #[test]
     fn a_ram_stop_is_written_to_the_guard_log() {
         let (_, s) = setup(1, &[(10, Kind::Jest, true, 0.0)]);
-        tick(&s, 100.0);
+        low_for_ten_seconds(&s);
         let c = s.lock();
         assert!(c.guard_log[0].1.contains("requeued"), "{:?}", c.guard_log);
     }
@@ -485,7 +492,7 @@ mod tests {
             1,
             &[(10, Kind::Jest, true, 0.0), (20, Kind::Jest, true, 5.0)],
         );
-        tick(&s, 100.0);
+        low_for_ten_seconds(&s);
         tick(&s, 130.0);
         assert_eq!(*ctl.descendants.lock().unwrap(), vec![20], "spaced by 60 s");
         tick(&s, 161.0);
@@ -494,7 +501,8 @@ mod tests {
     }
 
     #[test]
-    fn a_rerunnable_job_with_no_native_work_is_skipped_and_a_final_one_is_killed_instead() {
+    fn a_rerunnable_job_with_no_native_work_is_skipped_and_one_that_cannot_start_again_is_never_stopped(
+    ) {
         let (ctl, s) = setup(
             0, // nothing native to stop anywhere (every job still waits for a lane)
             &[
@@ -503,18 +511,14 @@ mod tests {
                 (30, Kind::Jest, false, 90.0),
             ],
         );
-        tick(&s, 100.0);
+        low_for_ten_seconds(&s);
         assert_eq!(
             *ctl.descendants.lock().unwrap(),
             vec![20, 10],
             "both tried, newest first"
         );
-        assert_eq!(*ctl.killed.lock().unwrap(), vec![30]);
-        assert_eq!(
-            running(&s),
-            vec![10, 20],
-            "the rerunnable jobs stay, unmarked"
-        );
+        assert!(ctl.killed.lock().unwrap().is_empty());
+        assert_eq!(running(&s), vec![10, 20, 30], "all stay, unmarked");
         assert!(!s.lock().sched.is_requeued(20));
     }
 
@@ -522,7 +526,7 @@ mod tests {
     fn with_only_rerunnable_jobs_without_native_work_nothing_is_killed_and_the_spacing_is_not_used()
     {
         let (ctl, s) = setup(0, &[(10, Kind::Jest, true, 0.0)]);
-        tick(&s, 100.0);
+        low_for_ten_seconds(&s);
         tick(&s, 101.0);
         assert_eq!(
             *ctl.descendants.lock().unwrap(),

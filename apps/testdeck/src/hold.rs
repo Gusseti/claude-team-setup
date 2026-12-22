@@ -11,6 +11,8 @@ const TEAM_RAM_GB: f32 = 3.0;
 /// The same in memory that Windows promises to programs, where programs need about twice what they use.
 const TEAM_COMMIT_GB: f32 = 6.0;
 const ROOM_SECS: Secs = 300.0;
+/// From this average over `ROOM_SECS` the processor is full.
+const ROOM_CPU: f32 = 90.0;
 /// Less than this left of the memory Windows can promise is close to the limit.
 const COMMIT_TIGHT_GB: f32 = 6.0;
 /// So many waiting jobs are enough work for the PC: another team would only make the queue longer.
@@ -32,10 +34,9 @@ pub fn room(c: &Core) -> Result<(), String> {
     let late: Vec<_> = late.take_while(|p| now - p.t <= ROOM_SECS).collect();
     let n = late.len().max(1) as f32;
     let cpu = late.iter().map(|p| p.cpu).sum::<f32>() / n;
-    if cpu >= c.config.cpu_threshold {
+    if cpu >= ROOM_CPU {
         return Err(format!(
-            "The processor was {cpu:.0} % busy in the last 5 minutes; another team fits below {:.0} %.",
-            c.config.cpu_threshold
+            "The processor was {cpu:.0} % busy in the last 5 minutes; another team fits below {ROOM_CPU:.0} %."
         ));
     }
     let free = late.iter().map(|p| p.ram_free_gb).sum::<f32>() / n;

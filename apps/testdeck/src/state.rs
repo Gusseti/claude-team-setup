@@ -277,17 +277,6 @@ impl LoadSource for FixedLoad {
     }
 }
 
-/// Seconds since the last keyboard or mouse input. Phase 2 implements it in `idle.rs` (`GetLastInputInfo`).
-pub trait IdleSource: Send + Sync {
-    fn idle_secs(&self) -> Option<u64>;
-}
-pub struct NoIdle;
-impl IdleSource for NoIdle {
-    fn idle_secs(&self) -> Option<u64> {
-        None
-    }
-}
-
 /// One ended job, handed to the `JobSink` (history) when it is released, killed or reaped.
 #[derive(Clone, Debug, Serialize)]
 pub struct FinishedJob {
@@ -328,7 +317,6 @@ impl JobSink for NullSink {
 pub struct Deps {
     pub proc_ctl: Arc<dyn ProcCtl>,
     pub sink: Arc<dyn JobSink>,
-    pub idle: Arc<dyn IdleSource>,
     pub load: Box<dyn LoadSource>,
     pub lanes: Arc<dyn lanes::Host>,
     pub procs: crate::others::ProcSampler,
@@ -340,7 +328,6 @@ impl Deps {
         Self {
             proc_ctl: Arc::new(NoProcCtl),
             sink: Arc::new(NullSink),
-            idle: Arc::new(NoIdle),
             load: Box::new(FixedLoad {
                 cpu: 10.0,
                 ram_free_gb: 16.0,
@@ -381,7 +368,6 @@ pub struct Core {
     pub jt_cleaned: Option<(u32, usize, u64)>,
     /// The tray toggle.
     pub user_mode_manual: bool,
-    pub idle_secs: Option<u64>,
     pub foreign_busy: u32,
     /// See `Env::stale_jobs`; counted by `sweep_leftovers`.
     pub stale_jobs: u32,
@@ -394,13 +380,9 @@ pub struct Core {
 }
 
 impl Core {
-    /// Manual toggle, or auto-detect and input within the last `idle_minutes`.
+    /// "I am using this PC" is on. Testdeck never switches it by itself (owner 2026-12-22: always full speed).
     pub fn user_mode(&self) -> bool {
         self.user_mode_manual
-            || (self.config.auto_user_mode
-                && self
-                    .idle_secs
-                    .is_some_and(|s| s < u64::from(self.config.idle_minutes) * 60))
     }
 
     /// The usual duration of this command in this package; None when it never ended by itself before.
@@ -686,7 +668,6 @@ pub struct AppState {
     pub ui_ctx: Mutex<Option<egui::Context>>,
     pub proc_ctl: Arc<dyn ProcCtl>,
     pub sink: Arc<dyn JobSink>,
-    pub idle: Arc<dyn IdleSource>,
     load_source: Mutex<Box<dyn LoadSource>>,
     procs: Mutex<crate::others::ProcSampler>,
     /// Stall and RAM guard state (`guard.rs`).
@@ -725,7 +706,6 @@ impl AppState {
             script_seen: None,
             jt_cleaned: None,
             user_mode_manual: false,
-            idle_secs: deps.idle.idle_secs(),
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,
             cores: crate::config::threads(),
@@ -738,7 +718,6 @@ impl AppState {
             ui_ctx: Mutex::new(None),
             proc_ctl: deps.proc_ctl,
             sink: deps.sink,
-            idle: deps.idle,
             load_source: Mutex::new(source),
             procs: Mutex::new(deps.procs),
             guard: Mutex::new(crate::guard::Guard::default()),
@@ -1028,9 +1007,7 @@ impl AppState {
     }
 
     /// Applies a new config live and saves it; a port change rebinds on the next tick.
-    pub fn set_config(&self, mut cfg: Config) -> anyhow::Result<()> {
-        // A hand edit of a preset's limits turns the test load slider to Custom.
-        cfg.load_level = cfg.matching_load(crate::config::threads());
+    pub fn set_config(&self, cfg: Config) -> anyhow::Result<()> {
         let path = self.with_admit(|c, _| {
             c.config = cfg.clone();
             c.config_path.clone()
@@ -1092,7 +1069,6 @@ impl AppState {
             .iter()
             .filter_map(|&(t, _)| Some((t, self.proc_ctl.usage(t)?)))
             .collect();
-        let idle = self.idle.idle_secs();
         let foreign = self.lock_mirror().foreign_busy();
         let dead: Vec<u32> = jobs
             .iter()
@@ -1145,7 +1121,6 @@ impl AppState {
             load.jobs_avg =
                 c.job_cores.iter().map(|&(_, x)| x).sum::<f32>() / c.job_cores.len() as f32;
             c.load = load;
-            c.idle_secs = idle;
             c.foreign_busy = foreign;
             let timeout = c.config.heartbeat_timeout_secs as Secs;
             let finished = c.sched.reap(now, timeout, &|p| !dead.contains(&p));
@@ -1886,7 +1861,7 @@ mod tests {
         // A scratch mirror dir: the default one is the real machine-wide slot dir, whose busy slots would block a grant.
         let config = Config {
             mirror_dir: crate::mirror::scratch_dir("state"),
-            ..Config::default()
+            ..Config::round_limits()
         };
         let s = AppState::new(config, None, deps);
         s.lock().cores = 32;
@@ -2189,7 +2164,7 @@ mod tests {
 
     #[test]
     fn an_ended_job_goes_on_the_ribbon_and_into_the_usual_time() {
-        let s = AppState::new(Config::default(), None, Deps::fake());
+        let s = AppState::new(Config::round_limits(), None, Deps::fake());
         let request: Request = serde_json::from_value(serde_json::json!({
             "kind": "jest", "cwd": "", "command": "jt.sh meta/", "requester": "wB1", "priority": 0
         }))

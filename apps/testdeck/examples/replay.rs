@@ -124,9 +124,7 @@ fn main() -> anyhow::Result<()> {
     // What Testdeck had learned when the first of them came.
     db.execute("DELETE FROM jobs WHERE started_unix >= ?1", [from])?;
     drop(db);
-    let mut config: Config = toml::from_str(&std::fs::read_to_string(
-        path.with_file_name("config.toml"),
-    )?)?;
+    let mut config = Config::load(&path.with_file_name("config.toml"))?;
     let slots = std::env::temp_dir().join(format!("td-replay-{}", std::process::id()));
     config.mirror_dir = slots.to_string_lossy().into_owned();
     let shared = AppState::new(config, None, Deps::fake());

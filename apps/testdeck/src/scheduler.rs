@@ -1166,7 +1166,7 @@ mod tests {
             ram_free_min_gb: 3.0,
             ram_per_worker_gb: 0.75,
             max_workers_per_job: 8,
-            ..Config::default()
+            ..Config::round_limits()
         }
     }
 
@@ -1175,7 +1175,7 @@ mod tests {
         Config {
             cpu_threshold: 95.0,
             ram_free_min_gb: 3.0,
-            ..Config::default()
+            ..Config::round_limits()
         }
     }
 
@@ -1753,7 +1753,7 @@ mod tests {
             ram_free_min_gb: 0.0,
             max_workers_per_job: 64,
             cores_reserved: 0,
-            ..Config::default()
+            ..Config::round_limits()
         }
     }
 
@@ -1861,7 +1861,7 @@ mod tests {
             ram_free_min_gb: 0.0,
             ram_per_worker_gb: 0.1,
             max_workers_per_job: 64,
-            ..Config::default()
+            ..Config::round_limits()
         }
     }
 
