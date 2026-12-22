@@ -1,13 +1,14 @@
 # Changelog
 
 ## Unreleased
-- **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 674 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), old and new: median wait 1,699 and 109 s, 90 % under 4,061 and 2,526 s, longest 4,407 and 3,059 s. The idle share of the processor stays about 60 %: memory is what is full.
+- **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 675 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), before and after all changes of this day: median wait 1,699 and 71 s, 90 % under 4,061 and 1,549 s, longest 4,407 and 3,822 s, all done after 227 and 188 min. The idle share of the processor stays about 60 %: memory is what is full.
   - A command through `heavy.sh` that is no build, type check or lint is a script: 1 GB, or what scripts like it used.
   - A job that does nothing for 2 minutes is shown as idle, and others use its place.
-  - Teams take turns, told apart by thread or session; the priority of a waiting job rises every 15 minutes. A limit of jobs per team changed nothing in the replay, so there is none.
+  - The jobs of one thread stay together, owner ("when a test from a thread is first in queue, testdeck prioritises all other tests from this thread"): when a job of a thread starts, what that thread has waiting comes next; what it sends later is the next set. Replay with 14 shifted arrivals at 9, 10.3 and 11.5 GB, against teams that take turns: the time until a set of a thread is done is 11, 1 and 8 % shorter, for sets of five or more jobs 12, 5 and 9 %, and the longest stays within 3 %. Letting the thread with the least work go first gained less.
+  - The priority of a waiting job rises every 15 minutes. A limit of jobs per team changed nothing in the replay, so there is none.
   - `priorities.txt` in Testdeck's data folder: the Master sets which batch goes first.
   - A waiting job holds 1 or 2 processes (3 to 5 before) and starts none while it waits; a job that starts no longer wakes all the others.
-  - Smaller jobs that fit pass the first job while it waits for memory, for five minutes from when it stands first. The two minutes counted from when it lined up, so in a long queue nothing passed. Replay of 862 jobs, before and after: median wait 1,136 and 349 s, 90 % under 2,964 and 2,546 s, longest 3,939 and 4,595 s.
+  - Smaller jobs that fit pass the first job while it waits for memory, for five minutes from when it stands first. The two minutes counted from when it lined up, so in a long queue nothing passed. Replay: 2 minutes gave a median wait of 115 s, 5 minutes 89 s, and 10 minutes 68 s with a longer longest wait.
   - The Jobs page and `/status` say in plain words what holds the queue back; `room_for_team` says whether another team fits: not while 10 jobs wait or the processor is full.
 - **Fewer programs per agent command, owner 2026-12-22** ("Yes start 1 2 and 4"). The Testdeck line "Windows and short programs" used 6 to 12 cores; Windows itself was about 1.5 of them.
   - `gate/await.sh` waits for a background command without starting a program; the hook puts it in the place of the old `until grep ...; do sleep 5; done` loop.

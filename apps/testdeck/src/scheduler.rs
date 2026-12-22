@@ -52,7 +52,7 @@ const WORKERS_PER_CORE: f32 = 1.5;
 const OTHER_WORKER_CAP: u32 = 8;
 /// A first job that does not fit lets a smaller one behind it start, but only this long, counted from when it was first
 /// in line and did not fit (not from when it lined up: in a long queue every job has waited longer, and nothing would
-/// pass). Replayed 2026-12-22: 120 s had a median wait of 563 s, 300 s 349 s, and 600 s made the longest wait 800 s longer.
+/// pass). Replayed 2026-12-22: the median wait was 115 s with 120 s, 89 s with 300 s and 68 s with 600 s, but the longest grew with 600.
 pub const BACKFILL_SECS: Secs = 300.0;
 
 /// After that only quick jobs still pass (`Request::quick`), this many at a time, so the big one is not held for long.
@@ -108,7 +108,7 @@ pub struct Request {
     pub cwd: String,
     pub command: String,
     pub requester: String,
-    /// The agent thread that asks, whatever checkout its jobs run in (`naming::team`): the queue takes turns between
+    /// The agent thread that asks, whatever checkout its jobs run in (`naming::team`): the queue keeps the jobs together of
     /// teams. Empty counts as the requester.
     #[serde(default)]
     pub team: String,
@@ -171,8 +171,10 @@ pub struct Queued {
     pub last_poll: Secs,
     /// Why it has not started, in plain words (set by `admit`).
     pub why: String,
-    /// Moved by hand, or stopped for low RAM and back at the head: it keeps its place, whoever's turn it is.
+    /// Moved by hand, or stopped for low RAM and back at the head: it keeps its place, whoever comes next.
     pub placed: bool,
+    /// The number of the set it belongs to, once a job of that set started (`Scheduler::start_set`).
+    pub set: Option<u64>,
     /// Since when it is first in line and does not fit: from here `BACKFILL_SECS` count.
     pub blocked_since: Option<Secs>,
 }
@@ -412,6 +414,8 @@ pub struct Scheduler {
     next_seq: u64,
     /// The big job at the head that everything but quick jobs waits for (set by `admit`).
     held: Option<Ticket>,
+    /// The sets that started so far.
+    sets: u64,
     last_grow: Option<Secs>,
     last_shrink: Option<Secs>,
     cancelled: HashMap<Ticket, (String, Secs)>,
@@ -465,6 +469,7 @@ impl Scheduler {
             last_poll: now,
             why: String::new(),
             placed: false,
+            set: None,
             blocked_since: None,
         };
         if q.req.requeue_of.is_some() {
@@ -699,21 +704,18 @@ impl Scheduler {
     }
 
     /// Puts the queue in the order of the grants. A gate first (setting), then by priority, which rises with the
-    /// time a job waits. Among equals the teams take turns: the first waiting job of every team, then the second of every team,
-    /// where a running job counts as a turn taken (not a quick one, else a team's small jobs would push its big one
-    /// back; not an idle one). The older job goes first within a turn. The big job that everything waits for stays first
-    /// among its equals until it starts, else a new turn would take the RAM that came free for it. A placed job keeps
+    /// time a job waits. Among equals the set of a team that started goes before the others, the set that started first at
+    /// the front (`start_set`); the rest is first come, first served. The big job that everything waits for stays first
+    /// among its equals until it starts, else a new set would take the RAM that came free for it. A placed job keeps
     /// its place.
     fn arrange(&mut self, gate_first: bool, now: Secs) {
-        let mut turns: HashMap<String, u32> = HashMap::new();
-        for r in self.running.iter().filter(|r| !r.idle && !r.req.quick) {
-            *turns.entry(r.req.team().to_string()).or_default() += 1;
-        }
+        let held = self.held;
         let rank = |q: &Queued| {
             let (gate, level, seq) = Self::rank(gate_first, q);
             let rises = ((now - q.enqueued_at) / RISE_SECS).max(0.0) as i32;
-            let level = level.clamp(-TOP_PRIORITY, TOP_PRIORITY);
-            (gate, level + rises * RISE_LEVELS, seq)
+            let level = level.clamp(-TOP_PRIORITY, TOP_PRIORITY) + rises * RISE_LEVELS;
+            let set = (q.set.is_some(), Reverse(q.set));
+            (gate, level, Some(q.ticket) == held, set, seq)
         };
         let (mut placed, mut rest) = (Vec::new(), Vec::new());
         for (i, q) in std::mem::take(&mut self.queue).into_iter().enumerate() {
@@ -723,21 +725,28 @@ impl Scheduler {
             }
         }
         rest.sort_by_key(|q| Reverse(rank(q)));
-        let mut order: Vec<_> = rest
-            .into_iter()
-            .map(|q| {
-                let turn = turns.entry(q.req.team().to_string()).or_default();
-                *turn += 1;
-                let (gate, level, seq) = rank(&q);
-                let held = Some(q.ticket) == self.held;
-                ((gate, level, held, Reverse(*turn), seq), q)
-            })
-            .collect();
-        order.sort_by_key(|(key, _)| Reverse(*key));
-        self.queue = order.into_iter().map(|(_, q)| q).collect();
+        self.queue = rest;
         for (i, q) in placed {
             self.queue.insert(i.min(self.queue.len()), q);
         }
+    }
+
+    /// A job starts: what its team has waiting is one set now and comes next, so the thread that waits for all of it can
+    /// go on (owner 2026-12-22). What the team sends later is no part of it, so no team holds the queue for ever.
+    /// Whether the order of the queue changed.
+    fn start_set(&mut self, started: &Queued) -> bool {
+        if started.set.is_some() {
+            return false;
+        }
+        self.sets += 1;
+        let mut found = false;
+        for q in &mut self.queue {
+            if q.set.is_none() && q.req.team() == started.req.team() {
+                q.set = Some(self.sets);
+                found = true;
+            }
+        }
+        found
     }
 
     /// Grants from the head of the queue while the next job fits; returns (ticket, workers) per grant and leaves
@@ -795,6 +804,7 @@ impl Scheduler {
                 break;
             }
             let q = self.queue.remove(i);
+            let set = self.start_set(&q);
             grants.push((q.ticket, workers));
             self.running.push(Running {
                 ticket: q.ticket,
@@ -815,6 +825,11 @@ impl Scheduler {
                 busy: 0,
                 peak_gb: 0.0,
             });
+            if set {
+                // Its set comes next, before the jobs further on in the old order: look again from the front.
+                self.arrange(cfg.gate_first, env.now);
+                (i, blocked, big, quick_only) = (0, None, false, false);
+            }
         }
         self.explain(cfg, env, blocked);
         grants
@@ -1969,7 +1984,7 @@ mod tests {
         assert_eq!(s.running[1].req.suites, Some(1));
         assert_eq!(
             s.queue[0].why,
-            "Waits for memory: needs 4.8 GB, 3.2 GB is free."
+            "Waits for memory: needs 4.8 GB, 3.1 GB is free."
         );
         s.enqueue(small_job(), 1100.0, true);
         assert_eq!(s.admit(&cfg, &env(1300.0, 0.0, 3.2)).len(), 1);
@@ -2124,6 +2139,10 @@ mod tests {
         of_team(team, req(Kind::Script))
     }
 
+    fn req_of(team: &str, kind: Kind) -> Request {
+        of_team(team, req(kind))
+    }
+
     /// A PC on which nothing fits, to look at the order only.
     fn full(now: Secs) -> Env {
         env(now, 100.0, 0.0)
@@ -2198,40 +2217,71 @@ mod tests {
         assert!(s.admit(&modern(), &env(1200.0, 0.0, 30.0)).is_empty());
     }
 
-    #[test]
-    fn e3_teams_take_turns_inside_a_priority() {
+    /// Tickets 1 a, 2 b, 3 c, 4 a, 5 b, 6 a, one second after another.
+    fn three_teams() -> Scheduler {
         let mut s = Scheduler::new();
-        // Team a sends four, then b two and c one; b's second has a higher priority.
-        for (team, priority) in [
-            ("a", 0),
-            ("a", 0),
-            ("a", 0),
-            ("a", 0),
-            ("b", 0),
-            ("b", 5),
-            ("c", 0),
-        ] {
-            s.enqueue(
-                Request {
-                    priority,
-                    ..script(team)
-                },
-                1000.0,
-                true,
-            );
+        for (i, team) in ["a", "b", "c", "a", "b", "a"].into_iter().enumerate() {
+            s.enqueue(script(team), 1000.0 + i as f64, true);
         }
-        s.admit(&modern(), &full(1001.0));
-        assert_eq!(order(&s), [6, 1, 7, 2, 5, 3, 4]);
-        // A running job is a turn taken: a's next one goes behind the first of every other team.
-        s.queue.retain(|q| q.ticket != 6);
-        let first = s.queue.remove(0);
-        let mut other = queued(&[Kind::Script]);
-        other.admit(&modern(), &env(1000.0, 0.0, 30.0));
-        let mut run = other.running.remove(0);
-        run.req = first.req;
-        s.running.push(run);
-        s.admit(&modern(), &full(1002.0));
-        assert_eq!(order(&s), [5, 7, 2, 3, 4]);
+        s
+    }
+
+    /// Starts one job: the first in line, when only one fits.
+    fn start_one(s: &mut Scheduler, now: Secs) -> Ticket {
+        s.running.clear();
+        let started = s.admit(&modern(), &env(now, 0.0, 4.2));
+        assert_eq!(started.len(), 1, "{started:?}");
+        started[0].0
+    }
+
+    #[test]
+    fn when_a_job_of_a_team_starts_the_others_it_has_waiting_come_next() {
+        let mut s = three_teams();
+        s.admit(&modern(), &full(1006.0));
+        assert_eq!(order(&s), [1, 2, 3, 4, 5, 6], "first come, first served");
+        assert_eq!(start_one(&mut s, 1006.0), 1);
+        // a sends another one while its set runs: it is part of the next set and waits behind b and c.
+        s.enqueue(script("a"), 1007.0, true);
+        s.admit(&modern(), &full(1008.0));
+        assert_eq!(order(&s), [4, 6, 2, 3, 5, 7]);
+        let rest: Vec<_> = (0..6)
+            .map(|i| start_one(&mut s, 1009.0 + i as f64))
+            .collect();
+        assert_eq!(rest, [4, 6, 2, 5, 3, 7]);
+    }
+
+    #[test]
+    fn priority_goes_before_the_set_that_started_and_the_set_that_started_first_before_the_second()
+    {
+        let mut s = three_teams();
+        assert_eq!(start_one(&mut s, 1006.0), 1);
+        // A job of b fills in beside it, so b's set starts too, behind the one of a.
+        let i = s.index(2).unwrap();
+        let b = s.queue.remove(i);
+        s.start_set(&b);
+        let urgent = Request {
+            priority: 5,
+            ..script("c")
+        };
+        let urgent = s.enqueue(urgent, 1007.0, true);
+        s.admit(&modern(), &full(1008.0));
+        assert_eq!(order(&s), [urgent, 4, 6, 5, 3]);
+    }
+
+    /// The set of a cannot start for memory: the others fill the PC, and a's job keeps the first place.
+    #[test]
+    fn a_job_of_the_set_that_does_not_fit_leaves_no_core_idle() {
+        let mut s = Scheduler::new();
+        s.enqueue(script("a"), 1000.0, true);
+        let big = s.enqueue(req_of("a", Kind::Build), 1000.0, true);
+        for team in ["b", "c"] {
+            s.enqueue(script(team), 1001.0, true);
+        }
+        // 3 GB above the reserve: a's script takes 1, its build needs 3, the scripts of b and c fit.
+        let started = s.admit(&modern(), &env(1002.0, 0.0, 6.2));
+        let started: Vec<_> = started.iter().map(|g| g.0).collect();
+        assert_eq!(started, [1, 3, 4]);
+        assert_eq!(order(&s), [big]);
     }
 
     #[test]
@@ -2301,7 +2351,7 @@ mod tests {
             ..script("a")
         };
         let big = s.enqueue(big, 1001.0, true);
-        // Nobody else waits, so it is the head, although it is the second turn of its team.
+        // Nobody else waits, so it is the head.
         s.admit(&modern(), &env(1130.0, 0.0, 5.0));
         // Its five minutes at the head are over.
         for i in 0..4 {
@@ -2374,8 +2424,8 @@ mod tests {
             s.enqueue(script(team), 1000.0, true);
         }
         s.admit(&modern(), &full(1000.0));
-        assert_eq!(order(&s), [1, 3, 4, 2]);
-        assert!(s.move_ticket(2, true));
+        assert_eq!(order(&s), [1, 2, 3, 4]);
+        assert!(s.move_ticket(3, true));
         s.admit(&modern(), &full(1001.0));
         assert_eq!(order(&s), [1, 3, 2, 4]);
         s.queue.remove(0);

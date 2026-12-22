@@ -458,6 +458,7 @@ mod tests {
             last_poll: 0.0,
             why: why.into(),
             placed: false,
+            set: None,
             blocked_since: None,
         }
     }

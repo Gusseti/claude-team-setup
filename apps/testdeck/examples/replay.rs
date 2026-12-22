@@ -3,7 +3,9 @@
 //!
 //!   cargo run --release --example replay -- <history.db> <from unix> <to unix> [free GB without jobs] [other cores]
 //!
-//! `REPLAY_OFF` (see `off`) leaves a change out. The database is copied first and never changed. The settings come from the `config.toml` beside it. What the history
+//! `REPLAY_OFF` (see `off`) leaves a change out. `REPLAY_RESTARTS` names the unix times at which Testdeck started in that
+//! time: its ticket numbers begin again there. `REPLAY_SEED` shifts every arrival by up to a minute, to tell a gain from luck.
+//! The database is copied first and never changed. The settings come from the `config.toml` beside it. What the history
 //! does not hold is estimated: a job came at the latest when a job with a higher ticket started; it needs its measured
 //! time and memory, whatever runs beside it; and it uses the average cores of its kind (`cores`).
 use rusqlite::{Connection, OpenFlags};
@@ -23,7 +25,7 @@ struct Job {
     holder: bool,
 }
 
-/// `REPLAY_OFF=scripts,idle,turns` leaves out what those changes do, to see what each is worth.
+/// `REPLAY_OFF=scripts,idle,sets` leaves out what those changes do, to see what each is worth.
 fn off(change: &str) -> bool {
     std::env::var("REPLAY_OFF").is_ok_and(|v| v.split(',').any(|o| o == change))
 }
@@ -34,7 +36,7 @@ fn complete(c: &Core, req: &mut Request) {
     if off("scripts") && req.kind == Kind::Script {
         req.kind = Kind::Build;
     }
-    if off("turns") {
+    if off("sets") {
         req.team = "everybody".into();
     }
 }
@@ -94,8 +96,31 @@ fn trace(db: &Connection, from: f64, to: f64) -> rusqlite::Result<Vec<Job>> {
         })
     })?;
     let mut jobs = rows.collect::<rusqlite::Result<Vec<Job>>>()?;
+    // Ticket numbers start again at each start of Testdeck, so they give an order only within one run of it.
+    let starts: Vec<f64> = std::env::var("REPLAY_RESTARTS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let run = |t: f64| starts.iter().filter(|s| **s <= t).count();
+    jobs.sort_by_key(|j| run(j.came));
+    let runs: Vec<usize> = jobs.iter().map(|j| run(j.came)).collect();
     for i in (1..jobs.len()).rev() {
-        jobs[i - 1].came = jobs[i - 1].came.min(jobs[i].came);
+        if runs[i - 1] == runs[i] {
+            jobs[i - 1].came = jobs[i - 1].came.min(jobs[i].came);
+        }
+    }
+    if let Some(seed) = std::env::var("REPLAY_SEED")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        for (i, j) in jobs.iter_mut().enumerate() {
+            let mut x = (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ seed.wrapping_mul(0xD134_2543_DE82_EF95);
+            x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            j.came += ((x ^ (x >> 27)) % 60_000) as f64 / 1000.0;
+        }
+        jobs.sort_by(|a, b| a.came.total_cmp(&b.came));
     }
     Ok(jobs)
 }
@@ -140,6 +165,7 @@ fn main() -> anyhow::Result<()> {
     let mut mine: HashMap<Ticket, usize> = HashMap::new();
     let mut waits: Vec<(f64, Kind, u32)> = Vec::new();
     let mut teams: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut over = vec![0.0_f64; jobs.len()];
     // Seconds with a waiting job, the idle cores and the running jobs in them, and seconds short of memory.
     let (mut queued, mut idle, mut running, mut short) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     while done < jobs.len() {
@@ -161,6 +187,7 @@ fn main() -> anyhow::Result<()> {
         for t in ended {
             let f = c.sched.release(t, Some(0), now).expect("it runs");
             c.learn_peak(&f);
+            over[mine[&t]] = now;
             done += 1;
         }
         let (mut used, mut ram) = (0.0, 0.0);
@@ -220,6 +247,29 @@ fn main() -> anyhow::Result<()> {
     show("test runs", &|k, _| k == Kind::Jest);
     show("12+ files", &|k, files| k == Kind::Jest && files >= 12);
     show("the others", &|k, _| k != Kind::Jest);
+    // A set: jobs of one team that came with less than this many seconds between them. Its time ends with its last job.
+    for gap in [30.0, 120.0, 300.0] {
+        let mut open: HashMap<String, (f64, f64, f64, u32)> = HashMap::new();
+        let mut sets = Vec::new();
+        for (j, end) in jobs.iter().zip(&over) {
+            let who = testdeck::naming::team("", &j.req.requester, &j.req.cwd, &j.req.command);
+            let s = open.entry(who).or_insert((j.came, j.came, *end, 0));
+            if j.came - s.1 > gap {
+                sets.push((s.2 - s.0, s.3));
+                *s = (j.came, j.came, *end, 0);
+            }
+            *s = (s.0, j.came, s.2.max(*end), s.3 + 1);
+        }
+        sets.extend(open.into_values().map(|s| (s.2 - s.0, s.3)));
+        for least in [1, 2, 5] {
+            let mut t: Vec<f64> = sets.iter().filter(|s| s.1 >= least).map(|s| s.0).collect();
+            t.sort_by(f64::total_cmp);
+            println!(
+                "SETS gap {gap:3.0} of {least}+ jobs: {:3}, time to the last job done: mean {:5.0} median {:5.0} p90 {:5.0} longest {:5.0}",
+                t.len(), t.iter().sum::<f64>() / t.len() as f64, at(&t, 0.5), at(&t, 0.9), at(&t, 1.0)
+            );
+        }
+    }
     let mut medians: Vec<f64> = teams
         .into_values()
         .map(|mut w| {

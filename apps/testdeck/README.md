@@ -48,13 +48,15 @@ job get at most 8 unless they name a number. A job that does not fit does not ho
 first five minutes it stands first in line. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
-**The order: priority, then turns** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first. Among equals the
-agent teams take turns: the first waiting job of each team, then the second of each; a running job counts as a turn taken (a quick or idle one does not).
-A team is the thread or session that asks (`TESTDECK_TEAM`, else the T3 thread, else the Claude session), else the batch
-number in its checkout, folder or command, else the session in its folder, else the checkout. Every 15 minutes a job waits its priority rises by 5, so
-none waits for ever and important work keeps a lead. A priority counts as at most 20. A big job that everything waits for keeps its place until it starts, and so does a job you
-move by hand. From the third waiting test run of one or two files on, a team is told to send them as one run (only told,
-never refused).
+**The order: priority, then the thread that started** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first.
+Among equals the first job that came goes first, and when it starts, everything its thread has waiting comes next: a thread
+usually waits for all of it before it can go on. What the thread sends later is its next set and waits behind the others, so
+no thread holds the queue for ever. A job of the set that does not fit now leaves no core idle: others fill in.
+A thread (a team in the code) is who asks: `TESTDECK_TEAM`, else the T3 thread, else the Claude session, else the batch
+number in its checkout, folder or command, else the session in its folder, else the checkout. Every 15 minutes a job waits
+its priority rises by 5, so none waits for ever and important work keeps a lead. A priority counts as at most 20. A big job
+that everything waits for keeps its place until it starts, and so does a job you move by hand. From the third waiting test run
+of one or two files on, a team is told to send them as one run (only told, never refused).
 
 **The priority file** is `%LOCALAPPDATA%\Testdeck\priorities.txt`, written by whoever hands out the work and read each time
 jobs are admitted. One rule per line; the first that fits decides, and no rule means 0:

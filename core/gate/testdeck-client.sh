@@ -13,7 +13,7 @@
 #   td_release [exit code]   releases the ticket and stops the heartbeats
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
-# TD_PRIORITY (integer; without it Testdeck reads its priorities.txt), TESTDECK_TEAM (who asks, for the turns of the queue; default the T3
+# TD_PRIORITY (integer; without it Testdeck reads its priorities.txt), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
 # thread, else the Claude session). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
 # worker count may change while it runs: testdeck-runner.js).

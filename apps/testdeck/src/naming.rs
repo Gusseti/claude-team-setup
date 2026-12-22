@@ -204,7 +204,7 @@ fn is_session(part: &str) -> bool {
         })
 }
 
-/// Who asks, for the turns of the queue: the thread the client names, else the batch in the checkout, the folder or the
+/// Who asks, to keep the jobs of one thread together in the queue: the thread the client names, else the batch in the checkout, the folder or the
 /// command, else the session whose folder it runs in, else the checkout. Many teams work from one checkout or from a
 /// folder called "scratchpad", so the checkout alone put them all in one.
 pub fn team(sent: &str, requester: &str, cwd: &str, command: &str) -> String {
