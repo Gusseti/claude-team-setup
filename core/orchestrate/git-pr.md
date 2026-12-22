@@ -6,7 +6,7 @@ Read this file before the first push.
 
 Every issue, follow-up and review fix of the batch goes into that one PR as commits. Exceptions that get their own PR:
 
-- a batch over about 40 changed files (owner). Cut it between issues, never through one. The first PR gets its full check, review and merge while the next part is built on its branch; that part merges staging when the first is in. Each part works alone on staging. Deleted files, locale files and recorded test files do not count;
+- a batch over about 30 changed files (owner). Cut it between issues, never through one. The first PR gets its full check, review and merge while the next part is built on its branch; that part merges staging when the first is in. Each part works alone on staging. Deleted files, locale files and recorded test files do not count;
 - a staging red: a small fix PR at once, also when your batch caused or found it;
 - an owner answer that comes after the merge;
 - a bug in the batch's own path that its live check on staging after the merge finds, when a failing test proves the cause and the fix is about 3 source files at most (one-line locale files are not counted), with a full check and a delta review. A bigger one is a new issue. A check before the merge fixes what it finds in the same PR.

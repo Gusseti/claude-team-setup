@@ -57,7 +57,7 @@ GitHub Issues; `docs/TASKS.md` and `CLAUDE.md` win. Claim before any work; never
 ## Git, PRs, gate
 
 - **Sync check, always:** at run start, before creating worktrees, and before every merge, push or release: `git fetch`, `git log HEAD..origin/<branch>`, `git diff --stat HEAD...origin/<branch>`. On new commits pull or rebase first, cut worktrees again, never force-push over others. Before a PR merge a new base commit asks for this only when it changed a file the PR changes (the merge guard refuses then).
-- **PR sizing and gate (owner).** ONE PR per batch, up to about 40 changed files (a second PR above that), all its issues, one commit per task, one fragment `changes/<branch-slug>.md`; a staging red gets its own small fix PR at once. The full gate runs only before a production release or when asked. Exceptions, caps and counting: `~/.claude/orchestrate/git-pr.md`; read it before the first push.
+- **PR sizing and gate (owner).** ONE PR per batch, up to about 30 changed files (a second PR above that), all its issues, one commit per task, one fragment `changes/<branch-slug>.md`; a staging red gets its own small fix PR at once. The full gate runs only before a production release or when asked. Exceptions, caps and counting: `~/.claude/orchestrate/git-pr.md`; read it before the first push.
 
 ## Triage and delegation
 

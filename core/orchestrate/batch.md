@@ -11,7 +11,7 @@ Read this when your first message says "Master batch B<n>". The message itself h
 
 ## While you work
 - One builder subagent per part, at the same time, with disjoint file lists. Stay out of the files of the batches the message names; when you need one, make the smallest possible change and merge the integration branch before the check.
-- One PR for the whole batch, one commit per issue, up to about 40 changed files. A bigger batch makes a second PR (`git-pr.md`, owner). Push the first commit and open a draft PR within 20 minutes. The time box runs from the claim to an open, complete PR: 60 minutes in a normal batch, 90 in any other, unless the message says so.
+- One PR for the whole batch, one commit per issue, up to about 30 changed files. A bigger batch makes a second PR (`git-pr.md`, owner). Push the first commit and open a draft PR within 20 minutes. The time box runs from the claim to an open, complete PR: 60 minutes in a normal batch, 90 in any other, unless the message says so.
 - When all builders have pushed and the PR body is final, start the review (or your own read on path S), the full check with `check-receipt.sh --all` and, for a changed screen, the live check in ONE turn, then ONE fix round, then `land.sh` (`check.md`, `ui.md`, `finish.md`).
 - You may merge your own PR into the integration branch when the project's CLAUDE.md allows. Nothing goes to production, and no request goes to production.
 - Small problems: fix the small and safe ones in the files you change and drop the others. Only a real bug goes into the report, as `BUG: path:line - what goes wrong, and for whom - <reproduced|reasoned>`, at most 3.

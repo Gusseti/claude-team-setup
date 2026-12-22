@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Smaller PRs and fewer teams, owner 2026-12-22** ("Ok do all!" on the speed review). A PR holds about 30 changed files (40 before): over 48 hours, PRs of 1 to 20 files merged in 0.5 hours, 21 to 80 in 1.5 to 1.7, larger ones in 2.8 (median, first commit to merge). At most 8 working threads: with twice as many jobs at once, fewer PRs merged an hour.
 - **`jt.sh` refuses a pattern that matches the folder of the run.** `writeOff.test` in worktree `b1107-writeoff` matched every path and ran all 3,679 test files for over 11 minutes on a full queue (2026-12-22). `JT_ALLOW_ALL=1` still allows a whole run on purpose.
 - **The Master may order a third or later small fix, owner 2026-12-22** ("Yes, when it is small and safe"): a few lines, already tried by the reviewer, and nothing goes in that is worse than on staging. The owner is told afterwards (`finish.md`, no. 5).
 - **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 675 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), before and after all changes of this day: median wait 1,699 and 71 s, 90 % under 4,061 and 1,549 s, longest 4,407 and 3,822 s, all done after 227 and 188 min. The idle share of the processor stays about 60 %: memory is what is full.
