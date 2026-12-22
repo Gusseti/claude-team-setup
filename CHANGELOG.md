@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Shorter batch messages, owner 2026-12-22.** The part that is the same for every batch is `core/orchestrate/batch.md`; the message holds the issues, what was checked, the neighbours and the proof.
 - **Testdeck: full workers for every run, owner 2026-12-22** ("i want workers to always be maxed out and testdeck only controlling the cores per test job"). About 120 of 290 runs started with 1 worker; the same 111 files took 62 to 65 s with 9 or more and 100 to 222 s with 1.
   - A test run keeps at least 12 workers (database run: 8) and waits when the memory for them is not free. The cores no longer decide when it starts; all workers together stay at 1.5 per usable core.
   - Lint, type checks and builds reserve the memory they really used the last five times.

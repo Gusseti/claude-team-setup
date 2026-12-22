@@ -49,27 +49,19 @@ Effort (owner): `normal` batches run as Sonnet at `medium`; batches that touch s
 ## Batch message template
 
 ```
-/orchestrate Master batch B<n> (<severity>).
+Master batch B<n> (<severity>[, EFFORT=medium]). Read ~/.claude/orchestrate/batch.md first: it holds the rules and the report format of every batch.
+[ALONE: <reason>]
 Issues, in this order:
 - #<n> <title>: <note>
-Staging now: <the 3-6 master-status lines that matter for these areas, copied inline>
-One PR for the whole batch (all issues, fixes and follow-ups as commits); one Opus review of its final diff when it touches a critical area, else your own read of it (orchestrate.md "Reviews").
-Proof suites: <exact test files that prove each issue; the rest of the proof set is check.md (list what ran in the PR body); never whole folders>
-Rules as usual: project CLAUDE.md, `.claude/team/orchestrate.md` if it exists, ~/.claude/commands/orchestrate.md. Do not read master-status.md whole; `head -8` it (newest first) only before a real-DB run or a merge. Push and open the PR as soon as the first commit exists; after every builder report check HEAD equals origin/<branch>. Search open issues touching the same files before claiming; pull in small ones that fit, list bigger ones. You may merge your own PR into staging when CLAUDE.md allows, in one step with `land.sh` (finish.md) (a migration PR: see the overlay's brief additions). For a `status: owner-decision` issue read its comments first; build only if answered, else post options and a recommendation.
-Time box 60 minutes from claim to an open PR (at 45 without one, split or report the blocker).
-Small problems: fix the small and safe ones in the files you change; drop every other one without writing it down. Only a real bug (wrong result for a user or the stock, lost work or data, a leak, a crash) goes into the report, as `BUG: path:line - what goes wrong - <reproduced|reasoned>`, at most 3.
-Usage limit hit: write .claude/reports/<YYYY-MM-DD>-B<n>-handoff.md with what is done and left, send the report, stop.
-Report to the Master Thread only when the owner is needed, a migration PR is ready, or the batch ends: t3_thread_send (threadId <master thread id>, mode queue), at most 6 lines:
-Report B<n>: <owner | migration-ready | done | blocked>
-PR: #<n> merged | open head <sha> (migration yes/no)
-Tests: <what ran or did not>
-Review: Opus <verdict> | self (no critical area)
-Open: <parts left with issue numbers, BUG lines, or "none">
-Owner: <exact question with options, or "none">
-At the end: close or note every issue, release claims, run clean-worktrees.sh --apply, then stop. This thread is not used again.
+Checked on origin/<integration branch> <sha>: <what of the premise holds, what is still only read>
+Parts: <one builder per part, with its issues>
+Beside you: <each running batch, its PR and the files to stay out of>
+Staging now: <the master-status lines that matter for these areas>
+Branch <name>, review path <R (why) | S>.
+Proof: <the tests that prove each issue, the live check, the core set or the stock proof when they apply>
 ```
 
-`<master thread id>` is the machine key `TEAM_MASTER_THREAD` (`~/.claude/gate/team-setup.env`; `currentThreadId` from `t3_thread_list` when it is unset). Only build-work messages start with `/orchestrate`.
+`<master thread id>` is the machine key `TEAM_MASTER_THREAD` (`~/.claude/gate/team-setup.env`; `currentThreadId` from `t3_thread_list` when it is unset). The message is plain text: a slash command in a message from another thread is not run by Claude Code, so it names the file to read.
 
 ## Status file
 
