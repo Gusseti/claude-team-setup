@@ -4,7 +4,7 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 const { runAll } = require('./run-checks');
 
-const CHECKS = ['secret-print-guard.js', 'worktree-guard.js', 'role-guard.js', 'test-queue-wrap.js', 'merge-guard.js'];
+const CHECKS = ['secret-print-guard.js', 'worktree-guard.js', 'role-guard.js', 'test-queue-wrap.js', 'merge-guard.js', 'group-lookups.js'];
 const env = { ...process.env, TEAM_SETUP_ENV: path.join(__dirname, 'no-such.env'), TESTDECK_PORT: '1', MERGE_GUARD_REPOS: 'acme/app', TEAM_SECRET_PRINT_GUARD: '', TEAM_WORKTREE_GUARD: '' };
 const run = (args, input) => {
   const r = spawnSync(process.execPath, args.map((a, i) => (i ? a : path.join(__dirname, a))), { input, encoding: 'utf8', env });

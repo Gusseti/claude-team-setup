@@ -5,7 +5,7 @@
 // Hook decides (Testdeck, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
 // ask Testdeck's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
 // call over 5 minutes lets a subagent's prompt cache expire, and the next request re-writes the whole context). The agent
-// waits as the house rule "Waiting for a command" says: a subagent with the 270-second loop, a main thread by ending
+// waits as the house rule "Waiting for a command" says: a subagent with await.sh, a main thread by ending
 // its turn (owner 2026-12-11; its cache lives 1 hour). Testdeck down: as before.
 const http = require('http');
 
@@ -36,6 +36,20 @@ function wrap(cmd) {
   let inner = cmd;
   if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
   return `bash ~/.claude/gate/heavy.sh bash -c '${inner.replace(/'/g, "'\\''")}'`;
+}
+
+// The wait loop of the old house rule, `timeout 270 bash -c 'until grep -qF "[exited with code" <file>; do sleep 5; done'`, becomes
+// await.sh, which starts no program while it waits (owner 2026-12-22). Every file has to end; another loop stays as it is.
+const LOOP = /\btimeout (\d+) bash -c (["'])until ((?:(?!\2)[^\n]|(?<=\\)")+?); do sleep \d+(?:\.\d+)?; done\2/g;
+const LOOK = /^grep -qF (?:"|'|\\")\[exited with code(?:"|'|\\") (?:"([^"'\\]+)"|'([^"'\\]+)'|\\"([^"'\\]+)\\"|([^\s"'\\;|&]+))$/;
+function quietWait(cmd) {
+  const out = cmd.replace(LOOP, (loop, secs, quote, looks) => {
+    const files = looks.split(' && ').map((l) => { const m = LOOK.exec(l.trim()); return m && (m[1] || m[2] || m[3] || m[4]); });
+    // In single quotes a $ belongs to the inner shell, and a quoted ~ or * would no longer expand.
+    if (files.some((f) => !f || /[`~*?]/.test(f) || (quote === "'" && f.includes('$')))) return loop;
+    return `bash ~/.claude/gate/await.sh -q -s ${secs} ${files.map((f) => `"${f}"`).join(' ')}`;
+  });
+  return out === cmd ? null : out;
 }
 
 // A segment that runs jt.sh/heavy.sh (optionally behind env vars, timeout or bash), not one that only mentions it (echo, grep).
@@ -70,7 +84,7 @@ function decide(st, toolInput, sub) {
   const blocked = st.paused || st.gate_asking || running.some((r) => r.kind === 'gate');
   const wait = !sub
     ? 'do other work that does not need it, else end your turn (in T3 Code first call t3_background_wait with its task id); you are woken when it ends, so never poll it'
-    : 'wait with ONE foreground call of at most 270 s, repeated until it ends: timeout 270 bash -c \'until grep -qF "[exited with code" <output file>; do sleep 5; done\'; tail -n 30 <output file>';
+    : 'wait with ONE foreground call of at most 270 s, repeated until it ends: bash ~/.claude/gate/await.sh <output file>';
   if (free && !blocked && queue.length === 0) return toolInput.timeout ? null : { input: { run_in_background: true }, note: `This command runs in the background ${sub ? ' so your prompt cache does not expire' : ''}; ${wait}.` };
   return {
     input: { run_in_background: true },
@@ -84,6 +98,8 @@ async function hook(input) {
   const wrapped = typeof cmd === 'string' ? wrap(cmd) : null;
   const heavy = !!wrapped || (typeof cmd === 'string' && callsGate(cmd));
   const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input, !!input.agent_id) : null;
+  const quiet = !wrapped && !d && typeof cmd === 'string' ? quietWait(cmd) : null;
+  if (quiet) return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, command: quiet } } };
   if (!wrapped && !d) return null;
   const out = { hookSpecificOutput: { hookEventName: 'PreToolUse' } };
   if (wrapped) {
@@ -130,7 +146,19 @@ if (require.main === module && process.argv[2] !== '--self-test') {
   dt({ running: [{}, {}, {}], queue: [], free_cores: 8 }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [], free_cores: 1 }, {}, '{"run_in_background":true}');
   dt({ running: [{}, {}], queue: [] }, { run_in_background: true }, 'null');
   const note = (sub) => decide({ running: [], queue: [{}] }, {}, sub).note;
-  if (!/timeout 270/.test(note(true)) || /timeout 270/.test(note(false)) || !/end your turn/.test(note(false))) { console.error('FAIL wait note'); process.exitCode = 1; }
+  if (!/await\.sh/.test(note(true)) || /await\.sh/.test(note(false)) || !/end your turn/.test(note(false))) { console.error('FAIL wait note'); process.exitCode = 1; }
+  const w = (c, want) => { const got = quietWait(c); if (got !== want) { console.error('FAIL quietWait', c, got); process.exitCode = 1; } };
+  const A = 'bash ~/.claude/gate/await.sh -q -s 270';
+  w(`timeout 270 bash -c 'until grep -qF "[exited with code" C:/t/a.output; do sleep 5; done'; tail -n 30 C:/t/a.output`, `${A} "C:/t/a.output"; tail -n 30 C:/t/a.output`);
+  w(`O=/t/a; timeout 270 bash -c "until grep -qF '[exited with code' $O; do sleep 5; done"; cat $O`, `O=/t/a; ${A} "$O"; cat $O`);
+  w(`timeout 270 bash -c "until grep -qF '[exited with code' '$O'; do sleep 3; done"`, `${A} "$O"`);
+  w(`timeout 270 bash -c 'until grep -qF "[exited with code" "C:/t b/a"; do sleep 5; done'`, `${A} "C:/t b/a"`);
+  w(`timeout 270 bash -c "until grep -qF '[exited with code' /t/a && grep -qF '[exited with code' /t/b; do sleep 5; done"`, `${A} "/t/a" "/t/b"`);
+  w(`timeout 270 bash -c "until grep -qF \\"[exited with code\\" /t/a; do sleep 5; done"`, `${A} "/t/a"`);
+  // Others are left alone: one of two files, another text, a variable of the inner shell, a pattern, another test.
+  w(`timeout 270 bash -c "until grep -qF '[exited with code' /t/a || grep -qF '[exited with code' /t/b; do sleep 5; done"`, null);
+  w(`timeout 270 bash -c "until grep -qF 'Tests:' /t/a; do sleep 5; done"`, null); w(`timeout 270 bash -c 'until grep -qF "[exited with code" $O; do sleep 5; done'`, null);
+  w(`timeout 270 bash -c 'until grep -qF "[exited with code" ~/a; do sleep 5; done'`, null); w(`timeout 9 bash -c 'until [ -s a.log ]; do sleep 5; done'`, null); w('git status', null);
   console.log(process.exitCode ? 'self-test FAIL' : 'self-test ok');
   process.exit(process.exitCode || 0);
 }

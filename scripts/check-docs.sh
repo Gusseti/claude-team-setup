@@ -59,7 +59,7 @@ for f in builder-rules archify; do
   [ -f "core/orchestrate/$f.md" ] || fail "core/orchestrate/$f.md is missing (CLAUDE.team.md points at it)"
   has "orchestrate/$f.md" core/rules/CLAUDE.md "CLAUDE.team.md points at the rules that moved out of it"
 done
-has 'timeout 270' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
+has 'await.sh <output file>' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 hasnot 'at most 600000' core/rules/CLAUDE.md "the waiting rule caps one wait at 270 s"
 for n in 1 2 4 13 25; do has "^$n\\. \\*\\*" core/rules/builder-self-check.md "the self-check list keeps its numbers: project overlays name items by number"; done
 ! grep -rnE '\(learn [A-Z]*[0-9]|\(owner [0-9]' core/commands core/orchestrate core/rules/builder-self-check.md core/skills/master-dispatch/SKILL.md core/skills/master-dispatch/briefs.md core/skills/master-dispatch/ticks.md \

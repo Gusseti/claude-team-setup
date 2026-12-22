@@ -18,7 +18,9 @@ const BROWSERS: &str = "Agents' browsers";
 const TEST_LOOKUP: &str = "Test look-up";
 /// The programs of Windows itself, and what no read of the process list can name: processes that live for less than
 /// `EVERY_SECS`, and the ones Windows does not let Testdeck measure.
-pub const WINDOWS: &str = "Windows and short programs";
+/// Measured 2026-12-22: of the 6 to 12 cores in this line Windows itself used about 1.5; the rest were programs that end within
+/// seconds, most of them started by the agents and their git calls.
+pub const WINDOWS: &str = "Short programs (agents, git)";
 /// How many lines of test work without a ticket are shown before the others become one.
 const UNTRACKED: usize = 4;
 /// Parent links followed per process; a longer chain is a reused pid or a loop.

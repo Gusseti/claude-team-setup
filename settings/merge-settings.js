@@ -1,8 +1,8 @@
 // merge-settings.js <template> <settings.json> <apply|dry|check> [backup dir]: merges the team template into a Claude Code
 // settings.json (owner 2026-11-29: settings.json comes from this repository). Called by install.sh.
-//   hooks: every entry of the template that is missing is added (same command, or the same script name under .../hooks/,
-//          counts as present); entries of the machine's own stay. A template entry `run-checks.js a.js b.js` replaces the
-//          single entries of a.js and b.js under the same event and matcher. An entry of a script named in `removedHooks`
+//   hooks: every entry of the template is added, or changed to the template's form when the same script stands there in
+//          another one. An entry of a script of this setup that the template does not have at that event and matcher is
+//          taken out; entries of the machine's own stay. So is an entry of a script named in `removedHooks`
 //          (a hook this setup no longer has) is taken out.
 //   enabledPlugins, extraKnownMarketplaces and each key of "settings": the values the template names are set; for an
 //          object value only its named entries, so a machine's own entries (a local marketplace, another plugin) stay.
@@ -24,36 +24,43 @@ const changes = [];
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// hooks
+// hooks. An entry is known by its script under .../hooks/ and the words after it, in either form (`command` alone, or with `args`).
 const bs = String.fromCharCode(92);
-const key = c => { const x = String(c).split(bs).join('/'); const i = x.indexOf('/hooks/'); return i < 0 ? x : 'hooks:' + x.slice(i + 7).replace(/["']/g, '').trim(); };
+const words = h => [h.command, ...(h.args || [])].join(' ');
+const key = h => { const x = words(h).split(bs).join('/'); const i = x.indexOf('/hooks/'); return i < 0 ? x : 'hooks:' + x.slice(i + 7).replace(/["']/g, '').trim(); };
+const script = h => key(h).split(/\s+/)[0];
+const home = require('os').homedir().split(bs).join('/');
 if (!isObj(cur.hooks)) cur.hooks = {};
-const have = new Set();
-for (const [ev, groups] of Object.entries(cur.hooks)) for (const g of groups) for (const h of (g.hooks || [])) have.add(ev + '|' + (g.matcher || '') + '|' + key(h.command));
-for (const [ev, groups] of Object.entries(t.hooks || {})) {
-  for (const g of groups) {
-    const fresh = (g.hooks || []).filter(h => !have.has(ev + '|' + (g.matcher || '') + '|' + key(h.command)));
-    if (!fresh.length) continue;
-    cur.hooks[ev] = cur.hooks[ev] || [];
-    let dst = cur.hooks[ev].find(x => x.matcher === g.matcher);
-    if (!dst) { dst = Object.assign({}, g, { hooks: [] }); cur.hooks[ev].push(dst); }
-    for (const h of fresh) { dst.hooks.push(h); have.add(ev + '|' + (g.matcher || '') + '|' + key(h.command)); changes.push('hook ' + ev + ' [' + (g.matcher || '') + '] ' + h.command); }
-  }
-}
-
-// run-checks.js runs the named checks in one process: their single entries would run them a second time.
+const wanted = new Map(), ours = new Set();
 for (const [ev, groups] of Object.entries(t.hooks || {})) for (const g of groups) for (const h of (g.hooks || [])) {
-  const [first, ...names] = key(h.command).split(/\s+/);
-  if (first !== 'hooks:run-checks.js') continue;
-  for (const x of cur.hooks[ev] || []) {
-    if ((x.matcher || '') !== (g.matcher || '')) continue;
-    x.hooks = (x.hooks || []).filter(o => { const old = names.some(n => key(o.command) === 'hooks:' + n); if (old) changes.push('remove hook ' + ev + ' [' + (g.matcher || '') + '] ' + o.command + ' (run-checks.js runs it)'); return !old; });
-  }
+  if (h.args) h.args = h.args.map(a => a.replace('$HOME', home));
+  wanted.set([ev, g.matcher || '', key(h)].join('|'), h);
+  ours.add(script(h));
+  // The checks run-checks.js runs: a single entry of one would run it a second time.
+  if (script(h) === 'hooks:run-checks.js') for (const n of key(h).split(/\s+/).slice(1)) ours.add('hooks:' + n);
+}
+// An entry of our scripts stays only where the template has it, and in the template's form.
+for (const [ev, groups] of Object.entries(cur.hooks)) for (const x of groups) {
+  x.hooks = (x.hooks || []).flatMap(o => {
+    if (!ours.has(script(o))) return [o];
+    const id = [ev, x.matcher || '', key(o)].join('|'), h = wanted.get(id), at = ev + ' [' + (x.matcher || '') + '] ' + words(o);
+    if (!h) { changes.push('remove hook ' + at + ' (not in the template)'); return []; }
+    wanted.delete(id);
+    if (!same(o, h)) changes.push('change hook ' + at);
+    return [h];
+  });
+}
+for (const [id, h] of wanted) {
+  const [ev, ...rest] = id.split('|'), matcher = rest.slice(0, -1).join('|');
+  cur.hooks[ev] = cur.hooks[ev] || [];
+  let dst = cur.hooks[ev].find(x => (x.matcher || '') === matcher);
+  if (!dst) { dst = matcher ? { matcher, hooks: [] } : { hooks: [] }; cur.hooks[ev].push(dst); }
+  dst.hooks.push(h); changes.push('hook ' + ev + ' [' + matcher + '] ' + words(h));
 }
 
 // hooks this setup no longer has: their file is gone, so a left entry would fail on every event.
 for (const [ev, groups] of Object.entries(cur.hooks)) {
-  for (const x of groups) x.hooks = (x.hooks || []).filter(o => { const gone = (t.removedHooks || []).some(n => key(o.command) === 'hooks:' + n); if (gone) changes.push('remove hook ' + ev + ' [' + (x.matcher || '') + '] ' + o.command + ' (no longer part of the setup)'); return !gone; });
+  for (const x of groups) x.hooks = (x.hooks || []).filter(o => { const gone = (t.removedHooks || []).some(n => key(o) === 'hooks:' + n); if (gone) changes.push('remove hook ' + ev + ' [' + (x.matcher || '') + '] ' + words(o) + ' (no longer part of the setup)'); return !gone; });
   cur.hooks[ev] = groups.filter(x => x.hooks.length);
   if (!cur.hooks[ev].length) delete cur.hooks[ev];
 }

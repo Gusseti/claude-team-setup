@@ -114,7 +114,7 @@ Free cores are the cores of the PC, minus:
    after that it counts with the cores it is measured to use. MySQL and Redis of the test lanes count with the jobs; a
    young real-database run has already reserved the cores its database uses.
 3. **Other programs with a name** (a browser, a game, the agents, test work without a ticket): in full.
-4. **Windows and short programs:** only what does not fit on cores that are set aside anyway. Those are the cores
+4. **Short programs (agents, git), and Windows itself:** only what does not fit on cores that are set aside anyway. Those are the cores
    kept for you, and the cores a job in its first seconds has reserved and does not use yet, at most as many as it uses:
    much of this work (file system, virus scanner, processes that start and end) is caused by the jobs, and their
    reservation has paid for it. The cores that are busy at the grant plus the workers of the new job never pass the cores
@@ -124,7 +124,7 @@ Free cores are the cores of the PC, minus:
 job that has just ended is not booked as another program. Its lines on the Jobs page add up to the number: the agents,
 "Agents' browsers" (headless or script-driven Chrome), "No ticket: jest in wB12" (a `jest`, `next build`, `tsc`, `eslint` or
 `cargo` process that did not ask for a turn, with the folder of its checkout: that is a leak to close), the four
-largest programs, and "Windows and short programs". A job's own cores are the processor time of its job object between
+largest programs, and "Short programs (agents, git)" (programs that end within seconds, and Windows itself). A job's own cores are the processor time of its job object between
 two readings, so the programs it starts and ends in between count in the job, not in that last line.
 
 ## What `/status` says
