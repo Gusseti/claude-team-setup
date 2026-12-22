@@ -1699,7 +1699,8 @@ mod tests {
         assert_eq!(s.admit(&cfg, &env(1499.0, 0.0, 4.3)).len(), 1);
         s.enqueue(lint(), 1500.0, true);
         assert!(s.admit(&cfg, &env(1500.0, 0.0, 4.3)).is_empty());
-        let next = s.admit(&cfg, &env(1570.0, 0.0, 4.9));
+        // The two lint runs keep their 0.3 GB each.
+        let next = s.admit(&cfg, &env(1570.0, 0.0, 5.5));
         assert_eq!(next[0].0, big, "the memory that came free is for the first");
     }
 
