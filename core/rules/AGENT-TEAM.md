@@ -35,7 +35,6 @@ There are no predefined agents. Every subagent is the built-in `general-purpose`
 - `hooks/worktree-guard.js` (PreToolUse on Bash and PowerShell): refuses `git worktree remove` and a recursive delete under the worktrees folder; `gate/clean-worktrees.sh` is the one removal path. Mode: `TEAM_WORKTREE_GUARD`.
 - `hooks/batch-size-guard.js` (PreToolUse on the T3 launch tool): refuses a batch thread with one issue and no `ALONE: <reason>` line (owner).
 - `hooks/delivery-check.js` (PostToolUse on `Agent`): one line to the lead when a report names a branch that is not committed and pushed.
-- `hooks/checks.js` (Stop hook): typecheck + lint when the working tree changed. Disable: `CLAUDE_TEAM_CHECKS=0`.
 - `git-hooks/pre-commit` -> `hooks/precommit.js`: typecheck + lint + tests before every commit, every repo. Bypass once: `git commit --no-verify`. Disable: `CLAUDE_TEAM_PRECOMMIT=0`.
 - `gate/`: `gate.sh` (full verification gate), `new-worktree.sh`, `clean-worktrees.sh`, `issue-ledger.sh` (open issues vs merged PRs), `rdb-lock.sh` (machine-wide lock for real-DB test runs), `land.sh` (check, merge into the integration branch, deploy wait and issue close in one command). Backups of replaced instruction files are kept there too (`*.bak-<date>`).
 

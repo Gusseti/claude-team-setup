@@ -100,19 +100,12 @@
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$gate/config.sh"
-dry=""; delta=""; serial=""; withrel=""; fresh=""; group=""; all=""
-while :; do case "${1:-}" in --group) shift; group="${1:-}"; [ "$#" -gt 0 ] && shift ;; --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; *) break ;; esac; done
-# --group <pr>,<pr>,... (owner 2026-12-18, the merge queue; see merge-queue.sh): the worktree holds the integration branch plus
-# the heads of those PRs, so HEAD is no PR head. No PR is read, no diff guard and no red-first line runs (the queue ran the
-# diff guard per PR), nothing is posted: the receipt goes to stdout like --dry-run and the queue posts it on each PR.
-if [ -n "$group" ]; then
-  case "$group" in *[!0-9,]*|,*|*,|*,,*) group=""; pr="" ;; *) pr="group-${group//,/_}" ;; esac
-else
-  pr="${1:-}"; [ "$#" -gt 0 ] && shift
-  case "$pr" in ''|*[!0-9]*) pr="" ;; esac
-fi
+dry=""; delta=""; serial=""; withrel=""; fresh=""; all=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; *) break ;; esac; done
+pr="${1:-}"; [ "$#" -gt 0 ] && shift
+case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number | --group pr,pr,...> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -120,8 +113,7 @@ cd "$top" || exit 2
 dirty() { [ -n "$(git status --porcelain --untracked-files=no)" ]; }
 head="$(git rev-parse HEAD)"
 if dirty; then echo "check-receipt: refused: tracked files are modified; commit and push first" >&2; exit 2; fi
-prhead="$head"
-[ -n "$group" ] || prhead="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json headRefOid -q .headRefOid)" || { echo "check-receipt: refused: could not read PR #$pr of $TEAM_GH_REPO" >&2; exit 2; }
+prhead="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json headRefOid -q .headRefOid)" || { echo "check-receipt: refused: could not read PR #$pr of $TEAM_GH_REPO" >&2; exit 2; }
 if [ "$prhead" != "$head" ]; then
   echo "check-receipt: refused: HEAD ${head:0:9} is not the head of PR #$pr (${prhead:0:9}); push or pull first" >&2; exit 2
 fi
@@ -140,7 +132,6 @@ skey() { printf '%s' "$1" | git hash-object --stdin; }
 # test timeout the body does not name, a shortcut with no reason) ends the call before any command runs; it used to fail
 # only after the full jest run (B562: 4 reruns, B672 and B680 too). Its line is added to the receipt after the commands.
 dmode="${TEAM_DIFF_GUARDS:-block}"; dgline=""; dgextra=""
-[ -z "$group" ] || dmode=off
 if [ "$dmode" != off ]; then
   dgb="$(mktemp)"
   if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$dgb" 2>/dev/null; then
@@ -345,7 +336,7 @@ if [ -n "$withrel" ]; then
   [ -z "${TEAM_RELATED_RDB_GREP:-}" ] || ( cd "$wdir" 2>/dev/null && grep -vxFf "$run/related-rdb.txt" "$run/related.txt" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$TEAM_RELATED_RDB_GREP" 2>/dev/null ) >> "$run/related-rdb.txt"
   grep -vxFf "$run/related-rdb.txt" "$run/related.txt" > "$run/related-plain.txt"
   # A file that a plain `cd <run folder> && bash <jt.sh> [--rdb] --files-from <file>` command of this call already runs is not
-  # added again (2026-12-18: the first queue group ran about 450 files twice). Any other form of the command (a filter, a
+  # added again (2026-12-18: one check ran about 450 files twice). Any other form of the command (a filter, a
   # shard, a longer line) drops nothing, and the guard after the run still names a related file that did not run.
   for wc in "${cmds[@]}"; do
     [[ "$wc" =~ ^cd\ \"?${wdir//./\\.}\"?\ \&\&\ bash\ [^\ \;\&\|]*jt\.sh\"?(\ --rdb)?\ --files-from[\ =][^\ \;\&\|]+$ ]] || continue
@@ -492,7 +483,6 @@ if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
 # step in orchestrate.md was easy to skip. Machine key TEAM_RED_FIRST_MODE: `warn` (the default: a WARN line, the receipt
 # passes; the check is per file and a mixed commit can give a false NO-RED), `block` or `off`. Not on a delta check.
 fmode="${TEAM_RED_FIRST_MODE:-warn}"
-[ -z "$group" ] || fmode=off
 if [ "$fmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   fbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"
   mapfile -t ftests < <([ -n "$fbase" ] && git diff --name-only --diff-filter=AM "$fbase" HEAD 2>/dev/null | grep -E '\.(test|spec|pw)\.')
@@ -581,6 +571,6 @@ if [ -n "$failed" ]; then
 fi
 kind="Check"; [ -n "$delta" ] && kind="Delta check"
 body="$kind: PASS (head $head)"$'\n\n'"$lines"
-if [ -n "$dry" ] || [ -n "$group" ]; then printf '%s' "$body"; exit 0; fi
+if [ -n "$dry" ]; then printf '%s' "$body"; exit 0; fi
 printf '%s' "$body" | gh pr comment "$pr" -R "$TEAM_GH_REPO" --body-file - >/dev/null || { echo "check-receipt: the check passed but the comment could not be posted on PR #$pr" >&2; exit 2; }
 echo "check-receipt: posted \"$kind: PASS (head ${head:0:9})\" on PR #$pr"

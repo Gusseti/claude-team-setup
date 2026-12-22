@@ -9,7 +9,7 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 ## Changing a rule file, script, hook or agent
 
 1. Edit it here (under `core/`, `project-template/`, `settings/`, `config/`, `scripts/`, `docs/`).
-2. Run the one check: `node scripts/check.mjs` (about half a minute, everything at once: syntax, the tests the hooks bring themselves, secrets, project names, rule text and one real install into a temporary folder). It does not run the gate scripts for real: try a changed script once by hand on the case you changed and say so in the commit. Only for a change of `land.sh` or `merge-queue.mjs`, which merge code by themselves: also `bash scripts/land-selftest.sh` or `bash scripts/queue-selftest.sh`, once. Reason: the old selftest took 10 to 15 minutes and held up every change, so the owner had it removed (2026-12-18); do not build it again.
+2. Run the one check: `node scripts/check.mjs` (about half a minute, everything at once: syntax, the tests the hooks bring themselves, secrets, project names, rule text and one real install into a temporary folder). It does not run the gate scripts for real: try a changed script once by hand on the case you changed and say so in the commit. Only for a change of `land.sh`, which merges code by itself: also `bash scripts/land-selftest.sh`, once. Reason: the old selftest took 10 to 15 minutes and held up every change, so the owner had it removed (2026-12-18); do not build it again.
 3. Commit and push.
 4. `bash install.sh` (dry run: read it), then `bash install.sh --apply`.
 

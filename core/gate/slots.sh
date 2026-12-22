@@ -36,7 +36,7 @@ slot_ram_workers() {
 # holds a slot (a file-queue slot or a Testdeck grant, which the broker mirrors into $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
 # waits: a worker cap cannot shrink a 4 GB type check or build, so the second job is what has to wait.
 # shortcut: two jobs that start in the same second both see no other slot; ask the broker for its job count instead
-# once Testdeck stops the mirrors (T7 in learning/proposals-open.md).
+# once Testdeck stops the mirrors.
 _slot_others_busy() {
   local d
   for d in "$SLOTDIR"/[0-9]*; do [ -d "$d" ] || continue; _slot_reap "$d"; [ -d "$d" ] && return 0; done

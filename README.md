@@ -15,12 +15,11 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment; `role-guard.js` keeps a release in the owner's hands) |
 | `core/rules/` | `~/.claude/CLAUDE.team.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
-| `learning/` | not installed | a closed record: the proposals of the learn step, which was retired on 2026-12-12 (see "Learning" below) |
 | `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
 | `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `code-review-and-quality`, `archify`. Installed like the core skills; a target that is a link is skipped |
 | `vendor/playbooks/`, `core/playbooks/INDEX.md` | `~/.claude/playbooks/` | unmodified copies of four third-party guides (security audit, codebase onboarding, npm package check, pre-release review) and our index that says when to open one and which house rules win. Not skills: no session loads them by itself |
-| `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `caveman`, `ponytail`, `savvy-progress` |
+| `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
 
@@ -30,7 +29,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
-- Plugins: `savvy-progress` is on; `superpowers`, `caveman` and `ponytail` are kept as copies to read from and switched off in the settings since 2026-12-16 (their start texts cost tokens in every session; "Working style" in the rules replaces them). This repository holds a copy of each and is a marketplace for them (see "Plugins and third-party skills" below).
+- Plugins: `savvy-progress` is on; `superpowers` is kept as a copy to read from and switched off in the settings since 2026-12-16, like `caveman` and `ponytail`, which are no longer copied (their start texts cost tokens in every session; "Working style" in the rules replaces them). This repository holds a copy of the first two and is a marketplace for them (see "Plugins and third-party skills" below).
 - Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used for every UI job), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; `core/orchestrate/review.md` says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request, or after a yes to the one offer when a multi-step feature is planned; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
 
 ## Install
@@ -70,10 +69,10 @@ The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `s
 ```
 /plugin marketplace add <owner>/<repo>            # in Claude Code; a git URL or a local path to a clone also works
 claude plugin marketplace add <path or repo>      # the same from a terminal
-/plugin install superpowers@team-setup            # likewise caveman@team-setup, ponytail@team-setup, savvy-progress@team-setup
+/plugin install superpowers@team-setup            # likewise savvy-progress@team-setup
 ```
 
-Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `caveman@caveman`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
+Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `superpowers@synced`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
 
 **Refreshing a copy to a newer upstream version.** Take the new version from upstream (the release tag or commit named in `THIRD-PARTY-NOTICES.md` shows where it came from), replace the whole folder with it (keep the licence file; add the upstream licence text when the copy has none), update the row in `THIRD-PARTY-NOTICES.md` and the `version` in `.claude-plugin/marketplace.json`, run `node scripts/check.mjs`, and commit it as one commit with the subject `vendor(<name>): <old> to <new>`. Never edit a file inside a copy: the next refresh would erase the edit, and the copy would no longer be upstream's. A change you need goes upstream, or into this setup's own rules.
 
@@ -148,11 +147,7 @@ The rule files in `core/` hold only what is true for any project. What names one
 | `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the critical areas, merge and check commands, brief additions, stack lessons |
 | `.claude/team/agents.md` | every subagent: the section `## All agents` and the sections that fit its job | project tools, commands an agent must never run, tenant key, harness helpers |
 
-The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the claim label (`TEAM_CLAIM_LABEL`)") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. `docs/split-map.md` shows where every line of the pre-0.3.0 rule files went; `scripts/check-split-map.sh` fails when a line has no row. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
-
-## Learning (retired)
-
-Until 2026-12-12 a learn step ran after every finished batch (a `learn` agent that scored the batch and queued rule proposals) and a weekly review put the unsure ones to the owner. The owner retired both on that day, after one last review. `learning/` is the closed record: `applied.md` lists every proposal that changed this repository with its commit, `proposals-open.md` the rows that were open at the end. The tags in the rule files, such as `(learn B278)` or `(learn R154)`, stay: each names the batch or proposal its rule came from. A rule now changes the way the `CLAUDE.md` of this repository says: edit, run the checks, commit, install.
+The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the claim label (`TEAM_CLAIM_LABEL`)") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
 
 ## For agents
 
@@ -160,7 +155,7 @@ An agent that works in this repository reads the root `CLAUDE.md` first (`AGENTS
 
 ## Test queue, gate and Testdeck
 
-`slots.sh` is a machine-wide queue: two slots, `jt.sh` and `heavy.sh` take one each, `gate.sh` takes both. `freeze.sh` pauses new runs outside the gate. Real-database jest runs also take a lane through `rdb-lock.sh`. Testdeck is an optional broker: when it answers on 127.0.0.1:47123, `slots.sh` asks it for a slot first and falls back to the file queue. Testdeck is a small Windows app that lives in `apps/testdeck/` of this repository (it used to be a Toolboks add-on). `docs/TESTDECK-PIN.md` is an older proposal from the add-on days.
+`slots.sh` is a machine-wide queue: two slots, `jt.sh` and `heavy.sh` take one each, `gate.sh` takes both. `freeze.sh` pauses new runs outside the gate. Real-database jest runs also take a lane through `rdb-lock.sh`. Testdeck is an optional broker: when it answers on 127.0.0.1:47123, `slots.sh` asks it for a slot first and falls back to the file queue. Testdeck is a small Windows app that lives in `apps/testdeck/` of this repository (it used to be a Toolboks add-on).
 
 ### Testdeck app (Windows, optional)
 
@@ -179,6 +174,8 @@ To update after a `git pull`: quit Testdeck from its tray icon, then run `bash i
 ## Changing a rule
 
 Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do not edit `~/.claude` by hand: if you do, the next dry run shows the file as **changed**. Before you commit: `node scripts/check.mjs` (about half a minute; it also installs into a temp folder and checks that). Enable the commit checks with `git config core.hooksPath .githooks`; they run `scripts/check-no-secrets.sh` (deliberate matches go in `scripts/secrets-allow.txt`, each with a reason) and `scripts/check-generic.sh` (no project name from `scripts/generic-deny.txt` in any tracked file except `CHANGELOG.md`; a project's own values belong in its `.claude/team-setup.env`) on every commit.
+
+A tag such as `(learn B278)` in a rule names the batch or proposal the rule came from: a learn step that was retired on 2026-12-12. Its record is in the git history (`git show 5082ac8:learning/applied.md`).
 
 Three files have a size budget (they are loaded into every session that uses them): `core/commands/orchestrate.md`, `core/skills/master-dispatch/SKILL.md` and `core/rules/builder-self-check.md`. The byte limits are written in one place, the table at the top of `scripts/check-docs.sh` (`bash scripts/check-docs.sh --budget <file>` prints one); `scripts/check.mjs` runs that script.
 

@@ -5,7 +5,7 @@
 //   node scripts/check.mjs
 //
 // All at once: the syntax of every shell and JavaScript file of core/, scripts/, settings/ and install.sh; the test that a hook or
-// gate script brings itself (*.selftest.js, and --self-test of test-queue-wrap.js); no secrets, no project names, the split map,
+// gate script brings itself (*.selftest.js, and --self-test of test-queue-wrap.js); no secrets, no project names,
 // the rule-text phrases and size budgets (check-docs.sh --text); the installer of the Testdeck app with a fake cargo
 // (check-testdeck.sh; the app itself is checked by cargo, in apps/testdeck); and one real install into a temporary folder, which must then
 // report 0 differences. Prints one line per failure and one summary line; exit 0 when everything passes, else 1.
@@ -51,7 +51,6 @@ const jobs = [
   install,
   () => run('no secrets', 'bash', ['scripts/check-no-secrets.sh']),
   () => run('no project names', 'bash', ['scripts/check-generic.sh']),
-  () => run('split map', 'bash', ['scripts/check-split-map.sh']),
   () => run('rule text', 'bash', ['scripts/check-docs.sh', '--text']),
   () => run('installer of the Testdeck app (never builds it)', 'bash', ['scripts/check-testdeck.sh']),
   () => run('core/hooks/test-queue-wrap.js --self-test', 'node', ['core/hooks/test-queue-wrap.js', '--self-test']),

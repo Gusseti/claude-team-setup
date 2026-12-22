@@ -2,7 +2,8 @@
 // settings.json (owner 2026-11-29: settings.json comes from this repository). Called by install.sh.
 //   hooks: every entry of the template that is missing is added (same command, or the same script name under .../hooks/,
 //          counts as present); entries of the machine's own stay. A template entry `run-checks.js a.js b.js` replaces the
-//          single entries of a.js and b.js under the same event and matcher.
+//          single entries of a.js and b.js under the same event and matcher. An entry of a script named in `removedHooks`
+//          (a hook this setup no longer has) is taken out.
 //   enabledPlugins, extraKnownMarketplaces and each key of "settings": the values the template names are set; for an
 //          object value only its named entries, so a machine's own entries (a local marketplace, another plugin) stay.
 //   Every other key (theme, notifications, autoMode, ...) is left as the machine has it.
@@ -48,6 +49,13 @@ for (const [ev, groups] of Object.entries(t.hooks || {})) for (const g of groups
     if ((x.matcher || '') !== (g.matcher || '')) continue;
     x.hooks = (x.hooks || []).filter(o => { const old = names.some(n => key(o.command) === 'hooks:' + n); if (old) changes.push('remove hook ' + ev + ' [' + (g.matcher || '') + '] ' + o.command + ' (run-checks.js runs it)'); return !old; });
   }
+}
+
+// hooks this setup no longer has: their file is gone, so a left entry would fail on every event.
+for (const [ev, groups] of Object.entries(cur.hooks)) {
+  for (const x of groups) x.hooks = (x.hooks || []).filter(o => { const gone = (t.removedHooks || []).some(n => key(o.command) === 'hooks:' + n); if (gone) changes.push('remove hook ' + ev + ' [' + (x.matcher || '') + '] ' + o.command + ' (no longer part of the setup)'); return !gone; });
+  cur.hooks[ev] = groups.filter(x => x.hooks.length);
+  if (!cur.hooks[ev].length) delete cur.hooks[ev];
 }
 
 // team values
