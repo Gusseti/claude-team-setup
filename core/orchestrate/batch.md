@@ -15,6 +15,7 @@ Read this when your first message says "Master batch B<n>". The message itself h
 - When all builders have pushed and the PR body is final, start the review (or your own read on path S), the full check with `check-receipt.sh --all` and, for a changed screen, the live check in ONE turn, then ONE fix round, then `land.sh` (`check.md`, `ui.md`, `finish.md`).
 - You may merge your own PR into the integration branch when the project's CLAUDE.md allows. Nothing goes to production, and no request goes to production.
 - Small problems: fix the small and safe ones in the files you change and drop the others. Only a real bug goes into the report, as `BUG: path:line - what goes wrong, and for whom - <reproduced|reasoned>`, at most 3.
+- The ledger is `<main root>/.claude/reports/dispatch-ledger.md`, and there is no other. Append to it only a login claim (`ui.md`) and your DONE line.
 - Usage limit hit: write `.claude/reports/<YYYY-MM-DD>-B<n>-handoff.md` with what is done and left, send the report, stop.
 
 ## Report
