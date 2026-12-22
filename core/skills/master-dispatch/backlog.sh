@@ -3,17 +3,14 @@
 # usage: bash backlog.sh [ledger-file]     (run from inside the repo)
 # columns: issue, route, severity, epic, labels, title
 # route: GO            = may be dispatched
-#        SKIP:<reason> = do not dispatch (epic, claimed, blocked, owner-action, assigned)
-#        claimed       = agent label, old `status: in-progress` label, or GitHub native status In progress / In review
+#        SKIP:<reason> = do not dispatch (epic, in-pr, blocked, owner-action, assigned)
+#        in-pr         = the text of an open pull request names the issue
 #        SENT:<date>   = dispatched by the master thread less than 48 h ago and still open
 #        SKIP:split    = two batches ended PARTIAL on it (ledger lines "<UTC time> PARTIAL B<n> #<issue> ...") and it has
 #                        no sub-issues: split it into sub-issues before any new batch (owner 2026-11-26).
 # severity: C = critical (risk: critical/migration, security, priority: critical, owner-decision)
 #           N = normal, S = small (docs, chore)
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
-# A wrong claim label would show claimed issues as free: stop when a label is not set (no default).
-: "${TEAM_CLAIM_LABEL:?set TEAM_CLAIM_LABEL in the project .claude/team-setup.env}" "${TEAM_CLAIM_LABEL_CLOUD:?set TEAM_CLAIM_LABEL_CLOUD in the project .claude/team-setup.env}"
-export TEAM_CLAIM_LABEL TEAM_CLAIM_LABEL_CLOUD # the jq program below reads them as env.*
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
 TB="${TEAM_TMP_DIR:-/tmp}/master-dispatch-$$"; trap 'rm -f "$TB"-backlog.tsv "$TB"-routed.tsv' EXIT
 OWNER=$(gh repo view --json owner --jq .owner.login) || exit 1
@@ -24,7 +21,7 @@ query($owner:String!,$name:String!,$endCursor:String){
   repository(owner:$owner,name:$name){
     issues(states:OPEN,first:100,after:$endCursor,orderBy:{field:CREATED_AT,direction:DESC}){
       pageInfo{hasNextPage endCursor}
-      nodes{number title status{name} parent{number} subIssues{totalCount} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
+      nodes{number title parent{number} subIssues{totalCount} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
     }
   }
 }' --jq '
@@ -32,8 +29,6 @@ query($owner:String!,$name:String!,$endCursor:String){
 | ([.labels.nodes[].name]) as $l
 | ($l | index("risk: critical") != null) as $crit
 | (if   ($l|index("type: epic"))                                        then "SKIP:epic"
-   elif ($l|index(env.TEAM_CLAIM_LABEL_CLOUD)) then "SKIP:cloud"
-   elif ($l|index("agent: claude")) or ($l|index(env.TEAM_CLAIM_LABEL)) or ($l|index("status: in-progress")) or (.status.name == "In progress") or (.status.name == "In review") then "SKIP:claimed"
    elif ($l|index("status: blocked"))                                    then "SKIP:blocked"
    elif ($l|index("status: owner-action"))                               then "SKIP:owner-action"
    elif ($l|index("status: owner-decision"))                             then "GO"
@@ -52,8 +47,9 @@ query($owner:String!,$name:String!,$endCursor:String){
 # Refuse a third batch on an unsplit issue, then mark issues the master thread already sent in the last 48 hours.
 # The last input column is the sub-issue count; it is dropped from the output.
 CUTOFF=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M)
-LEDGER="$LEDGER" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
-BEGIN { ledger = ENVIRON["LEDGER"]
+INPR=$(gh pr list --state open --limit 100 --json title,body --jq '.[]|.title+" "+.body' | grep -oE '#[0-9]+' | sort -u | tr '\n' ' ') || exit 1
+LEDGER="$LEDGER" INPR="$INPR" awk -F'\t' -v OFS='\t' -v cutoff="$CUTOFF" '
+BEGIN { ledger = ENVIRON["LEDGER"]; m = split(ENVIRON["INPR"], q, " "); for (i = 1; i <= m; i++) inpr[q[i]] = 1
         while ((getline line < ledger) > 0) { n = split(line, f, /[ \t\r]+/)
           p = 0; for (i = 2; i <= 3 && i < n; i++) if (f[i] == "PARTIAL" && f[i+1] ~ /^B[0-9]+$/) p = i
           if (p) { for (i = p + 2; i <= n && f[i] ~ /^#[0-9]+[,;]?$/; i++) { k = f[i]; sub(/[,;]$/, "", k)
@@ -63,6 +59,7 @@ BEGIN { ledger = ENVIRON["LEDGER"]
           for (i = 3; i <= n; i++) if (f[i] ~ /^#[0-9]+$/) sent[f[i]] = f[1] " " f[2] } }
 { subs = $NF; NF--
   if (partial[$1] >= 2 && subs + 0 == 0 && $2 !~ /^SKIP/) $2 = "SKIP:split"
+  if (($1 in inpr) && $2 !~ /^SKIP/) $2 = "SKIP:in-pr"
   if (($1 in sent) && $2 !~ /^SKIP/) $2 = "SENT:" sent[$1]; print }' $TB-backlog.tsv | sort -t$'\t' -k2,2 -k3,3 > $TB-routed.tsv
 cat $TB-routed.tsv
 

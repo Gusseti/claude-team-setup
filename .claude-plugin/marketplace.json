@@ -1,14 +1,12 @@
 {
   "name": "team-setup",
-  "owner": { "name": "claude-team-setup maintainers" },
-  "metadata": { "description": "Unmodified copies of the third-party plugins the team setup uses, kept in this repository so one clone rebuilds the setup." },
+  "owner": {
+    "name": "claude-team-setup maintainers"
+  },
+  "metadata": {
+    "description": "Unmodified copies of the third-party plugins the team setup uses, kept in this repository so one clone rebuilds the setup."
+  },
   "plugins": [
-    {
-      "name": "superpowers",
-      "source": "./plugins/superpowers",
-      "description": "Core skills library for Claude Code: TDD, debugging, collaboration patterns, and proven techniques.",
-      "version": "7.0.2"
-    },
     {
       "name": "savvy-progress",
       "source": "./plugins/savvy-progress",

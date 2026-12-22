@@ -14,7 +14,6 @@ Risky files are the ones that `.github/CODEOWNERS` of the project gives to the o
 ## What the owner does, once per person
 
 - Give the person access to the repository on GitHub, and nothing more: no account on the hosting service, no production database, no secrets folder.
-- Make a label for them, for example `agent: anna`.
 - Make them their own test account on staging. Two people on one account sign each other out.
 - Before the first person joins, look at the repository's Actions secrets: anybody who can push a branch can write a workflow that reads them. Remove what is not used.
 - Set `TEAM_ROLE="owner"` in `~/.claude/gate/team-setup.env` on the owner's own computer.
@@ -34,7 +33,6 @@ Add the line `@CLAUDE.team.md` to `~/.claude/CLAUDE.md`, and fill in `~/.claude/
 ```bash
 TEAM_ROLE="developer"
 TEAM_GH_REPO="<owner>/<project>"
-TEAM_CLAIM_LABEL_OWN="agent: anna"
 TEAM_SETUP_REPO="$HOME/claude-team-setup"
 ```
 
@@ -60,4 +58,4 @@ To get to know the code, ask for the onboarding guide: "Use the codebase-onboard
 
 ## When a person leaves
 
-Remove their access on GitHub, their staging account and their label, and re-assign their issues.
+Remove their access on GitHub, and their staging account, and re-assign their issues.

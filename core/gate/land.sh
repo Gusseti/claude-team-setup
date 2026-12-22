@@ -5,8 +5,9 @@
 # usage (from the worktree of the PR branch, after the push, the review verdict or waiver and the final PR body):
 #   bash ~/.claude/gate/land.sh <pr> [--close <issue>]... [--note '<text for the closing comment>'] [--with-related]
 #        [--no-wait] [--dry-run] [-- '<check command>' ['<check command>' ...]]
-#   The check commands go to check-receipt.sh as they are. Without them a receipt must already cover the head.
-#   --close <issue>  close it after the deploy, with "Merged in #<pr>" and the note, and take the claim label off. The PR body
+#   The check commands go to check-receipt.sh --all as they are: this is the one full check of a PR, and one call names every
+#   red (owner). Without them a receipt must already cover the head.
+#   --close <issue>  close it after the deploy, with "Merged in #<pr>" and the note. The PR body
 #                    must name the issue. Leave out an issue that still needs a live check or that the PR fixes only partly.
 #   --no-wait        do not wait for the deploy (issues are closed right after the merge).
 #   --dry-run        run the questions that come before the check and stop.
@@ -79,7 +80,7 @@ if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr at ${head:0:9} may go 
 # ---- the check ----------------------------------------------------------------------------------------------------------
 if [ "${#cmds[@]}" -gt 0 ]; then
   out="$(mktemp)"; trap 'rm -f "$out"' EXIT
-  if ! bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" "${related[@]}" "$pr" "${cmds[@]}" > "$out" 2>&1; then
+  if ! bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" --all "${related[@]}" "$pr" "${cmds[@]}" > "$out" 2>&1; then
     tail -n 40 "$out"; stop check "the combined check of ${head:0:9} did not pass (its last lines are above)"
   fi
   grep -E '^(Check: |- )' "$out" | head -20
@@ -134,7 +135,6 @@ done_=""; left=""
 for n in "${closes[@]}"; do
   if gh issue close "$n" -R "$TEAM_GH_REPO" --comment "Merged in #$pr (${merge:0:9}), ${live}.${note:+ $note}" >/dev/null 2>&1; then
     done_="$done_ #$n"
-    [ -z "$TEAM_CLAIM_LABEL" ] || gh issue edit "$n" -R "$TEAM_GH_REPO" --remove-label "$TEAM_CLAIM_LABEL" >/dev/null 2>&1 || true
   else left="$left #$n"; fi
 done
 echo "LAND: DONE PR #$pr merged as ${merge:0:9}; $live; closed:${done_:- none}${left:+; could not close:$left}"

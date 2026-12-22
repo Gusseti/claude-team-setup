@@ -48,7 +48,7 @@
 # Not split: --serial, a command that names its own workers, --shard or RDB_FORCE_LANE, or a busy machine or a
 # broker that does not answer. Each shard is its own receipt line with its own Tests line,
 # and the related-tests guard reads the result.json of both.
-# The script does not pick the commands: the caller names the proof suites and type checks (orchestrate/check.md).
+# The script does not pick the commands: the caller names the proof suites and type checks (commands/orchestrate.md).
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
 # hooks/merge-guard.js looks for that line. A failed command posts nothing. A check that changes a tracked file or

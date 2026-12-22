@@ -1,0 +1,20 @@
+# Files that earlier versions installed and this one no longer has: scope|path under ~/.claude. install.sh --apply moves each one it
+# finds to its backup folder, --check counts it.
+claude|AGENT-TEAM.md
+claude|builder-self-check.md
+claude|orchestrate/archify.md
+claude|orchestrate/batch.md
+claude|orchestrate/build.md
+claude|orchestrate/check.md
+claude|orchestrate/finish.md
+claude|orchestrate/git-pr.md
+claude|orchestrate/lanes.md
+claude|orchestrate/reviews.md
+claude|orchestrate/tracker.md
+skills|skills/master-dispatch/ticks.md
+skills|skills/master-dispatch/briefs.md
+gate|gate/issue-ledger.sh
+hooks|hooks/agent-model-announce.js
+hooks|hooks/batch-size-guard.js
+hooks|hooks/batch-size-guard.selftest.js
+gate|gate/issue-status.sh

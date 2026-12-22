@@ -13,13 +13,13 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 | `core/skills/master-dispatch/` | `~/.claude/skills/master-dispatch/` | the Master (dispatch console) skill and its helper scripts |
 | `core/gate/` | `~/.claude/gate/` | test queue (`slots.sh`, `jt.sh`, `heavy.sh`, `freeze.sh`), verification gate (`gate.sh`), real-DB lane lock, worktree and issue helpers, `config.sh` |
 | `core/hooks/` | `~/.claude/hooks/` | Claude Code hook scripts (see `settings/hooks.template.json` for the ones that are wired; `merge-guard.js` refuses a PR merge whose head has no approving review verdict comment; `role-guard.js` keeps a release in the owner's hands) |
-| `core/rules/` | `~/.claude/CLAUDE.team.md`, `AGENT-TEAM.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
+| `core/rules/` | `~/.claude/CLAUDE.team.md` | team rules. Your own `CLAUDE.md` is never touched: add the line `@CLAUDE.team.md` to it |
 | `project-template/` | `gate/project.team-setup.env.example`; copied into a project by `--init-project` | what a project checks in: `.claude/team-setup.env` (config) and `.claude/team/*.md` (the rule overlay) |
 | `settings/` | merged into `~/.claude/settings.json` by every `--apply` (owner 2026-11-29) | the team part of `settings.json`: hook wiring, plugins, `env`, `permissions` and the workflow and compaction keys |
 | `config/` | `~/.claude/gate/team-setup.env` | the machine config file (created only when missing) |
-| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `code-review-and-quality`, `archify`. Installed like the core skills; a target that is a link is skipped |
+| `vendor/skills/` | `~/.claude/skills/<name>/` | unmodified copies of third-party skills: `impeccable`, `github-issues`, `code-review-and-quality`. Installed like the core skills; a target that is a link is skipped |
 | `vendor/playbooks/`, `core/playbooks/INDEX.md` | `~/.claude/playbooks/` | unmodified copies of four third-party guides (security audit, codebase onboarding, npm package check, pre-release review) and our index that says when to open one and which house rules win. Not skills: no session loads them by itself |
-| `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | unmodified copies of third-party plugins: `superpowers`, `savvy-progress` |
+| `plugins/` | not installed: this repository is a plugin marketplace (`.claude-plugin/marketplace.json`, name `team-setup`) | an unmodified copy of a third-party plugin: `savvy-progress` |
 | `THIRD-PARTY-NOTICES.md` | not installed | one row per copy: version, upstream, licence, date, place; what is pinned and not copied |
 | `docs/`, `scripts/`, `.githooks/` | not installed | notes, the self-test and the commit checks |
 
@@ -29,8 +29,8 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 
 - Claude Code, Node 20+, `gh` (logged in), git.
 - Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
-- Plugins: `savvy-progress` is on; `superpowers` is kept as a copy to read from and switched off in the settings since 2026-12-16, like `caveman` and `ponytail`, which are no longer copied (their start texts cost tokens in every session; "Working style" in the rules replaces them). This repository holds a copy of the first two and is a marketplace for them (see "Plugins and third-party skills" below).
-- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used for every UI job), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; `core/orchestrate/review.md` says where the house rules win), `archify` (interactive diagrams and a static architecture check; on request, or after a yes to the one offer when a multi-step feature is planned; needs Node.js 18 or later, and Chrome or Edge for its browser check). Notion and other synced skills are not part of this repository.
+- Plugins: `savvy-progress` is on. `caveman`, `ponytail` and `superpowers` are switched off in the settings: their start texts cost tokens in every session. This repository holds a copy of `savvy-progress` and is a marketplace for it (see "Plugins and third-party skills" below).
+- Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used for every UI job), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; `core/orchestrate/review.md` says where the house rules win). Notion and other synced skills are not part of this repository.
 
 ## Install
 
@@ -48,7 +48,7 @@ Then, once:
 2. In each project: `bash install.sh --apply --init-project /path/to/project`, fill in `<project>/.claude/team-setup.env` and the overlay files `<project>/.claude/team/*.md` (delete the sections you do not need) and commit them.
 3. Add `@CLAUDE.team.md` to your `~/.claude/CLAUDE.md`.
 
-The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `settings.json` only the hooks and values of `settings/hooks.template.json` (every other key and entry stays, a backup first; `--check` lists what differs), and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
+The installer moves a file this setup no longer has (`config/removed-files.txt`) to the backup folder, never overwrites `CLAUDE.md`, merges into `settings.json` only the hooks and values of `settings/hooks.template.json` (every other key and entry stays, a backup first; `--check` lists what differs), and writes each file to a temp name and renames it (a running `jt.sh` is not broken). `--apply` is refused while a test-queue slot is held or a gate freeze is on; `--force` overrides. `--only agents|commands|skills|gate|hooks|claude` limits the scope. `--init-project <folder>` writes only `<folder>/.claude/team-setup.env` and the overlay templates `<folder>/.claude/team/*.md` (dry run without `--apply`, only files that are missing).
 
 **Update:** `git pull`, `bash install.sh` (dry run), `bash install.sh --apply`. Files you edited live in `~/.claude` show up as **changed**: read the diff, then either copy the edit into this repo or let `--apply` replace it (the backup keeps yours).
 
@@ -69,10 +69,10 @@ The installer never deletes a file, never overwrites `CLAUDE.md`, merges into `s
 ```
 /plugin marketplace add <owner>/<repo>            # in Claude Code; a git URL or a local path to a clone also works
 claude plugin marketplace add <path or repo>      # the same from a terminal
-/plugin install superpowers@team-setup            # likewise savvy-progress@team-setup
+/plugin install savvy-progress@team-setup
 ```
 
-Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `superpowers@synced`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
+Only one copy of a plugin may be enabled. If you already run the upstream copy (for example `savvy-progress@claude-kit`), disable or remove it first (`claude plugin disable <name>@<marketplace>`, then `claude plugin uninstall <name>@<marketplace>`). Two enabled copies run their hooks twice, or the second one fights the first. The `enabledPlugins` and `extraKnownMarketplaces` entries in `settings/hooks.template.json` name the upstream marketplaces; use `<plugin>@team-setup` ids when you take the plugins from this one.
 
 **Refreshing a copy to a newer upstream version.** Take the new version from upstream (the release tag or commit named in `THIRD-PARTY-NOTICES.md` shows where it came from), replace the whole folder with it (keep the licence file; add the upstream licence text when the copy has none), update the row in `THIRD-PARTY-NOTICES.md` and the `version` in `.claude-plugin/marketplace.json`, run `node scripts/check.mjs`, and commit it as one commit with the subject `vendor(<name>): <old> to <new>`. Never edit a file inside a copy: the next refresh would erase the edit, and the copy would no longer be upstream's. A change you need goes upstream, or into this setup's own rules.
 
@@ -85,7 +85,7 @@ The scripts and hooks read every `TEAM_*` key through `gate/config.sh` (bash) an
 3. the process environment.
 4. the default.
 
-The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_CLAIM_LABEL`, `TEAM_CLAIM_LABEL_CLOUD`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
+The table says where each key belongs. The project file is checked in to a branch, so it is trusted less than the machine file: it wins only for `TEAM_GH_REPO`, `TEAM_INTEGRATION_BRANCH`, `TEAM_RDB_DB_NAME` and `TEAM_JT_FIND_HINT`; it only fills in `TEAM_GATE_WORKTREE`, `TEAM_SHARED_INSTALL_WORKTREE` and `TEAM_RDB_LANES` when the machine file and the environment have no value; every other key in it is ignored. `TEAM_REPO` needs no entry anywhere when you work inside the repository: it defaults to the main working tree of the current repository (also from a linked worktree). `TEAM_PROJECT_ENV` (environment only) names another project file. `hooks/merge-guard.js` reads `TEAM_GH_REPO` through the same lookup, starting from the `cwd` of the hook input, but guards the union of the project file's and the machine file's value.
 
 | Key | Layer | Meaning | Default if unset |
 |---|---|---|---|
@@ -94,7 +94,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_REPORTS_DIR` | machine | reports and ledgers | `$TEAM_REPO/.claude/reports` |
 | `TEAM_TMP_DIR` | machine | jest cache and gate output | `%LOCALAPPDATA%/Temp` on Windows, else `$TMPDIR` or `/tmp` |
 | `TEAM_RDB_START_DB`, `TEAM_RDB_START_REDIS` | machine | commands that start test lane A (only printed in a "not running" message) | none |
-| `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `issue-ledger.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
+| `TEAM_GH_REPO` | project | `owner/name` on GitHub | none: required by `land.sh` and `check-receipt.sh`; the repository `hooks/merge-guard.js` guards (together with the machine file's value) |
 | `TEAM_ISSUE_LINT` | machine | what `gate/issue-lint.sh` does with an issue that has no goal or no numbered expected results: `warn`, `block` or `off` | `warn` |
 | `TEAM_MERGE_GUARD_CHECK` | machine | what `hooks/merge-guard.js` does when no check receipt (`gate/check-receipt.sh`) covers the PR head: `block`, `warn` or `off` | `block` |
 | `TEAM_RELATED_TESTS_CMD` | machine | The project's related-tests guard as one command that takes `--ran-list <file>` (for example `node scripts/check-related-tests.mjs --base origin/<integration branch>`). When set, `check-receipt.sh` adds a related-tests line from it, fed with the test files the receipt's `jt.sh` runs ran. Unset: no line. |
@@ -121,8 +121,6 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_OWNER_DECISIONS_ISSUE` | project | the decisions issue: every question only the owner can answer is logged there (no script reads it; the Master reads the project file) | none (asked in chat) |
-| `TEAM_CLAIM_LABEL` | project | label an agent puts on an issue it works on | none: required by `backlog.sh`, `console.sh`, `issue-ledger.sh` (a wrong label would show claimed issues as free) |
-| `TEAM_CLAIM_LABEL_CLOUD` | project | the same for cloud agents (the Master leaves those issues alone) | none: required by `backlog.sh`, `console.sh` |
 | `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |
 | `TEAM_GATE_WORKTREE` | machine, else project | persistent worktree of the gate | none: required by `gate.sh` |
 | `TEAM_RDB_LANES` | machine, else project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
@@ -130,7 +128,6 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_SETUP_REPO` | machine | checkout of this repository: the Master runs its `install.sh --check` on every tick to see whether the installed copies still match it | none: that drift check is skipped |
 | `TEAM_ROLE` | machine | `owner` or `developer`: who may release to production (`hooks/role-guard.js`, `docs/DEVELOPERS.md`) | `developer` |
 | `TEAM_OWNER_LOGIN` | machine | GitHub login of the owner, whose approval `hooks/merge-guard.js` asks for on another person's PR that changes their CODEOWNERS files | the owner part of the repository name |
-| `TEAM_CLAIM_LABEL_OWN` | machine | this person's own claim label; wins over `TEAM_CLAIM_LABEL` | none (the project's label) |
 | `TEAM_MASTER_THREAD` | machine | id of the Master thread, the one place to change it at a restart: scheduled tasks read it at run time and the batch template takes its report address from it (no script reads it) | none: the Master falls back to `currentThreadId` of `t3_thread_list` |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
@@ -147,7 +144,7 @@ The rule files in `core/` hold only what is true for any project. What names one
 | `.claude/team/orchestrate.md` | `/orchestrate` and the Master skill | stack and tool names behind the generic words, the critical areas, merge and check commands, brief additions, stack lessons |
 | `.claude/team/agents.md` | every subagent: the section `## All agents` and the sections that fit its job | project tools, commands an agent must never run, tenant key, harness helpers |
 
-The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the claim label (`TEAM_CLAIM_LABEL`)") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
+The commands, rule files and skill are prompts and cannot read a config file: they name project values by key ("the repository (`TEAM_GH_REPO`)") and read the overlay. Each generic file says so near its top: the overlay adds to its rules and, where they conflict, wins. A project without overlay files gets the generic behaviour. `bash install.sh --init-project <folder>` copies the templates in `project-template/.claude/team/` (headings and one line of guidance each, no project content). There is no template engine and nothing is generated. The project's own `CLAUDE.md` keeps project facts (safety rules, quick facts, the builder checklist of shared files) and project decisions (the tracker, branch names, which model reviews).
 
 ## For agents
 
@@ -177,7 +174,7 @@ Edit the file in this repo, open a PR, merge, then run `install.sh --apply`. Do 
 
 A tag such as `(learn B278)` in a rule names the batch or proposal the rule came from: a learn step that was retired on 2026-12-12. Its record is in the git history (`git show 5082ac8:learning/applied.md`).
 
-Three files have a size budget (they are loaded into every session that uses them): `core/commands/orchestrate.md`, `core/skills/master-dispatch/SKILL.md` and `core/rules/builder-self-check.md`. The byte limits are written in one place, the table at the top of `scripts/check-docs.sh` (`bash scripts/check-docs.sh --budget <file>` prints one); `scripts/check.mjs` runs that script.
+All rule files together have a budget in words, written at the top of `scripts/check-docs.sh`; `scripts/check.mjs` runs that script. A new rule takes the place of an old one, and needs a measured fault behind it.
 
 ## Releasing a version
 

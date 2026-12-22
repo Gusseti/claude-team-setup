@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Master console: follow-up of dispatched issues and everything that is not merged yet.
 # usage: bash console.sh [ledger-file]     (run from inside the repo; read-only)
-# Sections: DISPATCHED, UNMERGED PRS, BRANCHES WITHOUT A PR, CLAIMED WITHOUT AN OPEN PR,
+# Sections: DISPATCHED, UNMERGED PRS, BRANCHES WITHOUT A PR,
 #           OPEN BUT IN A PR MERGED IN THE LAST 3 DAYS, WAITING ON THE OWNER, TOTALS
 [ -r "$HOME/.claude/gate/config.sh" ] && . "$HOME/.claude/gate/config.sh"
 LEDGER="${1:-${TEAM_REPORTS_DIR:-.claude/reports}/dispatch-ledger.md}"
 BASE="${CONSOLE_BASE:-origin/${TEAM_INTEGRATION_BRANCH:-staging}}"
-: "${TEAM_CLAIM_LABEL:?set TEAM_CLAIM_LABEL in the project .claude/team-setup.env}" "${TEAM_CLAIM_LABEL_CLOUD:?set TEAM_CLAIM_LABEL_CLOUD in the project .claude/team-setup.env}"
-CLAIMED="agent: claude|$TEAM_CLAIM_LABEL|$TEAM_CLAIM_LABEL_CLOUD"
 T="${TEAM_TMP_DIR:-/tmp}/master-console-$$"; mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
 WEEK=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M); RECENT=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M)
 
@@ -33,18 +31,17 @@ while IFS=$'\t' read -r b d ab; do
 done > "$T/nopr.tsv"
 branch_for() { awk -F'\t' -v n="$1" 'match($1, "(^|[^0-9])" n "([^0-9]|$)") { printf "%s ", $1 }' "$T/nopr.tsv"; }
 
-echo "== DISPATCHED (ledger, newest first): issue, thread, sent, state"
+echo "== DISPATCHED AND STILL OPEN (ledger, newest first): issue, thread, sent, state"
 if [ -f "$LEDGER" ]; then
-  tac "$LEDGER" | awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^#[0-9]+$/ && !seen[$i]++) print substr($i, 2) "\t" $2 "\t" $1 }' |
+  # Only issues that are still open: each line costs several programs, and the ledger keeps every issue it ever sent.
+  tac "$LEDGER" | awk -F'[ \t]+' 'NR==FNR { open[$1] = 1; next } { for (i = 3; i <= NF; i++) if ($i ~ /^#[0-9]+$/ && (substr($i, 2) in open) && !seen[$i]++) print substr($i, 2) "\t" $2 "\t" $1 }' "$T/open.tsv" - |
   while IFS=$'\t' read -r n th when; do
     row=$(awk -F'\t' -v n="$n" '$1==n' "$T/open.tsv")
-    if [ -z "$row" ]; then echo "#$n	$th	$when	CLOSED"; continue; fi
     title=$(printf '%s' "$row" | cut -f3); labels=$(printf '%s' "$row" | cut -f2)
     o=$(prs_for "$n" OPEN); m=$(prs_for "$n" MERGED "$when"); b=$(branch_for "$n")
     if   [ -n "$o" ]; then s="OPEN, in PR $o"
     elif [ -n "$m" ]; then s="OPEN, but merged in $m(close or note what is left)"
     elif [ -n "$b" ]; then s="OPEN, branch pushed without a PR: $b"
-    elif printf '%s' "$labels" | grep -qE "$CLAIMED"; then s="OPEN, claimed, nothing pushed"
     else s="OPEN, not started"; fi
     echo "#$n	$th	$when	$s	$title"
   done
@@ -56,16 +53,8 @@ echo "== UNMERGED PRS: pr, base, draft, mergeable, opened, migration, branch, ti
 echo "== BRANCHES WITHOUT A PR (pushed, not in $BASE)"
 [ -s "$T/nopr.tsv" ] && cat "$T/nopr.tsv" || echo "(none)"
 
-echo "== CLAIMED WITHOUT AN OPEN PR (agent label): issue, hint, title"
-grep -E "$CLAIMED" "$T/open.tsv" | while IFS=$'\t' read -r n labels title; do
-  [ -n "$(prs_for "$n" OPEN)" ] && continue
-  m=$(prs_for "$n" MERGED "$WEEK"); b=$(branch_for "$n")
-  if [ -n "$m" ]; then h="merged in $m: close or note"; elif [ -n "$b" ]; then h="branch $b"; else h="nothing pushed"; fi
-  echo "#$n	$h	$title"
-done
-
-echo "== OPEN BUT IN A PR MERGED IN THE LAST 3 DAYS (not claimed): issue, PRs, title"
-grep -vE "$CLAIMED" "$T/open.tsv" | grep -v "type: epic" | while IFS=$'\t' read -r n labels title; do
+echo "== OPEN BUT IN A PR MERGED IN THE LAST 3 DAYS: issue, PRs, title"
+grep -v "type: epic" "$T/open.tsv" | while IFS=$'\t' read -r n labels title; do
   m=$(prs_for "$n" MERGED "$RECENT"); [ -n "$m" ] && echo "#$n	$m	$title"
 done
 
@@ -73,4 +62,4 @@ echo "== WAITING ON THE OWNER: issue, kind, title"
 awk -F'\t' '$2 ~ /status: owner-(action|decision)/ { k = ($2 ~ /owner-decision/) ? "decision" : "action"; print "#" $1 "\t" k "\t" $3 }' "$T/open.tsv"
 
 echo "== TOTALS"
-echo "open issues: $(wc -l < "$T/open.tsv" | tr -d ' ')   claimed: $(grep -cE "$CLAIMED" "$T/open.tsv")   open PRs: $(wc -l < "$T/openprs.tsv" | tr -d ' ')   branches without a PR: $(wc -l < "$T/nopr.tsv" | tr -d ' ')"
+echo "open issues: $(wc -l < "$T/open.tsv" | tr -d ' ')   open PRs: $(wc -l < "$T/openprs.tsv" | tr -d ' ')   branches without a PR: $(wc -l < "$T/nopr.tsv" | tr -d ' ')"

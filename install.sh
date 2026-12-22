@@ -8,7 +8,7 @@
 #
 # Default is a DRY RUN: it prints one line per file (new / changed / same) and writes nothing.
 # --apply        write the files. Every file it replaces is first saved under <CLAUDE_HOME>/backup-team-setup-<UTC time>/
-#                with the same relative path. It never deletes a file. Each file is written to a temp name and renamed,
+#                with the same relative path. A file this setup no longer has (config/removed-files.txt) is moved there. It deletes nothing. Each file is written to a temp name and renamed,
 #                so a script that is running right now is never overwritten in place.
 # --force        --apply is refused (exit 4) while a test-queue slot is held or a gate freeze file is active; --force overrides.
 #                A held slot does not refuse an apply that would write only .md files (rule text cannot break a running
@@ -109,6 +109,7 @@ md_only() {
     case "$st:$dest" in same:*|*.md) ;; *) return 1 ;; esac
   done < <(cd "$SRC" && items | selected | statuses 0)
   [ "$n" -gt 0 ] || return 1
+  if gone | grep -qv '\.md$'; then return 1; fi
   if want gate && [ ! -e "$CLAUDE_HOME/gate/team-setup.env" ]; then return 1; fi
   if want hooks; then
     res="$(node "$SRC/settings/merge-settings.js" "$SRC/settings/hooks.template.json" "$CLAUDE_HOME/settings.json" check 2>/dev/null)" || return 1
@@ -133,8 +134,6 @@ items() {
   for f in $(find vendor/playbooks -type f 2>/dev/null | sort); do echo "skills|$f|playbooks/${f#vendor/playbooks/}"; done
   echo "skills|core/playbooks/INDEX.md|playbooks/INDEX.md"
   echo "claude|core/rules/CLAUDE.md|CLAUDE.team.md"
-  echo "claude|core/rules/AGENT-TEAM.md|AGENT-TEAM.md"
-  echo "claude|core/rules/builder-self-check.md|builder-self-check.md"
   for f in core/orchestrate/*.md; do [ -f "$f" ] && echo "claude|$f|orchestrate/${f##*/}"; done
   # Agent Office (/office): the local website. Its tests stay in the repository.
   for f in $(find core/office -type f -not -path '*/test/*' 2>/dev/null | sort); do echo "claude|$f|office/${f#core/office/}"; done
@@ -173,6 +172,16 @@ for (const line of fs.readFileSync(0, "utf8").split("\n")) {
   }
   console.log(line + "|" + st + "|" + res);
 }' "$(winpath "$SRC")" "$(winpath "$CLAUDE_HOME")" "$1" "$(winpath "$BK")"
+}
+# gone: the files of config/removed-files.txt (an earlier version installed them, this one has them no more) that are still there
+gone() {
+  local scope rel
+  while IFS='|' read -r scope rel; do
+    case "$scope" in ''|'#'*) continue ;; esac
+    rel="${rel%$'\r'}"; want "$scope" || continue
+    if [ "$SECOND" = 1 ] && [ "$scope" = hooks ]; then continue; fi
+    [ -f "$CLAUDE_HOME/$rel" ] && printf '%s\n' "$rel"
+  done < "$SRC/config/removed-files.txt"
 }
 put() { # put <source> <dest>: temp name, then rename
   local tmp="$2.new.$$"
@@ -284,6 +293,10 @@ while IFS='|' read -r scope rel dest st res; do
     writefail) put "$SRC/$rel" "$CLAUDE_HOME/$dest" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); } ;;
   esac
 done < <(cd "$SRC" && items | selected | statuses "$APPLY")
+while IFS= read -r rel; do
+  printf '%-8s %s\n' gone "$rel"; nchg=$((nchg+1))
+  if [ "$APPLY" -eq 1 ]; then mkdir -p "$BK/$(dirname "$rel")" && mv -f "$CLAUDE_HOME/$rel" "$BK/$rel" || { echo "install: moving $rel to the backup failed" >&2; nfail=$((nfail+1)); }; fi
+done < <(gone)
 
 if [ "$CHECK" -eq 1 ]; then
   if want hooks; then

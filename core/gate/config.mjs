@@ -48,7 +48,7 @@ function gitDirs(cwd) {
   }
 }
 
-const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_CLAIM_LABEL', 'TEAM_CLAIM_LABEL_CLOUD', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_RELATED_TESTS_DIRECT']);
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_RELATED_TESTS_DIRECT']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
 export function teamConfig(cwd = process.cwd()) {
@@ -62,9 +62,7 @@ export function teamConfig(cwd = process.cwd()) {
   const project = projFile ? parse(projFile, validProject) : {};
   // The project file is checked in to a branch: it beats the machine file only for PROJECT_FIRST keys, fills in FILL_IN keys
   // when the machine file and the environment have none, and is ignored for every other key (same rule as config.sh).
-  // TEAM_CLAIM_LABEL_OWN is this person's own claim label and wins over the project's (same as config.sh).
-  const own = machine.TEAM_CLAIM_LABEL_OWN ?? process.env.TEAM_CLAIM_LABEL_OWN;
-  const raw = k => (k === 'TEAM_CLAIM_LABEL' && own ? own : undefined) ?? (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
+  const raw = k => (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
   const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
   const team = function team(key, fallback = '') {
     if (key === 'TEAM_REPO') return repo || fallback;
