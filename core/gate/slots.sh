@@ -115,6 +115,8 @@ slot_take() {
     fi
     [ -z "$said" ] && { echo "queue: waiting for a free test slot ($SLOTDIR)" >&2; said=1; }
     sleep 5
+    # Testdeck was only away for a moment (a new version): line up there again, not here two at a time.
+    if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
   done
   export JT_SLOT_HELD=1 MYSLOT
   trap 'rm -rf "$MYSLOT"' EXIT
