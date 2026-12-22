@@ -15,6 +15,7 @@ pub const EVERY_SECS: Secs = 5.0;
 const TOP: usize = 4;
 const REST: &str = "Everything else";
 const BROWSERS: &str = "Agents' browsers";
+const TEST_LOOKUP: &str = "Test look-up";
 /// The programs of Windows itself, and what no read of the process list can name: processes that live for less than
 /// `EVERY_SECS`, and the ones Windows does not let Testdeck measure.
 pub const WINDOWS: &str = "Windows and short programs";
@@ -192,6 +193,10 @@ fn tool_of(p: &Proc) -> Option<&'static str> {
     .map(|&(tool, _)| tool)
 }
 
+fn lists_tests(p: &Proc) -> bool {
+    p.cmd.to_lowercase().contains("--listtests")
+}
+
 /// The line a process counts in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Line {
@@ -219,6 +224,11 @@ fn owner(p: &Proc, by_pid: &HashMap<u32, &Proc>, skip: &HashSet<u32>) -> Option<
             return Some(Line::Browser);
         }
         if let Some(tool) = tool_of(at) {
+            // `jest --listTests` only looks up which files to run, and its workers read files for it: no test runs.
+            let parent = at.parent.and_then(|id| by_pid.get(&id));
+            if tool == "jest" && (lists_tests(at) || parent.is_some_and(|p| lists_tests(p))) {
+                return Some(Line::Program(TEST_LOOKUP.to_string()));
+            }
             return Some(Line::Untracked(tool, at.checkout.clone()));
         }
         if !seen.insert(at.pid) {
@@ -813,6 +823,24 @@ mod tests {
             checkout: checkout.into(),
             ..p
         }
+    }
+
+    #[test]
+    fn a_test_look_up_is_no_test_without_a_ticket() {
+        let worker = r"node C:\w\tests\node_modules\jest-worker\build\workers\processChild.js";
+        let procs = [
+            p(
+                1,
+                None,
+                "node.exe",
+                &format!("{JEST} --listTests"),
+                1.0,
+                0.0,
+            ),
+            p(2, Some(1), "node.exe", worker, 1.0, 0.0),
+        ];
+        let g = group(&procs, &[].into(), 999);
+        assert_eq!(names(&g), ["Test look-up"]);
     }
 
     #[test]
