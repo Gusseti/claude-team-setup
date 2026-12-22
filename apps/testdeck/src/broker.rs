@@ -146,6 +146,7 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 elastic: b.elastic,
                 pid_start: None,
                 ram_gb: None,
+                quick: false,
             };
             (s.acquire(req), true)
         }

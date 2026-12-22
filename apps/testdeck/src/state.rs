@@ -155,6 +155,9 @@ pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
 pub const RIBBON_SECS: Secs = 1800.0;
 /// Most ended jobs the ribbon keeps, however fast they end.
 const RIBBON_JOBS: usize = 200;
+
+/// A job that usually takes at most this long may pass a big one that waits (`Core::is_quick`).
+const QUICK_SECS: Secs = 30.0;
 /// Guard messages the Jobs page keeps.
 const GUARD_LOG: usize = 5;
 
@@ -407,6 +410,18 @@ impl Core {
         }
         let key = crate::naming::usual_key(&req.into());
         self.job_peaks.get(&key)?.iter().copied().reduce(f32::max)
+    }
+
+    /// Usually done within half a minute with at most 1 GB, or a test run of one or two files without a database.
+    fn is_quick(&self, req: &Request) -> bool {
+        let short = self.expected_secs(req).map(|s| s <= QUICK_SECS);
+        if flat_ram(req.kind) {
+            return short == Some(true) && self.expected_ram(req).is_some_and(|gb| gb <= 1.0);
+        }
+        req.kind == Kind::Jest
+            && !req.rdb
+            && req.suites.is_some_and(|n| n <= 2)
+            && short != Some(false)
     }
 
     /// Notes the RAM peak of a released lint, type check or build, for the same work that waits and comes later.
@@ -811,6 +826,7 @@ impl AppState {
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
         self.with_admit(|c, now| {
             req.ram_gb = c.expected_ram(&req);
+            req.quick = c.is_quick(&req);
             let gate_first = c.config.gate_first;
             c.sched.enqueue(req, now, gate_first)
         })
@@ -1836,6 +1852,7 @@ mod tests {
             elastic: false,
             pid_start: None,
             ram_gb: None,
+            quick: false,
         }
     }
 
@@ -1949,6 +1966,35 @@ mod tests {
             ..lint("wB3", 24)
         });
         assert_eq!(reserved(&s, other), None, "another package");
+    }
+
+    /// Half a minute and 1 GB for a check; one or two files without a database for a test run.
+    #[test]
+    fn a_job_is_quick_by_its_last_runs_or_its_few_test_files() {
+        let s = state_with(Arc::new(Recorder::default()));
+        let mut c = s.lock();
+        let check = Request {
+            kind: Kind::Build,
+            command: "heavy.sh node check.mjs".into(),
+            suites: None,
+            ..request(None)
+        };
+        let key = crate::naming::usual_key(&(&check).into());
+        assert!(!c.is_quick(&check), "never measured");
+        for (secs, gb, quick) in [(20.0, 0.4, true), (20.0, 2.5, false), (90.0, 0.4, false)] {
+            c.job_stats.insert(key.clone(), (secs, 1.0));
+            c.job_peaks.insert(key.clone(), vec![gb]);
+            assert_eq!(c.is_quick(&check), quick, "{secs} s, {gb} GB");
+        }
+        for (suites, rdb, quick) in [(2, false, true), (3, false, false), (1, true, false)] {
+            let run = Request {
+                command: format!("jt.sh {suites} {rdb}"),
+                suites: Some(suites),
+                rdb,
+                ..request(None)
+            };
+            assert_eq!(c.is_quick(&run), quick, "{suites} files, database {rdb}");
+        }
     }
 
     #[test]

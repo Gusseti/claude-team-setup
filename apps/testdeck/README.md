@@ -43,7 +43,8 @@ for the owner, the CPU limit for new jobs and the RAM reserve are set on the Set
 all four at once). Workers per jest run: the setting "Workers per jest run, at most" (16 by default), the number of test
 files, the free cores and the free RAM decide; a real-database run (`rdb`), which shares one lane, and a build or another
 job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for the
-first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
+first two minutes it waits. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
+seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or

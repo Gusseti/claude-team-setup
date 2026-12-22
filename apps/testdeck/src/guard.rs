@@ -279,6 +279,7 @@ mod tests {
                         elastic: false,
                         pid_start: None,
                         ram_gb: None,
+                        quick: false,
                     },
                     workers: 1,
                     granted_at,

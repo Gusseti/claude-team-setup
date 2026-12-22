@@ -53,6 +53,9 @@ const OTHER_WORKER_CAP: u32 = 8;
 /// A job that does not fit lets a smaller one behind it start, but only while it has waited less than this long: a
 /// first job is never starved. The same time as `STARVATION_SECS`, where the first job gets its grant.
 pub const BACKFILL_SECS: Secs = 120.0;
+
+/// After that only quick jobs still pass (`Request::quick`), this many at a time, so the big one is not held for long.
+const QUICK_AT_ONCE: usize = 3;
 /// A running ticket whose Windows pid is dead is released once its heartbeats are this late (clients beat every
 /// 5 s, so two beats may be lost or slow).
 pub const DEAD_PID_GRACE_SECS: Secs = 12.0;
@@ -125,6 +128,9 @@ pub struct Request {
     /// The most RAM the same lint, type check or build used the last times, set by the broker; None = never measured.
     #[serde(skip)]
     pub ram_gb: Option<f32>,
+    /// Usually done within half a minute with little RAM, set by the broker: it may pass a big job that waits.
+    #[serde(skip)]
+    pub quick: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -634,11 +640,12 @@ impl Scheduler {
 
     /// Grants from the head of the queue while the next job fits; returns (ticket, workers) per grant and leaves
     /// every job still queued with the reason it waits. A job that does not fit lets a smaller one behind it start
-    /// while it has waited less than `BACKFILL_SECS`; after that, and for a gate, the queue stays in order.
+    /// while it has waited less than `BACKFILL_SECS`; after that only quick jobs pass it, and a gate is never passed.
     pub fn admit(&mut self, cfg: &Config, env: &Env) -> Vec<(Ticket, u32)> {
         let mut grants = Vec::new();
         self.gate_asking = None;
         let mut blocked: Option<(Ticket, String)> = None;
+        let mut quick_only = false;
         let mut i = 0;
         // Held gates (outside the night window, or snoozed with Later) neither sit at the head nor block others.
         while !self.paused && i < self.queue.len() {
@@ -652,14 +659,19 @@ impl Scheduler {
                 i += 1;
                 continue;
             }
+            let quick_running = || self.running.iter().filter(|r| r.req.quick).count();
+            if quick_only && !(q.req.quick && quick_running() < QUICK_AT_ONCE) {
+                i += 1;
+                continue;
+            }
             let workers = match self.fit(cfg, env, q) {
                 Ok(workers) => workers,
                 Err(why) => {
-                    let may_pass =
-                        q.req.kind != Kind::Gate && env.now - q.enqueued_at < BACKFILL_SECS;
+                    let gate = q.req.kind == Kind::Gate;
+                    // A job that waited long enough keeps the queue in order behind it, except for quick jobs.
+                    quick_only |= !q.req.quick && env.now - q.enqueued_at >= BACKFILL_SECS;
                     blocked.get_or_insert((q.ticket, why));
-                    // A job that waited long enough, or a gate, keeps the queue in order behind it.
-                    if !may_pass {
+                    if gate {
                         break;
                     }
                     i += 1;
@@ -1088,6 +1100,7 @@ mod tests {
             elastic: false,
             pid_start: None,
             ram_gb: None,
+            quick: false,
         }
     }
 
@@ -1537,6 +1550,28 @@ mod tests {
             2,
             "the big one and the last small one wait in order"
         );
+        assert_eq!(s.queue[0].req.kind, Kind::Build);
+    }
+
+    /// A big job that waited its two minutes is still passed by quick ones, three at a time, and by nothing else.
+    #[test]
+    fn quick_jobs_pass_a_big_one_that_waits_three_at_a_time() {
+        let quick = || Request {
+            quick: true,
+            ..small_job()
+        };
+        let mut s = queued(&[Kind::Tsc]);
+        s.admit(&modern(), &env(900.0, 0.0, 100.0));
+        s.enqueue(big_job(), 1000.0, true);
+        s.enqueue(small_job(), 1000.0, true);
+        for _ in 0..4 {
+            s.enqueue(quick(), 1000.0, true);
+        }
+        let granted = s.admit(&modern(), &env(1130.0, 0.0, 5.9));
+        assert_eq!(granted.len(), 3, "three quick ones start");
+        assert!(s.running[1..].iter().all(|r| r.req.quick));
+        let left: Vec<bool> = s.queue.iter().map(|q| q.req.quick).collect();
+        assert_eq!(left, [false, false, true], "the big one stays first");
         assert_eq!(s.queue[0].req.kind, Kind::Build);
     }
 
