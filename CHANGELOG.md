@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The installer replaces a script that a waiting run holds open, 2026-12-22.** `jt.sh` and `check-receipt.sh` stayed old for an hour, because node cannot rename over an open file on Windows; `mv` can.
 - **One ledger, 2026-12-22.** The rules named no path, so batches wrote their login claims to a second file the Master does not read. `ui.md` and `batch.md` name the path now.
 - **Quick jobs do not wait behind a big one, 2026-12-22.** 1,256 of 2,102 jobs in a day took at most 30 s, and 22 jobs waited behind one test run that waited for memory. A quick job (30 s and 1 GB, or one or two test files) now passes a job that waits, three at a time.
 - **Browser scripts go through Testdeck too, owner 2026-12-22** ("lots of issues out of testdeck"). A live check that starts Chrome from a script runs through `heavy.sh`.

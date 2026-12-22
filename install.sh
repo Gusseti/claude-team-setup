@@ -280,7 +280,8 @@ while IFS='|' read -r scope rel dest st res; do
   case "$st" in new) nnew=$((nnew+1)) ;; changed) nchg=$((nchg+1)) ;; same) nsame=$((nsame+1)) ;; esac
   case "$res" in
     backupfail) echo "install: backup of $dest failed, file left alone" >&2; nfail=$((nfail+1)) ;;
-    writefail) echo "install: writing $dest failed" >&2; nfail=$((nfail+1)) ;;
+    # Windows refuses node's rename over a script that a waiting bash holds open; mv can, and the running copy keeps its text.
+    writefail) put "$SRC/$rel" "$CLAUDE_HOME/$dest" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); } ;;
   esac
 done < <(cd "$SRC" && items | selected | statuses "$APPLY")
 
