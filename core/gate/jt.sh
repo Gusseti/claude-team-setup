@@ -115,6 +115,17 @@ if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
     exit 2
   fi
 fi
+# A pattern is a case-insensitive regex on the whole path, so one that matches the folder the run starts in matches every
+# test file: `writeOff.test` in worktree b1107-writeoff/tests/ ran all 3,679 files (2026-12-22).
+if [ -z "${JT_ALLOW_ALL:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
+  shopt -q nocasematch; _jt_nc=$?; shopt -s nocasematch
+  while IFS= read -r _a; do
+    if [ -n "$_a" ] && [[ "$PWD/" =~ $_a ]]; then
+      echo "jt: refused: the pattern '$_a' matches the folder of this run ($PWD/), so jest would run every test file. Pass a path inside this folder (page-level/<file>) or --files-from <list>." >&2; exit 2
+    fi
+  done <<< "$JT_PATTERNS"
+  [ "$_jt_nc" = 0 ] || shopt -u nocasematch
+fi
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): 2 slots shared with heavy.sh; gate.sh takes all of them.
 # Take the slot BEFORE the rdb lane lock (same order as gate.sh, so they cannot deadlock).
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"

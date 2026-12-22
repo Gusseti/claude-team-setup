@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`jt.sh` refuses a pattern that matches the folder of the run.** `writeOff.test` in worktree `b1107-writeoff` matched every path and ran all 3,679 test files for over 11 minutes on a full queue (2026-12-22). `JT_ALLOW_ALL=1` still allows a whole run on purpose.
 - **The Master may order a third or later small fix, owner 2026-12-22** ("Yes, when it is small and safe"): a few lines, already tried by the reviewer, and nothing goes in that is worse than on staging. The owner is told afterwards (`finish.md`, no. 5).
 - **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 675 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), before and after all changes of this day: median wait 1,699 and 71 s, 90 % under 4,061 and 1,549 s, longest 4,407 and 3,822 s, all done after 227 and 188 min. The idle share of the processor stays about 60 %: memory is what is full.
   - A command through `heavy.sh` that is no build, type check or lint is a script: 1 GB, or what scripts like it used.
