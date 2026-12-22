@@ -31,12 +31,12 @@ while IFS=$'\t' read -r b d ab; do
 done > "$T/nopr.tsv"
 branch_for() { awk -F'\t' -v n="$1" 'match($1, "(^|[^0-9])" n "([^0-9]|$)") { printf "%s ", $1 }' "$T/nopr.tsv"; }
 
-echo "== DISPATCHED (ledger, newest first): issue, thread, sent, state"
+echo "== DISPATCHED AND STILL OPEN (ledger, newest first): issue, thread, sent, state"
 if [ -f "$LEDGER" ]; then
-  tac "$LEDGER" | awk '{ for (i = 3; i <= NF; i++) if ($i ~ /^#[0-9]+$/ && !seen[$i]++) print substr($i, 2) "\t" $2 "\t" $1 }' |
+  # Only issues that are still open: each line costs several programs, and the ledger keeps every issue it ever sent.
+  tac "$LEDGER" | awk -F'[ \t]+' 'NR==FNR { open[$1] = 1; next } { for (i = 3; i <= NF; i++) if ($i ~ /^#[0-9]+$/ && (substr($i, 2) in open) && !seen[$i]++) print substr($i, 2) "\t" $2 "\t" $1 }' "$T/open.tsv" - |
   while IFS=$'\t' read -r n th when; do
     row=$(awk -F'\t' -v n="$n" '$1==n' "$T/open.tsv")
-    if [ -z "$row" ]; then echo "#$n	$th	$when	CLOSED"; continue; fi
     title=$(printf '%s' "$row" | cut -f3); labels=$(printf '%s' "$row" | cut -f2)
     o=$(prs_for "$n" OPEN); m=$(prs_for "$n" MERGED "$when"); b=$(branch_for "$n")
     if   [ -n "$o" ]; then s="OPEN, in PR $o"
