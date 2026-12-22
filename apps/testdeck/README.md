@@ -41,16 +41,38 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). The cores kept
 for the owner, the CPU limit for new jobs and the RAM reserve are set on the Settings page (the Test load presets set
 all four at once). Workers per jest run: the setting "Workers per jest run, at most" (16 by default), the number of test
-files, the free cores and the free RAM (0.5 GB per worker by default) decide; a real-database run (`rdb`), which shares one
-lane, and a build or another job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for
-the first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
+files, the free cores and the free RAM decide; a real-database run (`rdb`), which shares one lane, and a build or another
+job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for the
+first two minutes it waits; after that the queue keeps its order. Gates run alone and are never passed.
 
-**A test run grows and shrinks while it runs** (`Scheduler::rebalance`, owner 2026-12-19). A run started by `jt.sh` without
-a worker count of its caller asks `POST /workers` every second and a half how many workers it may use
-(`core/gate/testdeck-runner.js`). Free cores go to these runs, the smallest first; while a job waits for cores, each gives
-back what is above an even share, and a worker ends between two test files. Growth needs 0.6 GB of free RAM per worker
-above 2 GB, half of it at a time; below 1 GB the largest run gives one worker back every 10 seconds. With "Cores kept for
-you" at 0 the jobs run at low priority, so the programs you use come first.
+**A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
+has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or
+waits. Fewer files and a lower "Workers per jest run, at most" lower the floor; a run of one file has none. Testdeck
+counts 0.5 GB of RAM for each of these workers: measured, the same 111 test files took 62 to 65 s started with 9, 15 or
+25 workers and 100 to 222 s started with 1.
+
+- **RAM:** without the RAM for its floor the run waits ("Waits for memory: needs 6.0 GB, 3.2 GB is free."). When no
+  other job runs, only other programs hold that RAM: the run then starts with the workers it carries, at least 2.
+- **Cores** do not decide how many workers it starts with. It starts while the workers of all running jobs, its floor
+  included, are at most 1.5 times the usable cores (all but those kept for you); a run alone always starts. The CPU limit
+  for new jobs still holds it.
+
+**Lint, type checks and builds reserve the RAM they really use.** Testdeck notes the peak of each (`history.db`) and
+reserves the highest of the last five runs of the same work, in any checkout, for as long as the job runs. Work never
+measured counts 3 GB (`ram_flat_gb` in `config.toml`) for its first minute. A job whose RAM does not fit waits; with no
+other job running it starts.
+
+**Windows shares the cores between the jobs.** Every job but a gate has the same CPU weight on its job object, so when
+two jobs want more CPU than there is, the one with many processes does not take it all; a job alone may use every core
+that is open to jobs. It is a share, not a limit, and not an exact one: a test with 4 and 16 busy processes on four cores
+gave the smaller job about two fifths, against one fifth without the weight.
+
+**A test run grows and shrinks while it runs** (`Scheduler::rebalance`, owner 2026-12-19). Such a run asks
+`POST /workers` every second and a half how many workers it may use (`core/gate/testdeck-runner.js`). Free cores go to
+these runs, the smallest first; while a job waits, each gives back what is above its floor, and a worker ends between two
+test files. Growth above the floor needs 0.6 GB of free RAM per worker above 2 GB, half of it at a time; below 1 GB the
+largest run above its floor gives one worker back every 10 seconds. With "Cores kept for you" at 0 the jobs run at low
+priority, so the programs you use come first.
 
 Free cores are the cores of the PC, minus:
 
@@ -59,7 +81,7 @@ Free cores are the cores of the PC, minus:
    after that it counts with the cores it is measured to use. MySQL and Redis of the test lanes count with the jobs; a
    young real-database run has already reserved the cores its database uses.
 3. **Other programs with a name** (a browser, a game, the agents, test work without a ticket): in full.
-4. **Windows and short-lived processes:** only what does not fit on cores that are set aside anyway. Those are the cores
+4. **Windows and short programs:** only what does not fit on cores that are set aside anyway. Those are the cores
    kept for you, and the cores a job in its first seconds has reserved and does not use yet, at most as many as it uses:
    much of this work (file system, virus scanner, processes that start and end) is caused by the jobs, and their
    reservation has paid for it. The cores that are busy at the grant plus the workers of the new job never pass the cores
@@ -69,7 +91,8 @@ Free cores are the cores of the PC, minus:
 job that has just ended is not booked as another program. Its lines on the Jobs page add up to the number: the agents,
 "Agents' browsers" (headless or script-driven Chrome), "No ticket: jest in wB12" (a `jest`, `next build`, `tsc`, `eslint` or
 `cargo` process that did not ask for a turn, with the folder of its checkout: that is a leak to close), the four
-largest programs, and "Windows and short-lived".
+largest programs, and "Windows and short programs". A job's own cores are the processor time of its job object between
+two readings, so the programs it starts and ends in between count in the job, not in that last line.
 
 ## Checks
 

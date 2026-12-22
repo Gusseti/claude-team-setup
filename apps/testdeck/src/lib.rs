@@ -150,11 +150,11 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     };
     let shared = AppState::new(config, Some(path), deps);
     // The usual durations, read once; every job that ends is added in memory.
-    let stats = history.job_averages();
+    let (stats, peaks) = (history.job_averages(), history.job_peaks());
     let recent = history.recent(shared.to_unix(0.0) - state::RIBBON_SECS, 100);
     {
         let mut c = shared.lock();
-        c.job_stats = stats;
+        (c.job_stats, c.job_peaks) = (stats, peaks);
         for job in recent {
             c.push_done(state::Done::of(Arc::new(job), shared.to_unix(0.0)));
         }

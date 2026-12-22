@@ -196,7 +196,10 @@ pub(super) fn plain_why(why: &str) -> String {
     if why.starts_with("Needs") && why.contains("free cores") {
         return "Waits for free cores".into();
     }
-    if why.starts_with("Needs") && why.contains("GB") {
+    if why.starts_with("Waits for room") {
+        return "Waits for running jobs".into();
+    }
+    if why.starts_with("Waits for memory") || why.starts_with("Needs") && why.contains("GB") {
         return "Waits for free memory".into();
     }
     let ahead = why.strip_prefix("Waits behind ");
@@ -927,6 +930,14 @@ mod tests {
             (
                 "Waits behind 12 job(s) ahead in the queue.",
                 "Behind 12 jobs",
+            ),
+            (
+                "Waits for memory: needs 6.0 GB, 3.2 GB is free.",
+                "Waits for free memory",
+            ),
+            (
+                "Waits for room: 36 workers run and this run needs 12; 45 is the most.",
+                "Waits for running jobs",
             ),
             ("The queue is paused.", "Waits until you resume"),
             (

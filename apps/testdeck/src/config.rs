@@ -38,7 +38,7 @@ pub struct Config {
     /// Free RAM each worker is expected to need; a grant gets no more workers than free RAM allows. Measured: 4 jest
     /// workers and their parent used 2.07 GB.
     pub ram_per_worker_gb: f32,
-    /// RAM a type check or a build is expected to need.
+    /// RAM a lint, type check or build that was never measured is expected to need.
     pub ram_flat_gb: f32,
     /// Most workers one job gets. A real-database run (`rdb`) that names no number of its own gets at most 8.
     pub max_workers_per_job: u32,

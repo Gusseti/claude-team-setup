@@ -145,6 +145,7 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 rdb: b.rdb,
                 elastic: b.elastic,
                 pid_start: None,
+                ram_gb: None,
             };
             (s.acquire(req), true)
         }
@@ -504,7 +505,7 @@ mod tests {
             assert_eq!(ask(port, r#"{"kind":"tsc"}"#)["status"], "waiting");
             let st = s.status_json();
             let why = st["queue"][0]["why"].as_str().unwrap_or_default();
-            assert!(why.contains("RAM"), "{st}");
+            assert!(why.contains("memory"), "{st}");
         })
         .await
         .unwrap();
