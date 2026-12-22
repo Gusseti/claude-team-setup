@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Quick checks first, owner 2026-12-22** ("Ok do all!" on the speed review). 53 of 301 runs of the cheap guards were red in 48 hours, most of them after the review and the long check had started.
+  - `check-receipt.sh --quick <PR>` runs the diff guard, the guards, the type checks and lint a diff needs in one to two minutes, and lists every fault with its repair. A full check and `land.sh` run them first too and stop there.
+  - The project lists its checks in `.claude/team/checks.json`, so a batch types only its test lists.
 - **Smaller PRs and fewer teams, owner 2026-12-22** ("Ok do all!" on the speed review). A PR holds about 30 changed files (40 before): over 48 hours, PRs of 1 to 20 files merged in 0.5 hours, 21 to 80 in 1.5 to 1.7, larger ones in 2.8 (median, first commit to merge). At most 8 working threads: with twice as many jobs at once, fewer PRs merged an hour.
 - **`jt.sh` refuses a pattern that matches the folder of the run.** `writeOff.test` in worktree `b1107-writeoff` matched every path and ran all 3,679 test files for over 11 minutes on a full queue (2026-12-22). `JT_ALLOW_ALL=1` still allows a whole run on purpose.
 - **The Master may order a third or later small fix, owner 2026-12-22** ("Yes, when it is small and safe"): a few lines, already tried by the reviewer, and nothing goes in that is worse than on staging. The owner is told afterwards (`finish.md`, no. 5).

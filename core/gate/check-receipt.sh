@@ -2,8 +2,14 @@
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
 #   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh --quick <pr number>
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
+# The project's own checks (owner 2026-12-22): .claude/team/checks.json of the worktree lists the checks every PR gets, with the paths
+# they are for (checks.mjs). A call without --delta adds the ones this diff needs; a typed command that is one of them runs once.
+# The quick ones among them (guards, types, lint) run first, all at once, and a red one ends the call before anything long
+# starts, with every fault and how to repair it. --quick runs only those and the diff guard, and posts nothing: run it before the
+# review and the full check. Its passes are kept for the full check of the same head.
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
 # Each command is one bash command line, run from the top of the worktree.
 # All at once (owner 2026-12-15, replaces the lanes of 2026-11-26): every command of a phase starts at once and the test
@@ -100,13 +106,14 @@
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$gate/config.sh"
-dry=""; delta=""; serial=""; withrel=""; fresh=""; all=""
-while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""; withrel=""; fresh=""; all=""; quick=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; --quick) quick=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
-if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]" >&2; exit 2
+if [ -z "$pr" ] || { [ -z "$quick" ] && [ "$#" -lt 1 ]; } || { [ -n "$quick" ] && [ "$#" -gt 0 ]; }; then
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]  or  check-receipt.sh --quick <pr number>" >&2; exit 2
 fi
+[ -z "$quick" ] || withrel=""
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
 cd "$top" || exit 2
@@ -146,7 +153,7 @@ if [ "$dmode" != off ]; then
   if [ "$drc" = 0 ]; then dres="PASS"; elif [ "$dmode" = warn ]; then dres="WARN (exit $drc)"; else dres="FAIL (exit $drc)"; dfail=1; fi
   dgline="- $dres: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
   [ "$drc" = 0 ] || dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
-  if [ -n "$dfail" ]; then
+  if [ -n "$dfail" ] && [ -z "$quick" ]; then
     printf 'Check: FAIL (head %s), nothing posted (the diff guard failed before any command ran)\n%s%s' "$head" "$dgline" "$dgextra"; exit 1
   fi
 fi
@@ -298,6 +305,27 @@ related_guard() {
   return "$(cat "$run/guard.rc")"
 }
 cmds=("$@")
+# The project's own checks: they go in front of the typed commands, the quick ones first (quick_n of them).
+checks="$gate/checks.mjs"; command -v cygpath >/dev/null 2>&1 && checks="$(cygpath -w "$checks")"
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+quick_n=0
+if [ -z "$delta" ]; then
+  [ "$#" = 0 ] && : > "$run/typed" || printf '%s\0' "$@" > "$run/typed"
+  pbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD)" && node "$checks" plan "$pbase" "$(native "$run/typed")" > "$run/plan" \
+    || { echo "check-receipt: refused: could not read the project's checks (.claude/team/checks.json)" >&2; exit 2; }
+  pq=(); pf=()
+  while IFS=$'\t' read -r what a b; do
+    case "$what:$a" in
+      check:quick) pq+=("$b") ;;
+      check:*) [ -n "$quick" ] || pf+=("$b") ;;
+      drop:*) unset "cmds[$a]"; echo "check-receipt: typed command left out, the project's check \"$b\" is the same" >&2 ;;
+    esac
+  done < "$run/plan"
+  quick_n=${#pq[@]}; cmds=("${pq[@]}" "${pf[@]}" "${cmds[@]}")
+  [ -z "$quick" ] || [ "$quick_n" -gt 0 ] || { echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"; [ -z "${dfail:-}" ]; exit $?; }
+fi
+# show_faults <index>: every fault of a failed command, and how to repair it.
+show_faults() { echo "== ${cmds[$1]}"; node "$checks" faults "$(native "$run/$1.out")"; }
 direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
 # --with-related (owner 2026-12-06, learn R261): the related-tests guard is run first with an empty run list, and the test
 # files it names as "not in the run" are added to this call as extra commands (one `--files-from` run, and a second one
@@ -367,7 +395,20 @@ for i in "${!cmds[@]}"; do
   fi
 done
 cheap=(); rdb=(); declare -A phase=()
-for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] || continue; case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
+# The quick checks first, all at once; every one runs to its end, and a red one stops the rest of the call.
+if [ "$quick_n" -gt 0 ]; then
+  fast=(); for ((i = 0; i < quick_n; i++)); do [ -n "${kept[$i]:-}" ] || { fast+=("$i"); phase[$i]=quick; }; done
+  was="$all"; all=1; [ "${#fast[@]}" = 0 ] || lanes "${fast[@]}"; all="$was"; [ -d "$run" ] || exit 130
+  bad=(); for i in "${fast[@]}"; do
+    [ "$(cat "$run/$i.rc" 2>/dev/null)" = 0 ] || { bad+=("$i"); continue; }
+    case "${cmds[$i]}" in *jt.sh*) no_totals "$run/$i.out" && bad+=("$i") ;; esac
+  done
+  if [ "${#bad[@]}" -gt 0 ]; then
+    echo quick > "$run/failed"; echo "QUICK CHECKS: ${#bad[@]} of $quick_n red. Everything they found:"
+    for i in "${bad[@]}"; do show_faults "$i"; done
+  fi
+fi
+for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] && [ -z "${phase[$i]:-}" ] || continue; case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
 # Both phases at once (owner order 2026-12-07): decided once, before anything runs; the split below reuses the answer.
 par=""; quiet=""
 if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ]; then
@@ -475,6 +516,11 @@ if [ "$resume" != 0 ]; then
     printf '%s\n' "$sat" > "$st/$kh/at"; printf '%s\n' "${ssum[$kh]}" > "$st/$kh/sum"; printf '%s\n' "${slist[$kh]:-}" > "$st/$kh/list"
     sort -u "$run/$kh.ran" > "$st/$kh/ran"; printf '%s' "${stext[$kh]}" > "$st/$kh/cmd"
   done
+fi
+if [ -n "$quick" ]; then
+  [ -z "${dfail:-}" ] || { failed=1; echo "The diff guard found:"; printf '%s' "$dgextra"; }
+  printf 'Quick checks: %s (head %s), nothing posted\n%s%s' "$([ -n "$failed" ] && echo FAIL || echo PASS)" "$head" "$lines" "$dgline"
+  [ -z "$failed" ]; exit $?
 fi
 if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
 [ -z "$failed" ] && lines="$lines${relinfo:-}"
