@@ -398,7 +398,10 @@ cheap=(); rdb=(); declare -A phase=()
 # The quick checks first, all at once; every one runs to its end, and a red one stops the rest of the call.
 if [ "$quick_n" -gt 0 ]; then
   fast=(); for ((i = 0; i < quick_n; i++)); do [ -n "${kept[$i]:-}" ] || { fast+=("$i"); phase[$i]=quick; }; done
-  was="$all"; all=1; [ "${#fast[@]}" = 0 ] || lanes "${fast[@]}"; all="$was"; [ -d "$run" ] || exit 130
+  # They take minutes, so they go in front in the machine-wide queue (measured 2026-12-22: 13 minutes of waiting for 2.5 of work).
+  was="$all"; all=1; tp="${TD_PRIORITY:-}"; export TD_PRIORITY="${tp:-9}"
+  [ "${#fast[@]}" = 0 ] || lanes "${fast[@]}"
+  all="$was"; if [ -n "$tp" ]; then TD_PRIORITY="$tp"; else unset TD_PRIORITY; fi; [ -d "$run" ] || exit 130
   bad=(); for i in "${fast[@]}"; do
     [ "$(cat "$run/$i.rc" 2>/dev/null)" = 0 ] || { bad+=("$i"); continue; }
     case "${cmds[$i]}" in *jt.sh*) no_totals "$run/$i.out" && bad+=("$i") ;; esac
