@@ -12,7 +12,11 @@ run() { curl -s --max-time 3 $Q/status | python -c "import json,sys; print('n', 
 post pause; echo " $(date +%T) paused"
 n=0; until [ "$(run)" = 'n 0' ]; do sleep 3; n=$((n+3)); [ $n -gt 1500 ] && { post resume; echo "still running after 25 min, resumed"; exit 1; }; done
 echo "$(date +%T) nothing runs (waited $n s)"
-bash install.sh --apply 2>&1 | grep -E "summary|refus|held|FAIL|error" | cut -c1-200
+# A run that ends just now can still hold its slot folder: try again instead of going on with the old scripts.
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  out=$(bash install.sh --apply 2>&1); printf '%s\n' "$out" | grep -E "summary|refus|held|FAIL|error" | cut -c1-200
+  case "$out" in *"install: refused"*) sleep 3 ;; *) break ;; esac
+done
 cp -p "$D/testdeck.exe" "$D/testdeck.exe.before-swap"; cp -p "$D/history.db" "$D/history.db.before-swap"
 powershell.exe -NoProfile -Command 'Stop-Process -Name testdeck -Force; Wait-Process -Name testdeck -Timeout 10 -ErrorAction SilentlyContinue' 2>&1 | head -3
 bash install.sh --testdeck --apply 2>&1 | tail -4 | cut -c1-200

@@ -527,6 +527,7 @@ mod tests {
                 part: Part::Agent,
                 name: "Claude".into(),
                 processes: 12,
+                programs: 12,
                 cores: 1.5,
                 ram_gb: 2.5,
                 ..Default::default()
@@ -544,6 +545,7 @@ mod tests {
                 cores: 2.6,
                 ram_gb: 1.2,
                 processes: 3,
+                programs: 0,
             },
         ];
         c.ended.push(Leftover {

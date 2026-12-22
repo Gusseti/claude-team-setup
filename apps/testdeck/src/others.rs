@@ -113,6 +113,9 @@ pub struct Group {
     /// How many processes; only the window says it.
     #[serde(skip)]
     pub processes: u32,
+    /// How many of them are the agent program itself; the others are the shells and tools it started.
+    #[serde(skip)]
+    pub programs: u32,
 }
 
 fn is_node(name: &str) -> bool {
@@ -332,14 +335,14 @@ pub fn group(procs: &[Proc], known: &Known, self_pid: u32) -> Sample {
         cores,
         ram_gb: ram_mb / 1024.0,
         processes,
+        programs: 0,
     };
     let mut groups = Vec::new();
     for (i, agent) in AGENTS.iter().enumerate() {
-        groups.extend(
-            lines
-                .remove(&Line::Agent(i))
-                .map(|sum| group(Part::Agent, agent.name, sum)),
-        );
+        groups.extend(lines.remove(&Line::Agent(i)).map(|sum| Group {
+            programs: procs.iter().filter(|p| agent_of(p) == Some(i)).count() as u32,
+            ..group(Part::Agent, agent.name, sum)
+        }));
     }
     groups.extend(
         lines

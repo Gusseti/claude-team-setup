@@ -118,7 +118,7 @@ fn cause(c: &Core, why: &str) -> String {
         let n = c.sched.running.len();
         let mut who = Vec::new();
         if let Some(g) = top.filter(|g| g.ram_gb >= 0.5) {
-            let programs = programs(g.processes, &g.name);
+            let programs = programs(g.programs, &g.name);
             who.push(format!("{programs} {:.0} GB", g.ram_gb));
         }
         if jobs >= 0.5 {
@@ -191,7 +191,8 @@ mod tests {
             part: Part::Agent,
             name: "Claude".into(),
             ram_gb: 8.1,
-            processes: 24,
+            processes: 250,
+            programs: 24,
             ..Group::default()
         }];
         assert_eq!(
