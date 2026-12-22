@@ -932,7 +932,7 @@ mod tests {
                 "Behind 12 jobs",
             ),
             (
-                "Waits for memory: needs 6.0 GB, 3.2 GB is free.",
+                "Waits for memory: needs 4.8 GB, 3.2 GB is free.",
                 "Waits for free memory",
             ),
             (

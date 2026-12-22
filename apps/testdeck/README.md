@@ -48,10 +48,10 @@ first two minutes it waits; after that the queue keeps its order. Gates run alon
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or
 waits. Fewer files and a lower "Workers per jest run, at most" lower the floor; a run of one file has none. Testdeck
-counts 0.5 GB of RAM for each of these workers: measured, the same 111 test files took 62 to 65 s started with 9, 15 or
-25 workers and 100 to 222 s started with 1.
+counts 0.4 GB of RAM for each of these workers (measured: 0.38, with a database 0.46). Measured too: the same 111 test
+files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started with 1.
 
-- **RAM:** without the RAM for its floor the run waits ("Waits for memory: needs 6.0 GB, 3.2 GB is free."). When no
+- **RAM:** without the RAM for its floor the run waits ("Waits for memory: needs 4.8 GB, 3.2 GB is free."). When no
   other job runs, only other programs hold that RAM: the run then starts with the workers it carries, at least 2.
 - **Cores** do not decide how many workers it starts with. It starts while the workers of all running jobs, its floor
   included, are at most 1.5 times the usable cores (all but those kept for you); a run alone always starts. The CPU limit
@@ -70,7 +70,7 @@ gave the smaller job about two fifths, against one fifth without the weight.
 **A test run grows and shrinks while it runs** (`Scheduler::rebalance`, owner 2026-12-19). Such a run asks
 `POST /workers` every second and a half how many workers it may use (`core/gate/testdeck-runner.js`). Free cores go to
 these runs, the smallest first; while a job waits, each gives back what is above its floor, and a worker ends between two
-test files. Growth above the floor needs 0.6 GB of free RAM per worker above 2 GB, half of it at a time; below 1 GB the
+test files. Growth above the floor needs 0.5 GB of free RAM per worker above 2 GB, half of it at a time; below 1 GB the
 largest run above its floor gives one worker back every 10 seconds. With "Cores kept for you" at 0 the jobs run at low
 priority, so the programs you use come first.
 

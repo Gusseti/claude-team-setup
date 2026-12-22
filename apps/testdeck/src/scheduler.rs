@@ -24,8 +24,9 @@ pub const CORE_RESERVE_SECS: Secs = 20.0;
 pub const RAM_PROMISE_SECS: Secs = 60.0;
 /// Safety cap on jobs running at once, whatever is free.
 pub const MAX_RUNNING: u32 = 12;
-/// RAM one more worker of a run that can grow is counted with: a jest worker levels off around this.
-const GROW_WORKER_GB: f32 = 0.6;
+/// RAM one more worker of a run that can grow is counted with. Measured 2026-12-22 with 8 workers: 0.38 GB per worker
+/// for 58 test files without a database (3.06 GB at the peak) and 0.46 GB for 42 real-database files (3.7 GB).
+const GROW_WORKER_GB: f32 = 0.5;
 /// RAM the running jobs leave free when they grow; below half of it the largest run gives a worker back.
 const GROW_FREE_GB: f32 = 2.0;
 /// Growth waits this long after the last one, so the new workers' RAM shows before more are added.
@@ -36,11 +37,12 @@ const SHRINK_SPACING_SECS: Secs = 10.0;
 const MIN_JOB_CORES: f32 = 0.5;
 /// The fewest workers a jest run that can change its count has (`FLOOR_WORKERS`; a real-database run, which shares one
 /// lane, `RDB_FLOOR_WORKERS`), and the RAM each of those is counted with. Measured 2026-12-22 on a 32 thread PC: the
-/// same 111 test files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started with 1, and a run held
-/// 6.3 GB with 12 workers, 3.9 GB with 9 and 2.8 GB with 8, so about 0.5 GB per worker, its main process included.
+/// same 111 test files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started with 1. RAM, measured
+/// the same day after the test workers got lighter, with 8 workers: 58 files without a database peaked at 3.06 GB (4.7
+/// before) and 42 real-database files at 3.7 GB (5.7 before), so 0.38 and 0.46 GB per worker.
 const FLOOR_WORKERS: u32 = 12;
 const RDB_FLOOR_WORKERS: u32 = 8;
-const FLOOR_WORKER_GB: f32 = 0.5;
+const FLOOR_WORKER_GB: f32 = 0.4;
 /// Such a run starts while the workers of all running jobs, its own floor included, are at most this many per usable
 /// core: with 15 workers a run used 4 cores on average.
 const WORKERS_PER_CORE: f32 = 1.5;
@@ -1582,9 +1584,9 @@ mod tests {
         s.workers(1, 200, 0);
         // They stopped: half of what the RAM carries at once, the rest when those workers show.
         s.rebalance(&cfg, &env(1010.0, 0.0, 28.0));
-        assert_eq!(counts(&s), vec![28]);
+        assert_eq!(counts(&s), vec![31]);
         s.rebalance(&cfg, &env(1011.0, 0.0, 28.0));
-        assert_eq!(counts(&s), vec![28], "not again at once");
+        assert_eq!(counts(&s), vec![31], "not again at once");
         s.running[0].ram_gb = 13.8;
         s.rebalance(&cfg, &env(1020.0, 0.0, 20.0));
         assert_eq!(counts(&s), vec![32]);
@@ -1601,7 +1603,7 @@ mod tests {
         let cfg = wide();
         let mut s = Scheduler::new();
         s.enqueue(elastic(200), 1000.0, true);
-        assert_eq!(s.admit(&cfg, &env(1000.0, 0.0, 20.1)), vec![(1, 30)]);
+        assert_eq!(s.admit(&cfg, &env(1000.0, 0.0, 20.1)), vec![(1, 32)]);
         s.workers(1, 200, 0);
         s.enqueue(elastic(200), 1005.0, true);
         assert!(s.admit(&cfg, &env(1005.0, 0.0, 20.1)).is_empty());
@@ -1626,8 +1628,8 @@ mod tests {
         let cfg = wide();
         let mut s = Scheduler::new();
         s.enqueue(elastic(200), 1000.0, true);
-        s.admit(&cfg, &env(1000.0, 0.0, 12.0));
-        assert_eq!(counts(&s), vec![16], "(12 - 2) / 0.6");
+        s.admit(&cfg, &env(1000.0, 0.0, 10.0));
+        assert_eq!(counts(&s), vec![16], "(10 - 2) / 0.5");
         s.workers(1, 200, 0);
         s.rebalance(&cfg, &env(1020.0, 0.0, 0.8));
         assert_eq!(counts(&s), vec![15]);
@@ -1659,7 +1661,7 @@ mod tests {
         s.rebalance(&cfg, &env(1010.0, 0.0, 28.0));
         assert_eq!(
             counts(&s),
-            vec![31],
+            vec![32],
             "the gate starts when it is done, so sooner"
         );
         assert!(s.admit(&cfg, &env(1011.0, 0.0, 28.0)).is_empty());
@@ -1747,16 +1749,16 @@ mod tests {
         let cfg = owner();
         let mut s = Scheduler::new();
         s.enqueue(elastic(111), 1000.0, true);
-        s.admit(&cfg, &env(1000.0, 0.0, 9.2));
+        s.admit(&cfg, &env(1000.0, 0.0, 8.0));
         s.enqueue(elastic(111), 1000.0, true);
         s.enqueue(small_job(), 1000.0, true);
-        // The first run has 6 of the 9.2 GB reserved.
-        let granted = s.admit(&cfg, &env(1001.0, 0.0, 9.2));
+        // The first run has 4.8 of the 8 GB reserved.
+        let granted = s.admit(&cfg, &env(1001.0, 0.0, 8.0));
         assert_eq!(granted.len(), 1, "the one-file run starts: {granted:?}");
         assert_eq!(s.running[1].req.suites, Some(1));
         assert_eq!(
             s.queue[0].why,
-            "Waits for memory: needs 6.0 GB, 3.2 GB is free."
+            "Waits for memory: needs 4.8 GB, 3.2 GB is free."
         );
         s.enqueue(small_job(), 1100.0, true);
         assert_eq!(s.admit(&cfg, &env(1119.0, 0.0, 3.2)).len(), 1);
@@ -1768,16 +1770,16 @@ mod tests {
     #[test]
     fn e4_with_no_other_job_a_run_starts_with_what_the_ram_carries_and_at_least_2() {
         let cfg = owner();
-        assert_eq!(alone(&cfg, elastic(111), 3.2), [6]);
+        assert_eq!(alone(&cfg, elastic(111), 3.2), [8]);
         assert_eq!(alone(&cfg, elastic(111), 0.3), [2]);
         assert_eq!(alone(&cfg, elastic(111), -1.0), [2]);
         // It gets the rest of its floor as soon as the RAM is there, whatever the cores.
         let mut s = Scheduler::new();
         s.enqueue(elastic(111), 1000.0, true);
         s.admit(&cfg, &env(1000.0, 96.875, 3.2));
-        s.workers(1, 111, 6);
-        s.rebalance(&cfg, &env(1100.0, 96.875, 1.6));
-        assert_eq!(counts(&s), vec![9], "as far as the RAM carries");
+        s.workers(1, 111, 8);
+        s.rebalance(&cfg, &env(1100.0, 96.875, 1.5));
+        assert_eq!(counts(&s), vec![11], "as far as the RAM carries");
         s.rebalance(&cfg, &env(1110.0, 96.875, 40.0));
         assert_eq!(counts(&s), vec![12]);
     }
@@ -1793,7 +1795,7 @@ mod tests {
         assert!(s.admit(&cfg, &env(1001.0, 0.0, 16.0)).is_empty());
         s.rebalance(&cfg, &env(1001.0, 0.0, 16.0));
         assert_eq!(counts(&s), vec![12]);
-        assert_eq!(s.admit(&cfg, &env(1002.0, 0.0, 16.0)), vec![(2, 13)]);
+        assert_eq!(s.admit(&cfg, &env(1002.0, 0.0, 13.4)), vec![(2, 13)]);
         // Short of RAM: the one above its floor gives that back, then nobody gives anything.
         s.workers(1, 200, 12);
         s.workers(2, 200, 13);
