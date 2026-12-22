@@ -3,14 +3,18 @@
 // Only jt.sh calls it, and only for a run outside the gate, without --rdb and without TESTDECK_NO_CACHE=1:
 //   node jt-proven.js key <jt args...>                   the key of this run, or nothing: then every file runs
 //   node jt-proven.js store <key> <result.json> <args>   after jest ended: notes the files that passed
-//   node jt-proven.js off <reason>                       a control file was red: nothing is left out any more on this computer
+//   node jt-proven.js red <result.json>                  after a red run of any kind: a red file loses every note it has
+//   node jt-proven.js drop <key>                         jest ended without a result: every note of this content goes
+//   node jt-proven.js off <reason>                       a control file was red: all notes go and nothing is left out on this computer
 // jt-filter.js calls select() inside jest: it leaves out the noted files, except the first one and one of 20 others (the control).
 //
 // The key is the whole content, never a guess about what a test reads: the worktree and its git tree with no uncommitted or
-// untracked file, the environment variables the repository reads, the options, node, and the installed packages and generated
-// Prisma client of every package. A name filter, any option this file does not know or a release/ branch gives no key.
-// Never noted: a file that was red or skipped a test, one that can start a program or a server, uses the real database or
-// looks outside the repository (read from its own text and the test helpers it imports), and a race test.
+// untracked file, every environment variable (but not those of the agent, the shell and this queue), the options, node, and the
+// installed packages and generated Prisma client of every package. No key, so every file runs: a name filter, an option this file
+// does not know, a detached HEAD, a main, release/ or hotfix/ branch, and a worktree with its own Prisma client.
+// Never noted: a file that was red, skipped a test or has an obsolete snapshot, one that uses the real database or looks outside
+// the repository, one that can start a program or a server (read from its own text and from everything it imports), a race test,
+// and every file of a run that was red without a red file.
 // The store is <TEAM_TMP_DIR>/jt-proven/<key>.txt, one "<time>\t<file>" per line; a line counts for 12 hours, because a test
 // can depend on the date. The file OFF in that folder switches it off: delete it by hand after the cause is found.
 // Self-check: node jt-proven.selftest.js
@@ -42,13 +46,8 @@ function options(args) {
   return kept;
 }
 
-/** The names of the environment variables that can change a test, as in td_cache_key of testdeck-client.sh. */
-function environment(top) {
-  let names = '';
-  try { names = git('-C', top, 'grep', '-IohE', 'process\\.env(\\.|\\[["\'])[A-Za-z_][A-Za-z0-9_]*'); } catch (e) { if (e.status !== 1) throw e; }
-  const read = new Set(names.split(/\r?\n/).map((l) => l.replace(/^process\.env(\.|\[.)/, '')).filter((n) => n && n !== 'PATH' && n !== 'SystemRoot'));
-  return Object.keys(process.env).filter((n) => read.has(n) || /^(TEST_|CUSTOM_|REAL_DB_|RDB_|NODE_|JEST_)|^CI$/.test(n)).sort().map((n) => `${n}=${process.env[n]}`);
-}
+/** Every environment variable, without what differs from call to call: the agent, the shell, the queue. */
+const environment = () => Object.keys(process.env).filter((n) => !/^(_|SHLVL|PWD|OLDPWD|TERM|MYSLOT|AI_AGENT|(CLAUDE|T3CODE_|JT_|TD_|TESTDECK_).*)$/.test(n)).sort().map((n) => `${n}=${process.env[n]}`);
 
 /** What npm and Prisma put beside each package.json: the real folder, npm's own list and the generated schema. */
 function installed(top) {
@@ -56,6 +55,7 @@ function installed(top) {
   for (const dir of ['.', ...fs.readdirSync(top, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)]) {
     if (!fs.existsSync(path.join(top, dir, 'package.json'))) continue;
     const modules = path.join(top, dir, 'node_modules');
+    if (fs.existsSync(path.join(modules, '.own-prisma-client'))) return null; // links into the shared install: npm's list there is a copy
     let real = 'none';
     try { real = fs.realpathSync.native(modules); } catch { /* not installed */ }
     let list = '';
@@ -68,31 +68,39 @@ function installed(top) {
 function key(args) {
   const opts = options(args);
   if (!opts || fs.existsSync(path.join(store(), 'OFF'))) return '';
-  if (/^release\//.test(git('rev-parse', '--abbrev-ref', 'HEAD').trim())) return '';
+  if (/^(HEAD|main|master|(release|hotfix)\/.*)$/.test(git('rev-parse', '--abbrev-ref', 'HEAD').trim())) return '';
   if (git('status', '--porcelain').trim()) return '';
   const top = git('rev-parse', '--show-toplevel').trim();
-  return sha(JSON.stringify([norm(top), norm(process.cwd()), git('rev-parse', 'HEAD^{tree}').trim(), opts, process.version, environment(top), installed(top)]));
+  const packages = installed(top);
+  return packages ? sha(JSON.stringify([norm(top), norm(process.cwd()), git('rev-parse', 'HEAD^{tree}').trim(), opts, process.version, environment(), packages])) : '';
 }
 
 // what makes a test depend on more than the content: a program, a server, the real database, git's own files, a home folder, a build
-const OUTSIDE = /child_process|worker_threads|node:cluster|createServer|\.listen\(|real-db|homedir\(|USERPROFILE|['"`/\\]\.git\b|['"`/\\](?:dist|\.next)\b/;
+const STARTS = /child_process|worker_threads|node:cluster/;
+const OUTSIDE = /createServer|\.listen\(|real-db|homedir\(|USERPROFILE|['"`/\\]\.git\b|['"`/\\](?:dist|\.next)\b/;
 const IMPORT = /(?:\bfrom|\brequire\(|\bimport\(|\bimport)\s*['"](\.[^'"]+)['"]/g;
-const ENDS = ['', '.ts', '.tsx', '.js', '.cjs', '.mjs', '.jsx', '/index.ts', '/index.js'];
-const seen = new Map();
-/** True when the text of the file, or of a helper below `root` that it imports, looks outside the content. */
-function outside(file, root) {
-  if (seen.has(file)) return seen.get(file);
-  seen.set(file, false); // a circle of imports ends here
-  const text = readable(file);
-  let found = text === null || OUTSIDE.test(text);
-  for (const m of found ? [] : text.matchAll(IMPORT)) {
-    const base = path.resolve(path.dirname(file), m[1]);
-    if (!norm(base).startsWith(norm(root) + path.sep)) continue;
-    const next = ENDS.map((e) => base + e).find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
-    if (next && outside(next, root)) { found = true; break; }
+const ENDS = ['', '.ts', '.tsx', '.js', '.cjs', '.mjs', '.jsx', '/index.ts', '/index.tsx', '/index.js'];
+const facts = new Map();
+/** What the text of one file says: does it start programs or look outside, and which files does it import. */
+function factsOf(file, tests) {
+  if (!facts.has(file)) {
+    const text = readable(file);
+    const bad = text === null || STARTS.test(text) || (norm(file).startsWith(norm(tests) + path.sep) && OUTSIDE.test(text));
+    const next = bad ? [] : [...text.matchAll(IMPORT)].map((m) => path.resolve(path.dirname(file), m[1]))
+      .map((base) => ENDS.map((e) => base + e).find((f) => fs.existsSync(f) && fs.statSync(f).isFile())).filter(Boolean);
+    facts.set(file, { bad, next });
   }
-  seen.set(file, found);
-  return found;
+  return facts.get(file);
+}
+/** True when the test, or anything it imports from the repository, depends on more than the content. */
+function outside(file, tests) {
+  const seen = new Set([file]);
+  for (const f of seen) {
+    const { bad, next } = factsOf(f, tests);
+    if (bad) return true;
+    for (const n of next) if (!n.includes('node_modules')) seen.add(n);
+  }
+  return false;
 }
 
 /** The files noted under a key in the last 12 hours. */
@@ -117,28 +125,44 @@ function select(files, k, dice = Math.random) {
   return { run, proven, controls };
 }
 
-/** The files of a jest result that may be noted: passed, no test skipped, nothing outside the content. */
-function passed(result, root) {
-  const good = new Map();
-  for (const t of result.testResults || []) {
+/** The files of a jest result that may be noted. */
+function passed(result, tests) {
+  const { success, numFailedTestSuites = 0, snapshot = {}, testResults = [] } = result;
+  if (snapshot.filesRemoved || (success === false && !numFailedTestSuites)) return [];
+  const good = new Map((snapshot.uncheckedKeysByFile || []).map((s) => [norm(s.filePath), false]));
+  for (const t of testResults) {
     const ok = t.status === 'passed' && t.assertionResults.length > 0 && t.assertionResults.every((a) => a.status === 'passed');
-    good.set(t.name, ok && good.get(t.name) !== false);
+    good.set(norm(t.name), ok && good.get(norm(t.name)) !== false);
   }
-  return [...good].filter(([f, ok]) => ok && !/race/i.test(path.basename(f)) && !outside(f, root)).map(([f]) => f);
+  return [...new Set(testResults.map((t) => t.name))].filter((f) => good.get(norm(f)) && !/race/i.test(path.basename(f)) && !outside(f, tests));
+}
+
+const notes = () => fs.readdirSync(store()).filter((f) => /^[0-9a-f]{40}\.txt$/.test(f)).map((f) => path.join(store(), f));
+
+/** Red files lose their notes, on this content and on every other. */
+function red(result) {
+  const files = new Set((result.testResults || []).filter((t) => t.status !== 'passed').map((t) => norm(t.name)));
+  for (const p of files.size ? notes() : []) {
+    const lines = (readable(p) || '').split('\n');
+    const keep = lines.filter((l) => !files.has(l.split('\t')[1]));
+    if (keep.length < lines.length) fs.writeFileSync(p, keep.join('\n'));
+  }
 }
 
 function main([what, ...rest]) {
   if (what === 'key') { process.stdout.write(key(rest)); return; }
   fs.mkdirSync(store(), { recursive: true });
-  if (what === 'off') { fs.writeFileSync(path.join(store(), 'OFF'), `${new Date().toISOString()} ${rest.join(' ')}\n`); return; }
+  if (what === 'red') red(JSON.parse(fs.readFileSync(rest[0], 'utf8')));
+  if (what === 'drop') fs.rmSync(path.join(store(), `${rest[0]}.txt`), { force: true });
+  if (what === 'off') {
+    fs.writeFileSync(path.join(store(), 'OFF'), `${new Date().toISOString()} ${rest.join(' ')}\n`);
+    for (const p of notes()) fs.rmSync(p, { force: true });
+  }
   const [k, json, ...args] = rest;
   if (what !== 'store' || key(args) !== k) return; // something changed while the tests ran
   const files = passed(JSON.parse(fs.readFileSync(json, 'utf8')), process.cwd());
   if (files.length) fs.appendFileSync(path.join(store(), `${k}.txt`), files.map((f) => `${Date.now()}\t${norm(f)}\n`).join(''));
-  for (const f of fs.readdirSync(store())) {
-    const p = path.join(store(), f);
-    if (/^[0-9a-f]{40}\.txt$/.test(f) && Date.now() - fs.statSync(p).mtimeMs > 2 * HOURS * 3600e3) fs.rmSync(p, { force: true });
-  }
+  for (const p of notes()) if (Date.now() - fs.statSync(p).mtimeMs > 2 * HOURS * 3600e3) fs.rmSync(p, { force: true });
 }
 
 if (require.main === module) { try { main(process.argv.slice(2)); } catch { /* no key and nothing noted: every file runs */ } }

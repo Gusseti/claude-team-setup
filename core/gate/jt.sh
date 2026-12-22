@@ -471,6 +471,7 @@ if [ ! -s "$JSON" ]; then
   fi
   tail -n 20 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
   echo "jt: full log $LOG"
+  [ -n "${JT_PROVEN_KEY:-}" ] && node "$JT_PROVEN" drop "$JT_PROVEN_KEY" 2>/dev/null
   _jt_store
   exit "$CODE"
 fi
@@ -612,17 +613,23 @@ _jt_after() {
       td_known_red_add "${still[@]}"
     fi
   fi
-  _jt_store "$CODE" "$DIR/summary.txt"
+  # A run that left out proven files is not stored: the stored answer would outlive a store that was switched off since.
+  if grep -q '^proven' "$DIR/proven.txt" 2>/dev/null; then _jt_store; else _jt_store "$CODE" "$DIR/summary.txt"; fi
   return 0
 }
 [ -n "${TD_TICKET:-}" ] && declare -F td_flaky_list >/dev/null && _jt_after "$@"
-if [ -n "${JT_PROVEN_KEY:-}" ] && [ -z "$JT_HUNG$JT_STALLED$LATE$NOMATCH" ]; then
-  # A proven file that ran as a control and is red: the store cannot be trusted, so it goes off.
-  _a=""; [ "$CODE" -ne 0 ] && [ -s "$DIR/proven.txt" ] && _a="$(_jt_failed "$JSONP" | while IFS= read -r _s; do tr '\\' '/' < "$DIR/proven.txt" | grep -E '^control' | grep -qF "/$_s" && echo "$_s"; done | tr '\n' ' ')"
+# A red file loses every note it has, whatever kind of run this was. A proven file that ran as a control and is red: the store
+# cannot be trusted, so it goes off.
+_jt_store_dir="${TEAM_TMP_DIR:-/tmp}/jt-proven"
+if [ "$CODE" -ne 0 ] && [ -d "$_jt_store_dir" ]; then
+  export TEAM_TMP_DIR; node "$JT_PROVEN" red "$JSONP" 2>/dev/null
+  _a=""; [ -s "$DIR/proven.txt" ] && _a="$(_jt_failed "$JSONP" | while IFS= read -r _s; do tr '\\' '/' < "$DIR/proven.txt" | grep -E '^control' | grep -qF "/$_s" && echo "$_s"; done | tr '\n' ' ')"
   if [ -n "$_a" ]; then
     node "$JT_PROVEN" off "red on content it passed on: $_a" 2>/dev/null
-    _jt_tag "jt: CONTROL RED: ${_a}passed before on exactly this content. Test files are no longer left out on this computer: find out why, then delete $TEAM_TMP_DIR/jt-proven/OFF"
+    _jt_tag "jt: CONTROL RED: ${_a}passed before on exactly this content. Test files are no longer left out on this computer: find out why, then delete $_jt_store_dir/OFF"
   fi
+fi
+if [ -n "${JT_PROVEN_KEY:-}" ] && [ -z "$JT_HUNG$JT_STALLED$LATE$NOMATCH" ]; then
   node "$JT_PROVEN" store "$JT_PROVEN_KEY" "$JSONP" "${_jt_orig[@]}" 2>/dev/null
 fi
 exit "$CODE"
