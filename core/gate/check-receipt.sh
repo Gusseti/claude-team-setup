@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
@@ -18,6 +18,8 @@
 # ends, so no command waits for a slot another command of the same call holds while it waits too: no deadlock. Output:
 # each command's output is kept and printed as one block when the command ends (a start line first), so two commands
 # never interleave line by line.
+# --all (owner 2026-12-22, for the check that runs beside the review): every command starts at once, also on a busy machine
+# (the test broker shares the PC), and a red stops nothing, so one call names every red for the one fix round.
 # --serial runs the commands one after the other in the given order, as before (for commands that write the same
 # files in the worktree, such as two tools sharing one cache).
 # Fail fast (owner 2026-11-27): the call runs in two phases. Phase 1 holds every command that is not a `jt.sh --rdb`
@@ -98,8 +100,8 @@
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$gate/config.sh"
-dry=""; delta=""; serial=""; withrel=""; fresh=""; group=""
-while :; do case "${1:-}" in --group) shift; group="${1:-}"; [ "$#" -gt 0 ] && shift ;; --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""; withrel=""; fresh=""; group=""; all=""
+while :; do case "${1:-}" in --group) shift; group="${1:-}"; [ "$#" -gt 0 ] && shift ;; --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; *) break ;; esac; done
 # --group <pr>,<pr>,... (owner 2026-12-18, the merge queue; see merge-queue.sh): the worktree holds the integration branch plus
 # the heads of those PRs, so HEAD is no PR head. No PR is read, no diff guard and no red-first line runs (the queue ran the
 # diff guard per PR), nothing is posted: the receipt goes to stdout like --dry-run and the queue posts it on each PR.
@@ -110,7 +112,7 @@ else
   case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 fi
 if [ -z "$pr" ] || [ "$#" -lt 1 ]; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--serial] [--with-related] [--fresh] <pr number | --group pr,pr,...> '<command>' ['<command>' ...]" >&2; exit 2
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number | --group pr,pr,...> '<command>' ['<command>' ...]" >&2; exit 2
 fi
 team_need TEAM_GH_REPO
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
@@ -205,6 +207,8 @@ stop_other() {
     kill_tree "$(cat "$run/$j.pid")"
   done
 }
+# red <index>: a command failed. Fail fast: note it and stop the others; with --all the others run on.
+red() { [ -z "$all" ] || return 0; echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1"; }
 # stop_mark <index> <phase of the failed command>: the exit code word of a stopped command, for its receipt line.
 stop_mark() { if [ "${phase[$1]:-}" = "$2" ]; then echo stopped; else echo stopped-other; fi > "$run/$1.stopped"; }
 # start_command <command> <output file>: starts it in the background (its pid in $!). A plain command goes through
@@ -240,9 +244,9 @@ run_one() {
   echo "$rc" > "$run/$1.rc"
   case "$rc:$2" in
     stopped*) ;;
-    0:*jt.sh*) no_totals "$run/$1.out" && { echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1"; } ;;
+    0:*jt.sh*) no_totals "$run/$1.out" && red "$1" ;;
     0:*) ;;
-    *) echo "${phase[$1]:-}" > "$run/failed"; stop_other "$1" ;;
+    *) red "$1" ;;
   esac
   # The watchdog removed the run folder (this call was stopped): give up instead of waiting for a lock that cannot be made.
   until mkdir "$run/print.lock" 2>/dev/null; do [ -d "$run" ] || return 1; sleep 0.2; done
@@ -374,9 +378,13 @@ done
 cheap=(); rdb=(); declare -A phase=()
 for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] || continue; case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
 # Both phases at once (owner order 2026-12-07): decided once, before anything runs; the split below reuses the answer.
-par=""
-if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ] && rdb_quiet; then
-  par=1; echo "check-receipt: quiet machine: the real-DB set starts together with the cheap commands (owner order 2026-12-07)" >&2
+par=""; quiet=""
+if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ]; then
+  if rdb_quiet; then
+    par=1; quiet=1; echo "check-receipt: quiet machine: the real-DB set starts together with the cheap commands (owner order 2026-12-07)" >&2
+  elif [ -n "$all" ]; then
+    par=1; echo "check-receipt: --all: the real-DB set starts together with the cheap commands" >&2
+  fi
 fi
 [ -n "$par" ] || { lanes "${cheap[@]}"; [ -d "$run" ] || exit 130; }   # stopped: the watchdog ended the trees and removed the run folder; write no receipt
 order=("${!cmds[@]}"); declare -A label=() note=(); split=""; smin="${TEAM_RDB_SPLIT_MIN:-60}"
@@ -387,7 +395,7 @@ if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ ! -e "$run/failed" ] && [ "$s
     n="$(grep -cvE '^[[:space:]]*(#|$)' "$lf")"; [ "$n" -gt "$bn" ] && { best=$i; bn=$n; bf=$lf; }
   done
   if [ -n "$best" ] && [ "$bn" -ge "$smin" ]; then
-    if [ -n "$par" ] || rdb_quiet; then
+    if [ -n "$quiet" ] || rdb_quiet; then
       grep -vE '^[[:space:]]*(#|$)' "$bf" | awk -v a="$run/shard1.txt" -v b="$run/shard2.txt" 'NR % 2 { print > a; next } { print > b }'
       c="${cmds[$best]}"; n2=${#cmds[@]}; lf="${c#*--files-from}"; lf="${lf#[ =]}"; lf="${lf%%[ ;&|]*}"
       cmds[$n2]="${c/"$lf"/"$run/shard2.txt"}"; cmds[$best]="${c/"$lf"/"$run/shard1.txt"}"

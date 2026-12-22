@@ -2,16 +2,16 @@
 
 Read this file at Workflow step 3 of `~/.claude/commands/orchestrate.md`, and again before the report.
 
-## Review and full check, at the same time (owner)
+## Review, full check and live check, at the same time (owner)
 
-- Start when every builder has committed and pushed, the PR is open and the cheap part of `check.md` is green: in ONE turn, the review (path R) and the full check in the background. The docs are written in parallel too.
+- Start when every builder has committed and pushed and the PR is open, without waiting for a type check or a test first: in ONE turn, the review (path R), the full check with `--all` (`check.md`) and, for a changed screen, the live check (`ui.md`). The docs are written in parallel too.
 - Ask for no review until the PR body is final for that head except the receipt line: the map of every `E<n>` to its test, and the evidence of each expected result. First run `node ~/.claude/gate/jt-runlog.mjs check <each E-line test file>` in the worktree; a `NO-RED` file goes back to its builder.
 - A sentence in the PR body, release note, file header, comment or plan row that says all, every, only or "the one" about who writes or exposes something is checked with `git grep` on that head first and names what it leaves out.
-- Path S: read your own diff, post `No-review (head <sha>): self (no critical area)`, then land.
+- Path S: the same, and you read your own diff meanwhile and post `No-review (head <sha>): self (no critical area)`. Then the fix round, if anything is red, and the landing.
 
 ## One review, one fix round (owner)
 
-1. Wait for both answers. Gather every finding of the verdict, blocking items and small fixes alike (an APPROVE's too), and every red of the check as ONE list.
+1. Wait for all of them. Gather every finding of the verdict, blocking items and small fixes alike (an APPROVE's too), every red of the check and every defect of the live check as ONE list.
 2. Each owning builder gets all of its items at once, with the report path, and fixes them in one commit, never one commit per finding. Text-only fixes (comment, hint, test name, release note) in the PR's files go into the same commit.
 3. Run the type check of the touched packages.
 4. Ask for ONE delta review of the final head that reads only the fix diff (`git diff <reviewed-head>..HEAD`): an Opus agent with `review.md` at `effort: "medium"`, high when the fix changed more than the findings asked for. A fix that changes only text or only tests gets the `No-review` comment instead.
@@ -40,7 +40,7 @@ Leave out `--close` for an issue that still needs its live check on staging or i
 - Changes, models that ran, verify result, review verdict, claim audit, follow-ups, `BUG:` lines (at most 3, or none), each PR after the first with the PR sizing exception it used (or `none fits`; also in the ledger DONE line), decisions needed. Each decision has a recommended option, or `no recommendation, because <reason>`; a question without a recommendation waits for the owner. Ledger first.
 - Name every test or spec that was written or changed but not run; an e2e spec proven only by a text guard is "not run".
 - Rule text leaves a project instruction file only when the issue asks. A batch that removes or moves such text says so in line one of its report and lists the paragraphs.
-- **Live check of a UI PR.** One that ran before the merge on the final head is enough. One that runs on staging after the merge comes before the issue closes, and the batch is logged done only after it. It never replaces your report. A UI PR behind a work-mode lock, or one that changes a shared mount (providers, nav, app shell), also loads each changed shared page once on the lists company before the issue closes. A UI PR behind an OFF switch checks the OFF path (legacy page unchanged) and leaves the ON path to its switch issue.
+- **Live check of a UI PR.** One that ran before the merge is enough, when the screens a later fix changed were looked at again (`ui.md`). One that runs on staging after the merge comes before the issue closes, and the batch is logged done only after it. It never replaces your report. A UI PR behind a work-mode lock, or one that changes a shared mount (providers, nav, app shell), also loads each changed shared page once on the lists company before the issue closes. A UI PR behind an OFF switch checks the OFF path (legacy page unchanged) and leaves the ON path to its switch issue.
 - A turn that starts because your own background command ended does not end while the report is unsent: send it in that turn, or wait again on what still runs.
 - **Close-out order:** send the DONE report to the Master (`t3_thread_send`, mode queue) first, then release your worktree and run `clean-worktrees.sh`.
 

@@ -3,6 +3,7 @@
 ## Unreleased
 - **Shorter and clearer rules, owner 2026-12-22.** The rule files went from about 30,800 to 25,300 words. Long paragraphs are lists now, the history behind a rule is in git, and `(owner)` marks a rule only the owner changes. A second agent compared old and new and every rule it missed is back.
   - **The full check runs at the same time as the review** (it ran after it), and the reds of both go into one fix round.
+  - **The review and the live check start with the full check, as soon as the code is pushed**; the separate "cheap part" before the review is gone. New `check-receipt.sh --all` starts every command at once and stops at no red. The live check runs in a worktree of its own, because the check builds in the PR's worktree.
   - The Master keeps six batches open (the text said four). Dead rules are out: the second reviewer, the fallback to other providers, sweep batches and the full gate after a number of PRs.
   - **Agents write short, plain, whole sentences**; "caveman style" is gone.
   - **Builders in a normal batch run at medium effort**, like their thread. Schema work and every other batch stay at high.

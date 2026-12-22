@@ -1,12 +1,17 @@
 # Orchestrate: the checks of a PR
 
-Read this file before the cheap part of the check (`~/.claude/commands/orchestrate.md`, Workflow steps 2 to 5).
+Read this file before you start the check (`~/.claude/commands/orchestrate.md`, Workflow steps 3 to 5).
 
 ## Order
 
 1. **Each builder** runs only the test files it wrote or changed, once, before it commits. A changed browser spec (`*.pw.ts`) runs through the overlay's e2e command before the commit, or the report names it `not run` with the reason.
-2. **Cheap part**, when all builders of the PR have committed: the type check and lint of each touched package, the meta guards and the PR's own changed test files. Run it as `check-receipt.sh --delta <PR> '<command>' ...`: the full check then keeps what passed on the same head. Also run `node ~/.claude/gate/diff-guard.mjs --pr <n>` in the worktree and name in the PR body what it lists; a refusal after the test run costs the whole run.
-3. **Full check, at the same time as the review (owner).** Path R: in the turn that starts the review, start `bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ...` in the background (house rule "Waiting for a command"). Wait for both. The reds and the review findings go into the one fix round together. Path S: read your diff, post the waiver and go straight to `land.sh`, which runs the full check.
+2. **All at once (owner).** When every builder of the PR has committed and pushed and the PR body is final, start in ONE turn, in the background:
+   - the review (path R), or read your own diff and post the waiver (path S);
+   - the full check: `bash ~/.claude/gate/check-receipt.sh --all <PR> '<command>' ...`, from the type checks to the related tests. `--all` starts every command at once and stops at no red, so one call names every red;
+   - the live check of a PR that changes a screen, in a worktree of its own (`ui.md`).
+
+   Before it, run `node ~/.claude/gate/diff-guard.mjs --pr <n>` in the worktree (seconds) and name in the PR body what it lists: a refusal after the test run costs the whole run.
+3. **Wait for all of them.** The review findings, the reds and the defects of the live check go into the one fix round together (`finish.md`).
 4. **Landing.** `land.sh` with the same commands. Verdict fine and check green on that head: every command is kept and the PR merges at once. After a fix round the head is new, so the full check runs on it. No PR merges without a full receipt on its head, except as "After a new commit" and the `No-check` comment below allow.
 
 Never start a second full check on a head while one still runs, and never rerun an unchanged command to see it pass again.
@@ -26,7 +31,7 @@ Never whole folders, and no extra suite for a changed signature, business rule o
 ## The receipt
 
 - `check-receipt.sh` runs from the PR's worktree after the push. It refuses a HEAD that is not the PR head and posts `Check: PASS (head <sha>)`, which the merge guard looks for. It also runs the diff guard (`TEAM_DIFF_GUARDS`, default `block`); the PR body carries each builder's `Reuse:` line and, where the guard needs one, a `Test changes` section.
-- **Fail fast.** Give the cheap checks (type checks, lint, meta guards as `jt.sh` without `--rdb`) and the real-DB set (`jt.sh --rdb`) as separate commands. On a quiet machine the script starts both together, and a red in one stops the other; on a busy one the real-DB set starts only when every cheap command passed. Never split one check across lanes yourself; the script does it.
+- **Fail fast**, in every call without `--all` (`land.sh` too). Give the cheap checks (type checks, lint, meta guards as `jt.sh` without `--rdb`) and the real-DB set (`jt.sh --rdb`) as separate commands. On a quiet machine the script starts both together, and a red in one stops the other; on a busy one the real-DB set starts only when every cheap command passed. Never split one check across lanes yourself; the script does it.
 - With `TEAM_RELATED_TESTS_CMD` set the receipt adds its related-tests line from the guard; never type that line. A related test it names that did not run fails the receipt: run it. Only the cap passes, on a CAPPED line that states why. The `symbol tests` line is information only.
 - A PR with nothing to check gets the comment `No-check (head <sha>): <reason>`; a head after a full receipt that adds only `.md` files gets `No-check (head <sha>): text-only`.
 
