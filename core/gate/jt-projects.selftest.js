@@ -20,4 +20,8 @@ assert.strictEqual(owners(projects, R, [`${R}/nameless/n.test.js`], glob), null,
 // A file two projects match selects both, so it runs wherever jest would run it.
 const two = [{ displayName: 'one', testMatch: ['**/x/**'] }, { displayName: 'two', testMatch: ['**/x/**'] }];
 assert.deepStrictEqual(owners(two, R, [`${R}/x/t.test.js`], glob), ['one', 'two']);
+// Files found by a path pattern: one that no project owns is left out, one with a nameless owner still stops the selection.
+assert.deepStrictEqual(owners(projects, R, [], glob, [`${R}/alpha/a.test.js`, `${R}/alpha-notes/readme.md`]), ['alpha'], 'a found file without an owner is left out');
+assert.strictEqual(owners(projects, R, [], glob, [`${R}/alpha/a.test.js`, `${R}/nameless/n.test.js`]), null, 'a found file with a nameless owner');
+assert.strictEqual(owners(projects, R, [`${R}/elsewhere/x.test.js`], glob, [`${R}/elsewhere/x.test.js`]), null, 'a given file without an owner, found by a pattern too');
 console.log('jt-projects selftest: ok');

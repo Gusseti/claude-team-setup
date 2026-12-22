@@ -263,8 +263,8 @@ if [ -n "$JT_LIST" ]; then
 fi
 # Project auto-select (owner answer 2026-11-25): with a multi-project jest config, jest builds a file map for every
 # project on each run (11 s for 86 projects, 0.8 s for one). jt-projects.js names the projects that own the listed or
-# given test files, and jest gets --selectProjects for them. Nothing is added when the caller names projects, a file has
-# no named owner, an argument is a path pattern or the config cannot be read. JT_NO_SELECT=1 turns it off.
+# given test files, and those a path pattern picks, and jest gets --selectProjects for them. Nothing is added when the
+# caller names projects, a file has no named owner or the config cannot be read. JT_NO_SELECT=1 turns it off.
 case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
   if [ -z "${JT_NO_SELECT:-}" ]; then
     _jt_sel="$(node "$(dirname "${BASH_SOURCE[0]}")/jt-projects.js" "${JT_FILES_FROM:-}" "$@" 2>/dev/null)"
@@ -361,7 +361,7 @@ esac
 # file exists and sets JT_HUNG; the exit code is then the result's own. Warn mode (learn R119): the run keeps its result
 # and the summary names the leak.
 JT_HUNG=""
-# _jt_kill_tree <pid>: the process and its descendants (jest runs under npx, so the top process alone is not enough).
+# _jt_kill_tree <pid>: the process and its descendants (jest and its workers).
 _jt_kill_tree() {
   local w="" c
   { read -r w < "/proc/$1/winpid"; } 2>/dev/null
@@ -372,11 +372,18 @@ _jt_kill_tree() {
   fi
   kill "$1" 2>/dev/null
 }
+# jest starts straight in node: npx costs about 2 s per run. npx stays for a package whose jest is not in a node_modules above it.
+_jt_jest=(npx jest); _jt_up="$PWD"
+while :; do
+  [ -f "$_jt_up/node_modules/jest/bin/jest.js" ] && { _jt_jest=(node "$_jt_up/node_modules/jest/bin/jest.js"); break; }
+  case "$_jt_up" in ""|/|/?) break ;; esac
+  _jt_up="${_jt_up%/*}"
+done
 # _jt_run <result file> <log file> <jest args...>: runs jest and returns its exit code.
 _jt_run() {
   local json="$1" log="$2" pid watch rc
   shift 2
-  npx jest "$@" > "$log" 2>&1 &
+  "${_jt_jest[@]}" "$@" > "$log" 2>&1 &
   pid=$!
   # The watcher writes nowhere: a process that holds the caller's pipe open would delay every captured run.
   (
