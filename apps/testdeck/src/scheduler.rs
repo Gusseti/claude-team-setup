@@ -56,8 +56,14 @@ pub const BACKFILL_SECS: Secs = 120.0;
 
 /// After that only quick jobs still pass (`Request::quick`), this many at a time, so the big one is not held for long.
 const QUICK_AT_ONCE: usize = 3;
-/// A job that waited this long goes before every other one but a gate, whatever its priority: no job waits for ever.
+/// Each time a job waited this long its priority rises by `RISE_LEVELS`, so none waits for ever and work that is marked
+/// as important keeps a lead.
 pub const RISE_SECS: Secs = 900.0;
+const RISE_LEVELS: i32 = 5;
+/// A priority counts at most this much, up or down: a higher one would hold the others back for hours.
+const TOP_PRIORITY: i32 = 20;
+/// An idle job with more RAM than this still holds what the next one waits for.
+const HOLDS_GB: f32 = 0.5;
 /// Cores a young script reserves at most. Measured 2026-12-22: a script used 0.4 cores on average and 1.1 at its peak.
 const SCRIPT_CORES: f32 = 2.0;
 /// A running ticket whose Windows pid is dead is released once its heartbeats are this late (clients beat every
@@ -459,8 +465,11 @@ impl Scheduler {
         };
         if q.req.requeue_of.is_some() {
             self.queue.insert(0, Queued { placed: true, ..q });
-        } else {
+        } else if gate_first && q.req.kind == Kind::Gate {
             self.insert(q, gate_first);
+        } else {
+            // `arrange` puts it in its place; put in before a placed job it would push that one back.
+            self.queue.push(q);
         }
         ticket
     }
@@ -598,8 +607,8 @@ impl Scheduler {
                 free.jobs
             ));
         }
-        // With no job of ours at work, waiting frees no RAM: only other programs hold it.
-        let alone = self.running.iter().all(|r| r.idle);
+        // With no job of ours that works or holds RAM, waiting frees none: only other programs hold it.
+        let alone = self.running.iter().all(|r| r.idle && r.ram_gb < HOLDS_GB);
         // Other programs cannot hold the queue for ever; beside running jobs one such grant per `STARVATION_SECS`.
         let waited = env.now - q.enqueued_at >= STARVATION_SECS
             && self
@@ -662,8 +671,8 @@ impl Scheduler {
         cap: u32,
         floor: u32,
     ) -> Result<u32, String> {
-        // With no job of ours at work, only other programs hold the RAM and waiting frees none.
-        let alone = self.running.iter().all(|r| r.idle);
+        // With no job of ours that works or holds RAM, only other programs hold it and waiting frees none.
+        let alone = self.running.iter().all(|r| r.idle && r.ram_gb < HOLDS_GB);
         let ram_need = floor as f32 * FLOOR_WORKER_GB;
         let ram_fits = free.ram_free_gb >= ram_need;
         if !ram_fits && !alone {
@@ -685,8 +694,8 @@ impl Scheduler {
         })
     }
 
-    /// Puts the queue in the order of the grants. A gate first (setting), then a job that waited `RISE_SECS`, then by
-    /// priority. Among equals the teams take turns: the first waiting job of every team, then the second of every team,
+    /// Puts the queue in the order of the grants. A gate first (setting), then by priority, which rises with the
+    /// time a job waits. Among equals the teams take turns: the first waiting job of every team, then the second of every team,
     /// where a running job counts as a turn taken (not a quick one, else a team's small jobs would push its big one
     /// back; not an idle one). The older job goes first within a turn. The big job that everything waits for stays first
     /// among its equals until it starts, else a new turn would take the RAM that came free for it. A placed job keeps
@@ -698,8 +707,9 @@ impl Scheduler {
         }
         let rank = |q: &Queued| {
             let (gate, level, seq) = Self::rank(gate_first, q);
-            let risen = now - q.enqueued_at >= RISE_SECS;
-            (gate, risen, if risen { 0 } else { level }, seq)
+            let rises = ((now - q.enqueued_at) / RISE_SECS).max(0.0) as i32;
+            let level = level.clamp(-TOP_PRIORITY, TOP_PRIORITY);
+            (gate, level + rises * RISE_LEVELS, seq)
         };
         let (mut placed, mut rest) = (Vec::new(), Vec::new());
         for (i, q) in std::mem::take(&mut self.queue).into_iter().enumerate() {
@@ -714,9 +724,9 @@ impl Scheduler {
             .map(|q| {
                 let turn = turns.entry(q.req.team().to_string()).or_default();
                 *turn += 1;
-                let (gate, risen, level, seq) = rank(&q);
+                let (gate, level, seq) = rank(&q);
                 let held = Some(q.ticket) == self.held;
-                ((gate, risen, level, held, Reverse(*turn), seq), q)
+                ((gate, level, held, Reverse(*turn), seq), q)
             })
             .collect();
         order.sort_by_key(|(key, _)| Reverse(*key));
@@ -2155,7 +2165,7 @@ mod tests {
     }
 
     #[test]
-    fn e5_a_job_that_waited_a_quarter_goes_before_a_higher_priority() {
+    fn e5_a_job_that_waited_a_quarter_goes_before_a_newer_one_of_priority_5() {
         let mut s = Scheduler::new();
         s.paused = true;
         s.enqueue(script("low"), 1000.0, true);
@@ -2181,11 +2191,11 @@ mod tests {
     fn e5_nobody_starves_under_a_stream_of_important_jobs() {
         let mut s = Scheduler::new();
         let low = s.enqueue(script("low"), 0.0, true);
+        let priority = 9;
         let mut low_at = None;
         let mut now = 0.0;
-        while now < 2.0 * RISE_SECS && low_at.is_none() {
+        while now < 8.0 * RISE_SECS && low_at.is_none() {
             for _ in 0..2 {
-                let priority = 9;
                 s.enqueue(
                     Request {
                         priority,
@@ -2195,7 +2205,7 @@ mod tests {
                     true,
                 );
             }
-            // One place: each job runs 30 seconds.
+            // One place, half of what is sent: each job runs 30 seconds.
             s.running.clear();
             for (t, _) in s.admit(&modern(), &env(now, 0.0, 4.5)) {
                 if t == low {
@@ -2204,7 +2214,10 @@ mod tests {
             }
             now += 30.0;
         }
-        assert!(low_at.is_some_and(|t| t <= RISE_SECS + 30.0), "{low_at:?}");
+        assert!(
+            low_at.is_some_and(|t| t <= 4.0 * RISE_SECS + 30.0),
+            "{low_at:?}"
+        );
     }
 
     /// a's big job is first and waits for RAM; the other jobs of its team that run do not cost it that place.
@@ -2235,6 +2248,52 @@ mod tests {
         assert_eq!(s.admit(&modern(), &env(1132.0, 0.0, 5.0))[0].0, high);
         let grants = s.admit(&modern(), &env(1200.0, 0.0, 9.5));
         assert_eq!(grants[0].0, big);
+    }
+
+    /// The run is requeued for low RAM while its team has a low priority; a stream of others does not push it back.
+    #[test]
+    fn a_requeued_job_stays_at_the_head_whatever_comes_after_it() {
+        let mut s = Scheduler::new();
+        s.enqueue(script("a"), 1000.0, true);
+        let back = Request {
+            requeue_of: Some(99),
+            priority: -1,
+            ..script("hunt")
+        };
+        let back = s.enqueue(back, 1001.0, true);
+        for i in 0..5 {
+            let priority = i;
+            let now = 1002.0 + f64::from(i);
+            s.enqueue(
+                Request {
+                    priority,
+                    ..script("b")
+                },
+                now,
+                true,
+            );
+            s.admit(&modern(), &full(now));
+            assert_eq!(s.queue[0].ticket, back);
+        }
+    }
+
+    #[test]
+    fn e2_an_idle_job_that_holds_ram_does_not_switch_the_ram_check_off() {
+        let mut s = queued(&[Kind::Script]);
+        s.admit(&modern(), &env(1000.0, 0.0, 30.0));
+        (s.running[0].idle, s.running[0].ram_gb) = (true, 4.0);
+        s.enqueue(req(Kind::Build), 1200.0, true);
+        let tight = env(1200.0, 0.0, 5.0);
+        assert!(
+            s.admit(&modern(), &tight).is_empty(),
+            "3 GB do not fit in 2"
+        );
+        s.running[0].ram_gb = 0.1;
+        assert_eq!(
+            s.admit(&modern(), &tight).len(),
+            1,
+            "waiting would free nothing"
+        );
     }
 
     #[test]

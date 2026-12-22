@@ -47,10 +47,10 @@ first two minutes it waits. After that only quick jobs still pass it, three at a
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
 **The order: priority, then turns** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first. Among equals the
-agent teams take turns: the first waiting job of each team, then the second of each; a running job counts as a turn taken.
+agent teams take turns: the first waiting job of each team, then the second of each; a running job counts as a turn taken (a quick or idle one does not).
 A team is the thread or session that asks (`TESTDECK_TEAM`, else the T3 thread, else the Claude session), else the batch
-number in its checkout, folder or command, else the checkout. A job that waited 15 minutes goes before every other one but
-a gate, so none waits for ever. A big job that everything waits for keeps its place until it starts, and so does a job you
+number in its checkout, folder or command, else the session in its folder, else the checkout. Every 15 minutes a job waits its priority rises by 5, so
+none waits for ever and important work keeps a lead. A priority counts as at most 20. A big job that everything waits for keeps its place until it starts, and so does a job you
 move by hand. From the third waiting test run of one or two files on, a team is told to send them as one run (only told,
 never refused).
 
@@ -88,9 +88,10 @@ It reserves the highest of the last five runs of the same command, else of the s
 of the scripts in the same folder; never measured, 1 GB (`ram_script_gb`, Settings). Measured on 350 scripts: 0.3 GB too
 much on average, where the 3 GB of before were 1.8 GB too much.
 
-**An idle job gives its place away.** A job that used less than 0.1 cores for 2 minutes without a new line in its log is
+**An idle job gives its place away.** A job that used less than 0.1 cores (a script: 0.25) for 2 minutes without a new line in its log is
 shown as idle: what it reserved and does not use goes to others. It is not ended, and it counts again as soon as it works.
-A run that waits for a database lane is never idle; a gate still waits for idle jobs.
+A run that waits for a database lane is never idle; a gate still waits for idle jobs, and memory
+an idle job holds counts as used.
 
 **Windows shares the cores between the jobs.** Every job but a gate has the same CPU weight on its job object, so when
 two jobs want more CPU than there is, the one with many processes does not take it all; a job alone may use every core

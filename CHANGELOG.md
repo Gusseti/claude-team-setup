@@ -1,10 +1,10 @@
 # Changelog
 
 ## Unreleased
-- **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 674 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), old and new: median wait 1,699 and 109 s, 90 % under 4,061 and 2,206 s, longest 4,407 and 3,225 s. The idle share of the processor stays about 60 %: memory is what is full.
+- **Testdeck: a fairer queue that does not reserve what nobody uses, owner 2026-12-22** ("yes, build all six testdeck changes"). 93 jobs waited and 2 ran at 36 % processor, because every small script reserved 3 GB. Replay of the 674 jobs of that afternoon (`apps/testdeck/examples/replay.rs`), old and new: median wait 1,699 and 109 s, 90 % under 4,061 and 2,526 s, longest 4,407 and 3,059 s. The idle share of the processor stays about 60 %: memory is what is full.
   - A command through `heavy.sh` that is no build, type check or lint is a script: 1 GB, or what scripts like it used.
   - A job that does nothing for 2 minutes is shown as idle, and others use its place.
-  - Teams take turns, told apart by thread or session; a job that waited 15 minutes goes first. A limit of jobs per team changed nothing in the replay, so there is none.
+  - Teams take turns, told apart by thread or session; the priority of a waiting job rises every 15 minutes. A limit of jobs per team changed nothing in the replay, so there is none.
   - `priorities.txt` in Testdeck's data folder: the Master sets which batch goes first.
   - A waiting job holds 1 or 2 processes (3 to 5 before) and starts none while it waits; a job that starts no longer wakes all the others.
   - The Jobs page and `/status` say in plain words what holds the queue back; `room_for_team` says whether another team fits.

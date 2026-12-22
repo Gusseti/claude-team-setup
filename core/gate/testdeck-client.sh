@@ -128,7 +128,7 @@ td_acquire() {
   fi
   # Windows pid with the builtin read: an external `cat` may be rewritten by a hook in agent shells.
   { read -r w < "/proc/$$/winpid"; } 2>/dev/null
-  if [[ ${TD_PRIORITY:-} =~ ^-?[0-9]{1,4}$ ]]; then pr=",\"priority\":$((TD_PRIORITY < 0 ? -(10#${TD_PRIORITY#-}) : 10#$TD_PRIORITY))"; fi
+  if [[ ${TD_PRIORITY:-} =~ ^(-?)0*([0-9]{1,4})$ ]]; then pr=",\"priority\":${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; fi
   if [ -n "${TD_COMMAND:-}" ]; then cmd=$TD_COMMAND; else _td_cmdline cmd; fi
   req=$(_td_requester)
   _td_esc tm "${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"

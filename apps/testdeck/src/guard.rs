@@ -21,8 +21,11 @@ const RAM_MIN_AGE_SECS: Secs = 10.0;
 const STALL_CPU_CORES: f64 = 0.02;
 
 /// A job is idle when it averaged less than this many cores for `IDLE_SECS` without a new line in its log. It is not
-/// ended, and it counts again as soon as it works.
+/// ended, and it counts again as soon as it works. Measured 2026-12-22 over 30 minutes: a database test that works, also
+/// a slow one, never fell under 0.2 cores for two minutes, and one that hung used 0.01.
 const IDLE_CPU_CORES: f64 = 0.1;
+/// The same for a script: the one that only held a place for 45 minutes used 0.18.
+const IDLE_SCRIPT_CORES: f64 = 0.25;
 pub const IDLE_SECS: Secs = 120.0;
 /// An idle job that uses this many cores works again.
 const AWAKE_CORES: f32 = 0.5;
@@ -155,7 +158,11 @@ pub fn tick(s: &AppState, now: Secs) {
             ..load
         };
         let rest = g.rest.entry(j.ticket).or_default();
-        if j.kind != Kind::Gate && rest.stalled(now, &waits, log_len, IDLE_SECS, IDLE_CPU_CORES) {
+        let limit = match j.kind {
+            Kind::Script => IDLE_SCRIPT_CORES,
+            _ => IDLE_CPU_CORES,
+        };
+        if j.kind != Kind::Gate && rest.stalled(now, &waits, log_len, IDLE_SECS, limit) {
             idle.insert(j.ticket);
         }
         load.native &= !j.lane_wait;
@@ -560,10 +567,9 @@ mod tests {
             "a lane wait is not idle"
         );
         assert_eq!(run(140, 150, 1.0), (false, false), "it works again");
-        assert_eq!(
-            run(150, 600, 0.2),
-            (false, false),
-            "a slow test is not idle"
-        );
+        assert_eq!(run(150, 600, 0.3), (false, false), "slow work is not idle");
+        s.lock().sched.running[1].phase = Some("run".into());
+        assert_eq!(run(600, 900, 0.18), (true, false), "a test may be slower");
+        assert_eq!(run(900, 1200, 0.05), (true, true));
     }
 }
