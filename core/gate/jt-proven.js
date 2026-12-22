@@ -3,8 +3,9 @@
 // Only jt.sh calls it, and only for a run outside the gate, without --rdb and without TESTDECK_NO_CACHE=1:
 //   node jt-proven.js key <jt args...>                   the key of this run, or nothing: then every file runs
 //   node jt-proven.js store <key> <result.json> <args>   after jest ended: notes the files that passed
-//   node jt-proven.js red <result.json>                  after a red run of any kind: a red file loses every note it has
-//   node jt-proven.js drop <key>                         jest ended without a result: every note of this content goes
+//   node jt-proven.js red <result.json>                  after a red run of any kind: a red file loses every note it has, and when
+//                                                        no file is red (a log line after the tests), every file of the run does
+//   node jt-proven.js drop                               jest ended without a result: nobody knows which file did it, all notes go
 //   node jt-proven.js off <reason>                       a control file was red: all notes go and nothing is left out on this computer
 // jt-filter.js calls select() inside jest: it leaves out the noted files, except the first one and one of 20 others (the control).
 //
@@ -141,7 +142,9 @@ const notes = () => fs.readdirSync(store()).filter((f) => /^[0-9a-f]{40}\.txt$/.
 
 /** Red files lose their notes, on this content and on every other. */
 function red(result) {
-  const files = new Set((result.testResults || []).filter((t) => t.status !== 'passed').map((t) => norm(t.name)));
+  const all = result.testResults || [];
+  const bad = all.filter((t) => t.status !== 'passed');
+  const files = new Set((bad.length ? bad : all).map((t) => norm(t.name)));
   for (const p of files.size ? notes() : []) {
     const lines = (readable(p) || '').split('\n');
     const keep = lines.filter((l) => !files.has(l.split('\t')[1]));
@@ -153,11 +156,8 @@ function main([what, ...rest]) {
   if (what === 'key') { process.stdout.write(key(rest)); return; }
   fs.mkdirSync(store(), { recursive: true });
   if (what === 'red') red(JSON.parse(fs.readFileSync(rest[0], 'utf8')));
-  if (what === 'drop') fs.rmSync(path.join(store(), `${rest[0]}.txt`), { force: true });
-  if (what === 'off') {
-    fs.writeFileSync(path.join(store(), 'OFF'), `${new Date().toISOString()} ${rest.join(' ')}\n`);
-    for (const p of notes()) fs.rmSync(p, { force: true });
-  }
+  if (what === 'off') fs.writeFileSync(path.join(store(), 'OFF'), `${new Date().toISOString()} ${rest.join(' ')}\n`);
+  if (what === 'off' || what === 'drop') for (const p of notes()) fs.rmSync(p, { force: true });
   const [k, json, ...args] = rest;
   if (what !== 'store' || key(args) !== k) return; // something changed while the tests ran
   const files = passed(JSON.parse(fs.readFileSync(json, 'utf8')), process.cwd());

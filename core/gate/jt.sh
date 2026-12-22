@@ -471,7 +471,7 @@ if [ ! -s "$JSON" ]; then
   fi
   tail -n 20 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
   echo "jt: full log $LOG"
-  [ -n "${JT_PROVEN_KEY:-}" ] && node "$JT_PROVEN" drop "$JT_PROVEN_KEY" 2>/dev/null
+  [ -d "${TEAM_TMP_DIR:-/tmp}/jt-proven" ] && { export TEAM_TMP_DIR; node "$JT_PROVEN" drop 2>/dev/null; }
   _jt_store
   exit "$CODE"
 fi

@@ -104,7 +104,7 @@ try {
   fs.writeFileSync(old, `${Date.now() - 13 * 3600e3}\t${norm(names[0])}\n`);
   assert.strictEqual(filter(names).length, names.length, 'after 12 hours the file runs again');
 
-  // a red file loses its notes, on every content; a run without a result loses the notes of its content
+  // a red file loses its notes, on every content; a run without a result clears them all
   const note = (k0, ...files) => fs.writeFileSync(path.join(store(), `${k0}.txt`), files.map((f) => `${Date.now()}\t${norm(f)}\n`).join(''));
   const other = 'd'.repeat(40);
   note(last, names[0], names[1]); note(other, names[1], names[2]);
@@ -112,8 +112,12 @@ try {
   call(['red', json]);
   const files = (k0) => fs.readFileSync(path.join(store(), `${k0}.txt`), 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t')[1]);
   assert.deepStrictEqual([files(last), files(other)], [[norm(names[0])], [norm(names[2])]]);
-  call(['drop', other]);
-  assert.ok(!fs.existsSync(path.join(store(), `${other}.txt`)) && files(last).length === 1);
+  fs.writeFileSync(json, JSON.stringify({ testResults: [{ name: names[0], status: 'passed', assertionResults: [] }] }));
+  call(['red', json]);
+  assert.deepStrictEqual([files(last), files(other)], [[], [norm(names[2])]], 'a red run without a red file: every file of it loses its note');
+  call(['drop']);
+  assert.deepStrictEqual(fs.readdirSync(store()), [], 'no result at all: no note is left');
+  note(last, names[0]);
 
   // a red control switches it off and clears it, so deleting OFF starts from nothing
   call(['off', 'red on content it passed on: meta/a.test.js']);
