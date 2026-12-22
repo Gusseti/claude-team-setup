@@ -61,6 +61,7 @@ _slot_ram_wait() {
     sleep 5
     _slot_td && return 1
   done
+  return 0   # not the status of the last _slot_td
 }
 
 _slot_live() { local p=""; { read -r p < "$1/pid"; } 2>/dev/null; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
