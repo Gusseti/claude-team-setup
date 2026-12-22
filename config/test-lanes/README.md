@@ -26,7 +26,7 @@ mysqld --defaults-file=<path to the ini> --initialize-insecure   # once: creates
 mysqld --defaults-file=<path to the ini> --console               # each session (the start scripts do this)
 ```
 
-Lanes B to D use the same server binaries as lane A, each with its own data folder and a 512 MB buffer pool. The start scripts read the ini next to them.
+Lanes B to D use the same server binaries as lane A, each with its own data folder and a 128 MB buffer pool. The start scripts read the ini next to them.
 
 Redis (any 7+ build): `redis-server --port <port> --bind 127.0.0.1 --save "" --appendonly no --maxmemory 512mb --protected-mode yes`.
 
@@ -58,5 +58,7 @@ The lane servers hold memory while nobody runs tests, so with the machine key `T
 Redis is not started or stopped this way: start it once (it is small). A lane started by hand is stopped after the idle time too.
 
 ## Settings that matter
+
+`innodb_buffer_pool_size=128M`: the server takes the whole pool at start, and the test tables are about 40 MB. Measured on 2026-12-22 with 18 suites (785 tests) on 4 workers, twice each: with 512M the server started at 0.8 GB and peaked at 1.7 to 1.8 GB, with 128M at 0.4 GB and 1.3 GB, and the runs were not slower.
 
 `max_connections=1500`: every test worker holds pools against several test databases. The durability settings (`innodb_flush_log_at_trx_commit=0`, `innodb_doublewrite=OFF`, `sync_binlog=0`, no binary log) are safe only because the data can be thrown away: reset a lane by stopping the server, emptying its data folder and running `--initialize-insecure` again. With these settings a query costs about 0.25 ms; a remote database over a tunnel costs 30 ms or more, which makes a suite unusably slow, so never point a test run at a remote server.
