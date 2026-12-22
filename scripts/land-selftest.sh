@@ -49,15 +49,15 @@ X
 chmod +x "$T"/bin/*
 export PATH="$T/bin:$PATH" LOG="$T/log" RECEIPT="$T/has-receipt" F_MERGE="$merge" F_LIVE="$merge" F_VERSION="$later"
 for v in $(compgen -v TEAM_); do unset "$v"; done
-export TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_CLAIM_LABEL=mine TEAM_LAND_GUARD="$T/guard.js" TEAM_LAND_RECEIPT="$T/receipt.sh"
+export TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_LAND_GUARD="$T/guard.js" TEAM_LAND_RECEIPT="$T/receipt.sh"
 export TEAM_VERSION_URL=https://x/version TEAM_LAND_RAILWAY="proj staging api web" TEAM_LAND_POLL_SECS=1 TEAM_LAND_WAIT_MIN=0 TEAM_REPORTS_DIR="$T/reports"
 L() { : > "$LOG"; rm -f "$RECEIPT"; out="$(cd "$T/repo" && env "${E[@]}" bash "$T/gate/land.sh" "$@" 2>&1)"; rc=$?; last="$(printf '%s\n' "$out" | tail -1)"; }
 merged() { grep -q '^gh api -X PUT' "$LOG"; }
 
 E=(A=1); L 5 --close 7 --note "All of it." -- 'run tests'
 [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9}; live on staging after 0 min; closed: #7" ]]; ok "land: check, merge, deploy, close in one call" $?
-grep -q '^receipt 5 run tests$' "$LOG" && grep -q 'sha=abcdef1234567890' "$LOG" && grep -q 'issue close 7 .*Merged in #5 .*All of it' "$LOG" && grep -q 'issue edit 7 .*--remove-label mine' "$LOG"; ok "land: the check gets the commands, the merge names the head, the issue gets its comment and loses the claim" $?
-[ "$(grep -n '^receipt\|^gh api -X\|^railway\|issue close' "$LOG" | cut -d: -f2 | cut -c1-9 | uniq | tr '\n' ,)" = "receipt 5,gh api -X,railway d,gh issue ," ]; ok "land: the steps run in order" $?
+grep -q '^receipt --all 5 run tests$' "$LOG" && grep -q 'sha=abcdef1234567890' "$LOG" && grep -q 'issue close 7 .*Merged in #5 .*All of it' "$LOG"; ok "land: the check gets the commands, the merge names the head, the issue gets its comment" $?
+[ "$(grep -n '^receipt\|^gh api -X\|^railway\|issue close' "$LOG" | cut -d: -f2 | cut -c1-9 | uniq | tr '\n' ,)" = "receipt -,gh api -X,railway d,gh issue ," ]; ok "land: the steps run in order" $?
 for b in main master Production release/1.2 other; do E=(F_BASE=$b TEAM_INTEGRATION_BRANCH=$([ $b = other ] && echo staging || echo $b)); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at base:"* ]] && ! merged && ! grep -q ^receipt "$LOG"; ok "land: base $b is refused before the check" $?; done
 E=(F_STATE=MERGED); L 5 -- t; [ $rc = 1 ] && ! merged; ok "land: a merged PR is refused" $?
 E=(F_DRAFT=true); L 5 -- t; [ $rc = 1 ] && ! merged; ok "land: a draft is refused" $?

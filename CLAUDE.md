@@ -4,7 +4,7 @@ Each rule below comes with its reason, so you can tell when a case is not covere
 
 ## This repository is the single source of truth
 
-- The files under `~/.claude/` that `install.sh` lists (`agents/`, `commands/`, `skills/master-dispatch/`, `gate/`, `hooks/`, `CLAUDE.team.md`, `AGENT-TEAM.md`) are installed COPIES of what is in `core/`. Reason: one place that is reviewed, versioned and shared; a copy that is edited alone is lost at the next install and never reaches a teammate.
+- The files under `~/.claude/` that `install.sh` lists (`agents/`, `commands/`, `skills/master-dispatch/`, `gate/`, `hooks/`, `CLAUDE.team.md`) are installed COPIES of what is in `core/`. Reason: one place that is reviewed, versioned and shared; a copy that is edited alone is lost at the next install and never reaches a teammate.
 
 ## Changing a rule file, script, hook or agent
 
@@ -22,6 +22,10 @@ Never edit the installed copy and leave it. Reason: the next `--apply` replaces 
 Allowed when something is breaking a running session. The same step copies the fix into this repository and commits it, and `bash install.sh --check` must print `0 file(s) differ` afterwards. Reason: a live fix that is not in the repo is the drift this repo exists to prevent.
 
 When `--check` reports drift, read the diff. A live edit that is right goes into the repo; anything else is replaced by `--apply`.
+
+## The setup is frozen between weekly changes (owner)
+
+Wishes and small faults are collected and built once a week, together. Only a fault that stops work, or the owner's own order, is repaired at once. Reason: 78 commits in 7 days cost more than they brought, and every change of a rule makes running threads work by two versions.
 
 ## The install guard
 

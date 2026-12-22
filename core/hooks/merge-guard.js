@@ -32,7 +32,7 @@
 // its LATEST verdict to approve the head (or a commit the head only merges the base onto). A verdict comment belongs to
 // the listed name that comes first in its text; a comment that holds both an approve and a request for changes counts as
 // a request for changes. The exception is a comment that names the head: the waiver above, or `Ruling (head <sha>):
-// <reason>` for the exception of finish.md, "One review, one fix round". Mode: TEAM_MERGE_GUARD_REVIEWERS (or the environment's
+// <reason>` for the exception of orchestrate.md, "One fix round". Mode: TEAM_MERGE_GUARD_REVIEWERS (or the environment's
 // MERGE_GUARD_REVIEWERS), `warn` (default), `block` or `off`; logged to the same file with the word "reviewers:".
 // Without TEAM_REVIEWERS the question is not asked.
 //
@@ -169,7 +169,7 @@ function judgeReviewers(pr, names, sameChange = () => false) {
     if (who) latest.set(who[0], { sha: v.sha, verdict: /\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) ? 'changes' : v.verdict });
   }
   if (waiver) return { ok: true, reason: `waiver or ruling for head ${short}: ${waiver}` };
-  const how = `or, when the orchestrator ruled its open points below the blocking bar (finish.md, "One review, one fix round"), post the comment "Ruling (head ${short}): <reason>".`;
+  const how = `or, when the orchestrator ruled its open points below the blocking bar (orchestrate.md, "One fix round"), post the comment "Ruling (head ${short}): <reason>".`;
   for (const [n, v] of latest) {
     const at = v.sha.slice(0, 9);
     if (v.verdict === 'changes') return { ok: false, reason: `the latest verdict of ${n} (on ${at}) is REQUEST CHANGES. Get its delta review of the head ${short} as a comment with one verdict, ${how}` };

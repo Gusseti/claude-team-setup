@@ -1,13 +1,7 @@
 {
-  "_readme": "Template, not a settings file. The team source of ~/.claude/settings.json (owner 2026-11-29): every install.sh --apply merges it in with settings/merge-settings.js, and --check lists what differs. 'hooks': an entry of the setup's scripts is made as it stands here, one that is not named here is taken out, and entries of the machine's own stay. 'enabledPlugins', 'extraKnownMarketplaces' and each key of 'settings': the values named here are set; any other entry of the machine (a local marketplace, a plugin of its own) stays. Keys this file does not name stay as the machine has them: personal ones (theme, notifications, update channel, the dangerous-mode prompt) and machine ones (autoMode, whose environment lines describe the machine). 'removedHooks': scripts of this setup that are gone; their entries are taken out. A backup is saved before each write. The compaction point is set twice: CLAUDE_CODE_AUTO_COMPACT_WINDOW in 'env' wins over a window a session saved per model, 'autoCompactWindow' is the plain setting (500000, owner 2026-12-22). The plugins set to false put their whole text into every session and every subagent; the few lines the team needs from them are in CLAUDE.team.md (owner 2026-12-16), and their skills can be read from the plugins/ folder of the setup repository. 'args' starts node without a shell and 'if' starts it only for a matching command: a hook costs about 0.3 s of processor time on Windows, and a shell command ran three (owner 2026-12-22). No shell expands $HOME there, so the installer writes the real folder. Hook scripts that are installed but not wired here: precommit.js (called by a git-hooks wrapper that is not part of this repo), railway-watch-bg.ps1 (started by railway-watch.js).",
+  "_readme": "Template, not a settings file. The team source of ~/.claude/settings.json (owner 2026-11-29): every install.sh --apply merges it in with settings/merge-settings.js, and --check lists what differs. 'hooks': an entry of the setup's scripts is made as it stands here, one that is not named here is taken out, and entries of the machine's own stay. 'enabledPlugins', 'extraKnownMarketplaces' and each key of 'settings': the values named here are set; any other entry of the machine (a local marketplace, a plugin of its own) stays. Keys this file does not name stay as the machine has them: personal ones (theme, notifications, update channel, the dangerous-mode prompt) and machine ones (autoMode, whose environment lines describe the machine). 'removedHooks': scripts of this setup that are gone; their entries are taken out. A backup is saved before each write. The compaction point is set twice: CLAUDE_CODE_AUTO_COMPACT_WINDOW in 'env' wins over a window a session saved per model, 'autoCompactWindow' is the plain setting (250000, owner 2026-12-22). The plugins set to false put their whole text into every session and every subagent; the few lines the team needs from them are in CLAUDE.team.md (owner 2026-12-16). 'args' starts node without a shell and 'if' starts it only for a matching command: a hook costs about 0.3 s of processor time on Windows, and a shell command ran three (owner 2026-12-22). No shell expands $HOME there, so the installer writes the real folder. Hook scripts that are installed but not wired here: precommit.js (called by a git-hooks wrapper that is not part of this repo), railway-watch-bg.ps1 (started by railway-watch.js).",
   "hooks": {
     "PreToolUse": [
-      {
-        "matcher": "Agent",
-        "hooks": [
-          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/agent-model-announce.js"] }
-        ]
-      },
       {
         "matcher": "Bash",
         "hooks": [
@@ -35,7 +29,6 @@
       {
         "matcher": "mcp__t3-code__t3_thread_launch",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/batch-size-guard.js"] },
           { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/role-guard.js"] }
         ]
       }
@@ -61,12 +54,12 @@
       }
     ]
   },
-  "removedHooks": ["checks.js"],
+  "removedHooks": ["checks.js", "agent-model-announce.js", "batch-size-guard.js"],
   "settings": {
-    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "ARCHIFY_UPDATE_CHECK_DISABLED": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000" },
+    "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "ARCHIFY_UPDATE_CHECK_DISABLED": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "250000" },
     "permissions": { "defaultMode": "auto" },
     "enableWorkflows": true,
-    "autoCompactWindow": 500000,
+    "autoCompactWindow": 250000,
     "skipWorkflowUsageWarning": true
   },
   "enabledPlugins": {
