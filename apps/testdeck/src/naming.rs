@@ -106,15 +106,54 @@ pub fn name(w: &Work) -> Named {
 }
 
 /// The same work in another checkout has the same key: the kind, the package and the command without its gate script.
-/// Usual times are kept by it.
+/// Usual times are kept by it. ESLint on a few named files has a new file list each time: they all share one key, else
+/// each one is unknown work that waits for `ram_flat_gb` (measured 2026-12-22: at most 1.1 GB, usually under 20 s).
 pub fn usual_key(w: &Work) -> String {
     let (place, rest) = strip_cd(w);
+    let rest = match w.kind == Kind::Lint && lints_named_files(rest) {
+        true => "eslint <files>",
+        false => rest,
+    };
     format!(
         "{:?}\t{}\t{}\t{rest}",
         w.kind,
         w.rdb,
         place.unwrap_or_default()
     )
+}
+
+/// Whether each ESLint call of a command names its files, or a list made by `$(...)`, and nothing else heavy runs beside
+/// it. A folder, a pattern or `.` may be a whole package.
+fn lints_named_files(command: &str) -> bool {
+    let heavy = ["npm ", "tsc", "node ", "next ", "jest"];
+    let mut calls = command.split("eslint ").skip(1).peekable();
+    calls.peek().is_some() && !heavy.iter().any(|w| command.contains(w)) && calls.all(names_files)
+}
+
+/// The arguments of one ESLint call, up to the next command: at least one file and nothing but files and options.
+fn names_files(args: &str) -> bool {
+    const CODE: [&str; 5] = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
+    let mut files = 0;
+    for word in args.split_whitespace() {
+        if word.starts_with("$(") {
+            return true;
+        }
+        if word.starts_with(['|', '&', ';', '>', ')']) || word.starts_with("2>") {
+            break;
+        }
+        let bare = word.trim_end_matches([';', ')']);
+        let name = bare.trim_matches(['"', '\'']);
+        let file = !name.contains('*') && CODE.iter().any(|end| name.ends_with(end));
+        // `--max-warnings 0`: an option and its number.
+        if !file && !name.starts_with('-') && name.parse::<u32>().is_err() {
+            return false;
+        }
+        files += usize::from(file);
+        if bare.len() < word.len() {
+            break;
+        }
+    }
+    files > 0
 }
 
 /// The command without its gate script prefix: `bash /c/Users/x/.claude/gate/jt.sh --rdb a.test.ts` becomes
@@ -620,6 +659,44 @@ mod tests {
             a,
             key("bash /c/a/heavy.sh npm run lint", r"D:\w\wB1\server", "wB1")
         );
+    }
+
+    /// Commands as `history.db` holds them (2026-12-22).
+    #[test]
+    fn eslint_on_named_files_is_the_same_work_whatever_the_files() {
+        let key = |command: &str| {
+            usual_key(&Work {
+                kind: Kind::Lint,
+                command: &format!("bash /c/a/heavy.sh {command}"),
+                cwd: r"D:\w\wB1\client",
+                requester: "wB1",
+                label: None,
+                rdb: false,
+            })
+        };
+        let few = key("npx eslint src/lib/a.ts");
+        for same in [
+            "npx eslint src/app/b/page.tsx src/lib/c.ts",
+            "npx eslint --max-warnings 0 \"src/app/[id]/page.tsx\" 2>&1 | tail -8",
+            "bash -c cd D:/w/wB1/client && npx eslint src/a.tsx && echo OK",
+            "bash -c cd D:/w/wB1/client; npx eslint $(git diff --name-only)",
+            "bash -c npx eslint a.tsx; cd ../server && npx eslint b.ts",
+        ] {
+            assert_eq!(few, key(same), "{same}");
+        }
+        // These may read a whole package, or run something bigger beside it.
+        for other in [
+            "npx eslint .",
+            "npx eslint src",
+            "npx eslint \"src/**/*.ts\"",
+            "npx eslint --max-warnings 0",
+            "npm run lint",
+            "bash -c npx eslint a.ts && npm run typecheck",
+            "bash -c npx eslint a.ts; cd ../server && npx eslint .",
+            "bash -c node ../scripts/lint-cached.mjs",
+        ] {
+            assert_ne!(few, key(other), "{other}");
+        }
     }
 
     #[test]
