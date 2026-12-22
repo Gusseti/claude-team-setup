@@ -90,8 +90,9 @@ lane_up() {
 # pid_id <pid>: start time of a process (field 22 of /proc/<pid>/stat), empty when the process does not exist.
 # A pid is only trusted together with its start time, so a reused pid (Windows recycles them fast) is not taken for the owner.
 pid_id() {
-  local st
-  st=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+  local st=""
+  { read -r st < "/proc/$1/stat"; } 2>/dev/null
+  [ -n "$st" ] || return 0
   st=${st##*) }
   set -- $st
   echo "${20:-}"
@@ -105,6 +106,18 @@ alive() {
   [ -n "${2:-}" ] || return 0
   cur=$(pid_id "$1")
   [ -z "$cur" ] || [ "$cur" = "$2" ]
+}
+
+# held <dir>: 0 when a process with the pid of the lock's wrapper or workload runs. Shell builtins only: the full look (is_stale, the
+# ports of every lane) starts about 60 programs, half a core for a waiting run that does it every 5 s. A reused pid passes here,
+# so the loop takes the full look in its first round and once a minute.
+held() {
+  local f p
+  for f in pid child; do
+    p=""; { read -r p < "$1/$f"; } 2>/dev/null
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+  done
+  return 1
 }
 
 # is_stale <dir>: 0 when the lock is abandoned: wrapper and workload both dead, or never got a pid file (30 s).
@@ -173,9 +186,11 @@ forced_warned=0
 LOCK=""
 LANE=""
 LANE_I=0
+round=0
 while :; do
   for i in 0 1 2 3; do
     if [ -n "$FORCE" ] && [ "${NAMES[$i]}" != "$FORCE" ]; then continue; fi
+    [ $((round % 12)) -ne 0 ] && held "${LOCKS[$i]}" && continue
     if lane_up "$i" || { [ -n "$FORCE" ] && [ "$i" -gt 0 ]; }; then
       if [ -n "$FORCE" ] && [ "$i" -gt 0 ] && ! lane_up "$i" && [ "$forced_warned" -eq 0 ]; then
         echo "rdb-lock: warning: forced lane $FORCE servers do not answer (or RDB_LANES excludes it); running anyway" >&2
@@ -187,6 +202,7 @@ while :; do
   if [ -n "$ONDEMAND" ] && [ -z "$FORCE" ]; then
     for i in 0 1 2 3; do
       [ "$i" -lt "$LANES" ] || continue
+      [ $((round % 12)) -ne 0 ] && held "${LOCKS[$i]}" && continue
       # A lane whose MySQL answers is skipped, unless its Redis does not answer and can be started (learn B480).
       mysql_port_open "${MPORTS[$i]}" && { [ -z "${TEAM_RDB_LANE_REDIS_SCRIPTS:-}" ] || team_redis_ok "${RPORTS[$i]}"; } && continue
       try_lock "${LOCKS[$i]}" || continue
@@ -212,13 +228,15 @@ while :; do
     [ -n "$down" ] && echo "rdb-lock: not in use, its MySQL $LANE_VERSION or its Redis does not answer: $down. Start it and waiting runs take it." >&2
     announced=1
   fi
-  now=$(date +%s)
+  printf -v now '%(%s)T' -1
   if [ $(( now - start )) -gt $(( WAIT_MIN * 60 )) ]; then
     echo "rdb-lock: gave up after ${WAIT_MIN} min; lane A held by pid $(cat "${LOCKS[0]}/pid" 2>/dev/null) ($(cat "${LOCKS[0]}/cmd" 2>/dev/null))" >&2
     exit 75
   fi
-  sleep 5
+  round=$((round + 1))
+  team_nap 5
 done
+team_nap_end
 
 # learn R194: a forced lane (the gate pins lane A) that the idle stop shut down is started on demand, under its lock;
 # the gate failed with "local test MySQL is not running" instead.

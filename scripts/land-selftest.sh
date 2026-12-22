@@ -7,7 +7,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export DUMMY=dummy-value-1; bad=0; n=0
 ok() { n=$((n+1)); [ "$2" = 0 ] || { bad=1; echo "FAIL: $1"; [ -z "${out:-}" ] || printf '%s\n' "$out" | sed 's/^/    /' | head -8; }; }
 mkdir -p "$T/bin" "$T/gate" "$T/repo" "$T/origin"
-cp "$R"/core/gate/{land.sh,config.sh,freeze.sh,railway-read.sh,sentry-read.sh,mask-secrets.sh} "$T/gate/"
+cp "$R"/core/gate/{land.sh,config.sh,nap.sh,freeze.sh,railway-read.sh,sentry-read.sh,mask-secrets.sh} "$T/gate/"
 export GIT_CONFIG_GLOBAL="$T/gc" GIT_CONFIG_NOSYSTEM=1; printf '[user]\n name = t\n email = t@t\n' > "$T/gc"
 git -C "$T/origin" init -q -b staging; git -C "$T/origin" commit -q --allow-empty -m base
 git -C "$T/origin" commit -q --allow-empty -m before; before="$(git -C "$T/origin" rev-parse HEAD)"

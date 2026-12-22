@@ -194,7 +194,7 @@ kill_tree() {
 kill_trees() { local p; for p in $(cat "$run/pids" 2>/dev/null); do [ -e "/proc/$p" ] && kill_tree "$p"; done; }
 trap 'kill_trees; kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
 trap 'exit 130' INT TERM HUP
-( while kill -0 $$ 2>/dev/null; do sleep 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
+( while kill -0 $$ 2>/dev/null; do team_nap 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
 no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
 # stop_other <index>: a command failed; end the running commands of the call (fail fast).

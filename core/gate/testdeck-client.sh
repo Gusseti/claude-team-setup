@@ -17,6 +17,7 @@
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
 # worker count may change while it runs: testdeck-runner.js).
 
+command -v team_nap >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/nap.sh"
 _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
 
 # _td_post <path> <json> <max seconds>: prints the response body; non-zero when the broker cannot be reached.
@@ -173,13 +174,17 @@ td_acquire() {
 # background subshell until this shell is gone or the broker forgets the ticket.
 # All output goes to /dev/null so it never holds a caller's pipe open.
 _td_hb_start() {
-  local t="$TD_TICKET" parent=$$ url
-  url="$(_td_url)/heartbeat"
+  local t="$TD_TICKET" parent=$$ b code fd
   (
     while kill -0 "$parent" 2>/dev/null; do
-      sleep 5
-      code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 1 --max-time 3 \
-        -H 'Content-Type: application/json' -X POST --data-binary "{\"ticket\":$t}" "$url")
+      team_nap 5
+      # Through bash itself: `sleep` and `curl` for every job, every 5 s, took about 0.1 core per job.
+      code=""; b="{\"ticket\":$t}"
+      if exec {fd}<>"/dev/tcp/127.0.0.1/${TESTDECK_PORT:-47123}"; then
+        printf 'POST /heartbeat HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#b}" "$b" >&"$fd"
+        IFS=' ' read -r -t 3 -u "$fd" _ code _
+        exec {fd}>&-
+      fi
       [ "$code" = 404 ] && break
     done
   ) >/dev/null 2>&1 </dev/null &

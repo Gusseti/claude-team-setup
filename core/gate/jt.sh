@@ -397,7 +397,7 @@ _jt_run() {
         n=$((n + 2))
         if [ "$n" -gt "${JT_EXIT_WAIT:-30}" ]; then : > "$json.hung"; _jt_kill_tree "$pid"; exit 0; fi
       fi
-      sleep 2
+      team_nap 2
     done
   ) >/dev/null 2>&1 </dev/null &
   watch=$!

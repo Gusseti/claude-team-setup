@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Testdeck: full workers for every run, owner 2026-12-22** ("i want workers to always be maxed out and testdeck only controlling the cores per test job"). About 120 of 290 runs started with 1 worker; the same 111 files took 62 to 65 s with 9 or more and 100 to 222 s with 1.
+  - A test run keeps at least 12 workers (database run: 8) and waits when the memory for them is not free. The cores no longer decide when it starts; all workers together stay at 1.5 per usable core.
+  - Lint, type checks and builds reserve the memory they really used the last five times.
+  - Jobs that compete for the processor get a similar share, however many processes each has (a CPU weight per Windows job object).
+  - The line "Windows and short-lived" is now "Windows and short programs".
+- **Waiting costs no programs, owner 2026-12-22** ("why is Windows 12 cores"). 71 programs started per second on a busy PC, nearly half of them bash. A run that waits for a database lane now looks with shell builtins (about 60 programs every 5 s before), and the heartbeat of a job and the watchers of `jt.sh` and `check-receipt.sh` start none (`core/gate/nap.sh`, `team_nap`).
 - **Shorter and clearer rules, owner 2026-12-22.** The rule files went from about 30,800 to 25,300 words. Long paragraphs are lists now, the history behind a rule is in git, and `(owner)` marks a rule only the owner changes. A second agent compared old and new and every rule it missed is back.
   - **The full check runs at the same time as the review** (it ran after it), and the reds of both go into one fix round.
   - **The review and the live check start with the full check, as soon as the code is pushed**; the separate "cheap part" before the review is gone. New `check-receipt.sh --all` starts every command at once and stops at no red. The live check runs in a worktree of its own, because the check builds in the PR's worktree.

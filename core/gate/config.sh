@@ -73,6 +73,7 @@ for _l in $TEAM_RDB_LANES; do TEAM_RDB_MPORTS+=("${_l%%:*}"); TEAM_RDB_RPORTS+=(
 TEAM_RDB_A_MYSQL="${TEAM_RDB_MPORTS[0]:-}"; TEAM_RDB_A_REDIS="${TEAM_RDB_RPORTS[0]:-}"
 unset _ts_top _ts_common _ts_main _ts_repo _ts_pf _ts_root _ts_line _ts_k _ts_v _ts_first _ts_fill
 
+. "$(dirname "${BASH_SOURCE[0]}")/nap.sh"
 team_need() {
   local k m=""
   for k in "$@"; do [ -n "${!k:-}" ] || m="$m $k"; done
