@@ -10,7 +10,7 @@ Read this file before you start the check (`~/.claude/commands/orchestrate.md`, 
    - the full check: `bash ~/.claude/gate/check-receipt.sh --all <PR> '<command>' ...`, from the type checks to the related tests. `--all` starts every command at once and stops at no red, so one call names every red;
    - the live check of a PR that changes a screen, in a worktree of its own (`ui.md`).
 
-   Before it, run `node ~/.claude/gate/diff-guard.mjs --pr <n>` in the worktree (seconds) and name in the PR body what it lists: a refusal after the test run costs the whole run.
+   Before it, merge the integration branch into yours and push, so another batch that merged a file you also change does not cost a second full check. Then run `node ~/.claude/gate/diff-guard.mjs --pr <n>` in the worktree (seconds) and name in the PR body what it lists: a refusal after the test run costs the whole run.
 3. **Wait for all of them.** The review findings, the reds and the defects of the live check go into the one fix round together (`finish.md`).
 4. **Landing.** `land.sh` with the same commands. Verdict fine and check green on that head: every command is kept and the PR merges at once. After a fix round the head is new, so the full check runs on it. No PR merges without a full receipt on its head, except as "After a new commit" and the `No-check` comment below allow.
 

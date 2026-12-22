@@ -97,14 +97,21 @@ case "${1:-}" in
     fi
     greeting_ok "${MPORTS[$i]}" && { bash "$SELF" used "$i"; exit 0; }
     if [ -z "${LANES_LOCK_HELD:-}" ]; then
-      if ! mkdir "${LOCKS[$i]}" 2>/dev/null; then
-        # A run holds the lane, or another start or stop does: wait for the lane to answer instead of starting a second server.
-        for _ in $(seq 1 "${LANES_START_WAIT:-90}"); do greeting_ok "${MPORTS[$i]}" && exit 0; sleep 1; done
+      # A run holds the lane, or another start or stop does: wait for the lane to answer instead of starting a second
+      # server, and take the lock as soon as it is free (a holder that ended may have started no server).
+      got=""
+      for _ in $(seq 1 "${LANES_START_WAIT:-90}"); do
+        mkdir "${LOCKS[$i]}" 2>/dev/null && { got=1; break; }
+        greeting_ok "${MPORTS[$i]}" && exit 0
+        sleep 1
+      done
+      if [ -z "$got" ]; then
         echo "lanes-idle: lane ${NAMES[$i]} is locked by pid $(cat "${LOCKS[$i]}/pid" 2>/dev/null) ($(cat "${LOCKS[$i]}/cmd" 2>/dev/null)) and did not answer within ${LANES_START_WAIT:-90} s" >&2
         exit 1
       fi
       echo "$$" > "${LOCKS[$i]}/pid"; pid_id "$$" > "${LOCKS[$i]}/pidid"; echo "lanes-idle start" > "${LOCKS[$i]}/cmd"
       trap 'rm -rf "${LOCKS[$i]}"' EXIT
+      greeting_ok "${MPORTS[$i]}" && { bash "$SELF" used "$i"; exit 0; }   # the holder started it
     fi
     f="$ROOT/.rdb-start-${NAMES[$i]}.sh"
     printf '#!/bin/sh\nexport PATH=%q\nexec sh %q > %q 2>&1\n' "$PATH" "$s" "$(dirname "$s")/mysqld-lane.log" > "$f"
