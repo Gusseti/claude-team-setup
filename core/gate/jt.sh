@@ -13,6 +13,8 @@
 # (-t) matched no test, or when a file of --files-from did not run. A jest that does not exit after its run is stopped
 # after JT_EXIT_WAIT seconds (default 30) and the run keeps its own result (learn G47). A run in which no test file
 # finished for JT_STALL_SECS seconds (default 900) is stopped, red, and names the files that did not finish.
+# A test file that passed on exactly the same content is left out (jt-proven.js, #5268); the "Tests:" line then says how many files ran
+# and how many are proven. TESTDECK_NO_CACHE=1 runs every file. A run with --rdb and the gate always do.
 # No totals (learn R169): a run that exits 0 but printed no "Tests:" line with at least 1 test exits 1. Twice a run
 # ended that way (once after a Testdeck low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
 # rest of this script as a child (JT_TOTALS_WRAP), copies its output through and checks it.
@@ -248,6 +250,12 @@ fi
 
 FULL=0
 if [ "${1:-}" = "--full" ]; then FULL=1; shift; fi
+# The content key of this run, empty when every file has to run (see the header of jt-proven.js).
+JT_PROVEN="$(dirname "${BASH_SOURCE[0]}")/jt-proven.js"; _jt_orig=("$@"); unset JT_PROVEN_KEY JT_PROVEN_OUT
+if [ -z "$JT_NESTED${TESTDECK_NO_CACHE:-}" ] && [ "$FULL" -eq 0 ]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/config.sh"; export TEAM_TMP_DIR
+  export JT_PROVEN_KEY="$(node "$JT_PROVEN" key "$@" 2>/dev/null)"
+fi
 # --files-from: jest gets no file arguments; jt-filter.js keeps the listed files of everything jest finds.
 JT_FILTER=""
 if [ -n "$JT_LIST" ]; then
@@ -260,6 +268,9 @@ if [ -n "$JT_LIST" ]; then
   export JT_FILES_FROM="$JT_LIST"
   if command -v cygpath >/dev/null 2>&1; then JT_FILTER=$(cygpath -w "$JT_FILTER"); JT_FILES_FROM=$(cygpath -w "$JT_LIST"); fi
   set -- --filter="$JT_FILTER" "${_jt_args[@]}"
+elif [ -n "${JT_PROVEN_KEY:-}" ]; then
+  _a="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jt-filter.js"; command -v cygpath >/dev/null 2>&1 && _a=$(cygpath -w "$_a")
+  unset JT_FILES_FROM; set -- --filter="$_a" "$@"
 fi
 # Project auto-select (owner answer 2026-11-25): with a multi-project jest config, jest builds a file map for every
 # project on each run (11 s for 86 projects, 0.8 s for one). jt-projects.js names the projects that own the listed or
@@ -318,6 +329,9 @@ DIR="${TMPDIR:-/tmp}/jt-$$-$(date +%s)"
 mkdir -p "$DIR"
 JSON="$DIR/result.json"; LOG="$DIR/jest.log"
 JSONP="$JSON"; command -v cygpath >/dev/null 2>&1 && JSONP="$(cygpath -w "$JSON")"
+if [ -n "${JT_PROVEN_KEY:-}" ]; then
+  export JT_PROVEN_OUT="$DIR/proven.txt"; command -v cygpath >/dev/null 2>&1 && JT_PROVEN_OUT="$(cygpath -w "$DIR/proven.txt")"
+fi
 # T3: the broker gets this run's exact log, so it reads that file instead of listing the pattern.
 if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && declare -F td_started >/dev/null; then
   _a="$LOG"; command -v cygpath >/dev/null 2>&1 && _a="$(cygpath -w "$LOG")"; td_started "$_a"
@@ -420,7 +434,7 @@ _jt_run() {
 JT_STALLED=""
 
 while :; do
-[ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON"
+[ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON" "$DIR/proven.txt"
 _jt_tr=$(date +%s%3N)
 _jt_run "$JSON" "$LOG" --json --outputFile="$JSONP" "$@"
 CODE=$?
@@ -489,7 +503,9 @@ if [ -n "$JT_PATTERNS" ]; then
   # The Git Bash root (e.g. C:/Program Files/Git): a pattern that already arrives rewritten starts with it.
   UNMATCHED="$(JT_MSYS_ROOT="$(cygpath -m / 2>/dev/null)" JT_JSON="$JSONP" JT_PATTERNS="$JT_PATTERNS" node -e '
 const fs = require("fs");
-const names = (JSON.parse(fs.readFileSync(process.env.JT_JSON, "utf8")).testResults || []).flatMap((t) => [t.name, t.name.replace(/\\/g, "/")]);
+const out = process.env.JT_PROVEN_OUT;
+const left = out && fs.existsSync(out) ? fs.readFileSync(out, "utf8").split("\n").filter((l) => l.startsWith("proven\t")).map((l) => l.slice(7)) : [];
+const names = [...(JSON.parse(fs.readFileSync(process.env.JT_JSON, "utf8")).testResults || []).map((t) => t.name), ...left].flatMap((f) => [f, f.replace(/\\/g, "/")]);
 // A result without test files is the case jest handles itself ("No tests found" fails the run, or --passWithNoTests); only a pattern
 // that matched nothing while other files ran is checked here.
 if (!names.length) process.exit(0);
@@ -524,7 +540,9 @@ for (const t of r.testResults || []) {
 if (more) console.log(`... ${more} more failures not shown`);
 const n = (v, w) => v ? `${v} ${w}, ` : "";
 console.log(`Test Suites: ${n(r.numFailedTestSuites, "failed")}${n(r.numPendingTestSuites, "skipped")}${r.numPassedTestSuites} passed, ${r.numTotalTestSuites} total`);
-console.log(`Tests:       ${n(r.numFailedTests, "failed")}${n(r.numPendingTests + (r.numTodoTests || 0), "skipped")}${r.numPassedTests} passed, ${r.numTotalTests} total`);
+const out = process.env.JT_PROVEN_OUT;
+const left = out && fs.existsSync(out) ? fs.readFileSync(out, "utf8").split("\n").filter((l) => l.startsWith("proven\t")).length : 0;
+console.log(`Tests:       ${n(r.numFailedTests, "failed")}${n(r.numPendingTests + (r.numTodoTests || 0), "skipped")}${r.numPassedTests} passed, ${r.numTotalTests} total${left ? ` (${r.numTotalTestSuites} file${r.numTotalTestSuites === 1 ? "" : "s"} ran, ${left} proven on this content)` : ""}`);
 '
 if grep -q '"numTotalTestSuites":0' "$JSON"; then
   echo "jt: no suites ran. Last 5 log lines:"; tail -n 5 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
@@ -598,4 +616,13 @@ _jt_after() {
   return 0
 }
 [ -n "${TD_TICKET:-}" ] && declare -F td_flaky_list >/dev/null && _jt_after "$@"
+if [ -n "${JT_PROVEN_KEY:-}" ] && [ -z "$JT_HUNG$JT_STALLED$LATE$NOMATCH" ]; then
+  # A proven file that ran as a control and is red: the store cannot be trusted, so it goes off.
+  _a=""; [ "$CODE" -ne 0 ] && [ -s "$DIR/proven.txt" ] && _a="$(_jt_failed "$JSONP" | while IFS= read -r _s; do tr '\\' '/' < "$DIR/proven.txt" | grep -E '^control' | grep -qF "/$_s" && echo "$_s"; done | tr '\n' ' ')"
+  if [ -n "$_a" ]; then
+    node "$JT_PROVEN" off "red on content it passed on: $_a" 2>/dev/null
+    _jt_tag "jt: CONTROL RED: ${_a}passed before on exactly this content. Test files are no longer left out on this computer: find out why, then delete $TEAM_TMP_DIR/jt-proven/OFF"
+  fi
+  node "$JT_PROVEN" store "$JT_PROVEN_KEY" "$JSONP" "${_jt_orig[@]}" 2>/dev/null
+fi
 exit "$CODE"

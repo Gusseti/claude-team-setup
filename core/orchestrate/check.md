@@ -48,4 +48,5 @@ Never whole folders, and no extra suite for a changed signature, business rule o
 - **A delta check after a new commit** runs the cheap guards only when a ratchet, golden or meta file changed.
 - **A PR that `land.sh` refuses** (a migration, a held path): run the full check yourself with `check-receipt.sh` on the final head, then merge by hand by the migration rules.
 - `TESTDECK_NO_CACHE=1` needs a reason in the PR body.
+- `(N files ran, M proven on this content)` behind the totals is a full pass: the M files passed on exactly this content earlier (`jt-proven.js`). `jt: CONTROL RED` is a finding, not a flake to run away: find what the test reads outside the repository, then tell the Master.
 - A PR that changes the test transformer, the test runner config or a global setup or teardown file runs every test file once before the merge (the full suite or a load-only pass), outside the related set.

@@ -432,6 +432,8 @@ else rdb_phase; fi
 ran_of() {
   printf '%s\n' "$1" | sed -n -E 's/.*[Ff]ull log ([^ ]*jest\.log).*/\1/p' | sort -u | while read -r lg; do
     rj="$(dirname "$lg")/result.json"; [ -r "$rj" ] || continue
+    # the files jt.sh left out because they passed on this content (jt-proven.js)
+    sed -n 's/^proven\t//p' "$(dirname "$lg")/proven.txt" 2>/dev/null
     command -v cygpath >/dev/null 2>&1 && rj="$(cygpath -w "$rj")"
     node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).testResults || []) console.log(r.name)' "$rj"
   done
