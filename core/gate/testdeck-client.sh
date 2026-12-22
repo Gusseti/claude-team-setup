@@ -94,7 +94,7 @@ td_up() {
 }
 
 td_acquire() {
-  local kind="${1:-}" body resp st seen="" said=0 p eta why w="" lg=null lb pr cmd req paths
+  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb pr cmd req paths
   local cwd=$PWD tmp="${TMPDIR:-/tmp}" sep=/
   [ -n "${TESTDECK_DISABLE:-}" ] && return 1
   command -v curl >/dev/null 2>&1 || return 1
@@ -131,6 +131,7 @@ td_acquire() {
   case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac
   case "${TD_MAX_WORKERS:-}" in ''|*[!0-9]*|0) ;; *) body+=",\"max_workers\":$TD_MAX_WORKERS";; esac
   body+="}"
+  full="$body"
   TD_TICKET=""
   while :; do
     # Before the first request and every re-poll, so dead dirs cannot keep a queued request waiting.
@@ -163,7 +164,17 @@ td_acquire() {
         echo "testdeck: request cancelled in the Testdeck queue" >&2
         return 3;;
       *)
-        [ -n "$TD_TICKET" ] && echo "testdeck: lost the broker while waiting; using the file queue" >&2
+        # A new version is installed by closing Testdeck and starting it again: a waiting run asks again for 60 s and lines
+        # up anew. Before, every waiting run went to the file queue and they all ran outside Testdeck.
+        if [ -n "$TD_TICKET" ]; then
+          TD_TICKET=""; body="$full"; back=$SECONDS
+          until td_up; do
+            [ $((SECONDS - back)) -ge 60 ] && { echo "testdeck: lost the broker while waiting; using the file queue" >&2; return 1; }
+            team_nap 2
+          done
+          echo "testdeck: it was restarted while this run waited; lining up again" >&2
+          continue
+        fi
         TD_TICKET=""
         return 1;;
     esac

@@ -6,6 +6,7 @@
   - Lint, type checks and builds reserve the memory they really used the last five times.
   - Jobs that compete for the processor get a similar share, however many processes each has (a CPU weight per Windows job object).
   - The line "Windows and short-lived" is now "Windows and short programs".
+- **A restart of Testdeck keeps the queue**: a run that waits asks again for 60 s and lines up anew. Before, every waiting run went to the file queue and ran outside Testdeck.
 - **Waiting costs no programs, owner 2026-12-22** ("why is Windows 12 cores"). 71 programs started per second on a busy PC, nearly half of them bash. A run that waits for a database lane now looks with shell builtins (about 60 programs every 5 s before), and the heartbeat of a job and the watchers of `jt.sh` and `check-receipt.sh` start none (`core/gate/nap.sh`, `team_nap`).
 - **Shorter and clearer rules, owner 2026-12-22.** The rule files went from about 30,800 to 25,300 words. Long paragraphs are lists now, the history behind a rule is in git, and `(owner)` marks a rule only the owner changes. A second agent compared old and new and every rule it missed is back.
   - **The full check runs at the same time as the review** (it ran after it), and the reds of both go into one fix round.
