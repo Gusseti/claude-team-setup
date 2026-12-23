@@ -45,6 +45,9 @@ fn text(s: &AppState) -> String {
         );
     }
     out += &crate::landing::text(now);
+    if let Some(wrong) = &c.staging {
+        out += &format!("Staging: {wrong}\n");
+    }
     out += &match crate::hold::room(&c) {
         Ok(()) => "Room for another team: yes\n".to_string(),
         Err(why) => format!("Room for another team: no. {why}\n"),

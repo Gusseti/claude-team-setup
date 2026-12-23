@@ -2,9 +2,8 @@
 // PreToolUse hook for Bash and PowerShell (learn S49-3, 2026-12-12): refuses a command that removes a worktree by hand.
 //
 // Why: a `node_modules` folder in a worktree is a junction to the shared install, so `git worktree remove` or a
-// recursive delete follows it and wipes the install of every thread. The written rule did not stop it. The one way to
-// remove a worktree is `bash ~/.claude/gate/clean-worktrees.sh` (it unlinks the junctions first); a command that only
-// runs that script holds neither form below and passes.
+// recursive delete follows it and wipes the install of every thread. The written rule did not stop it. Nobody
+// removes a worktree by hand: Slipway does it when the work is merged (it unlinks the junctions first).
 //
 // A command is refused when one of its parts (split at `;`, `&&`, `||`, `|` and new lines) is
 //   - `git ... worktree remove`, from any folder, or
@@ -19,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-const HOW = 'Remove a worktree only with `bash ~/.claude/gate/clean-worktrees.sh --apply <name>` (dry run without --apply): it unlinks the node_modules junctions first, so the shared install stays (learn S49-3).';
+const HOW = 'Leave the worktree: Slipway removes it by itself when its work is merged, and its Cleanup page has a Remove button for the owner. It unlinks the node_modules junctions first, so the shared install stays (learn S49-3).';
 const LEAD = /^\s*(?:[({]\s*|(?:then|do|else|sudo|time|command)\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/;
 const GIT_REMOVE = /^(?:\S*[\\/])?git(?:\.exe)?\s+(?:(?:-[Cc]\s+)?\S+\s+)*?worktree\s+remove\b/i;
 const DELETE = /^(?:\S*[\\/])?(rm|rmdir|rd|del|erase|ri|remove-item)(?:\.exe)?(?=\s|$)/i;
