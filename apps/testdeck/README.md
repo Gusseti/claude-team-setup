@@ -21,6 +21,13 @@ good, 2 wrong use, 5 the app does not answer.
   - When only the integration branch moved on, it merges that in, pushes, runs the quick checks and goes on. A conflict, a red, a
     missing review or a missing PR line stops it with one line; the last two before the full check.
   - Without the app nothing lands. Tests still run.
+- `slipway why [ticket | log | run folder]`: says what a red run shows, never whose fault it is: the failed tests, and how
+  many of them also fail on clean staging the same way (the whole error and every frame in the repository; run in the
+  locked worktree `why-staging`), how many pass there, and that the branch lacks commits of staging when it does. Other
+  red output beside the runs, a run without an end line and unusual `jt:` lines are shown too. A test known as random
+  (red, then green on the same code within 14 days; `random.log` in the data folder, written by `why-note.mjs`) gets one
+  extra run. Both runs are kept with the red run and not repeated while staging has not moved. Exit 1 when anything is
+  red, 0 only when nothing is. It does not need the app.
 
 ## The old name
 
@@ -49,9 +56,9 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   waiting gate, Start with Windows (off by default) and Quit.
 - **Options of the exe:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
   uses another port (0 = any free one).
-- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`, `removed.log`). The environment
+- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `random.log`, `removed.log`). The environment
   variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
-- **First start:** copies the settings, history, cache and known-red list of the Testdeck add-on of Toolboks once from
+- **First start:** copies the settings, history and cache of the Testdeck add-on of Toolboks once from
   `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`. It only reads that folder and never overwrites a file the new
   folder already has. A config that still holds the old defaults (0.75 GB per worker, 8 workers per run) gets the new
   ones once.

@@ -768,7 +768,6 @@ mod tests {
         let _scratch_dir = crate::mirror::Scratch(dir.clone());
         busy(&shared);
         shared.lock().script_seen = Some(15 * 60 + 42);
-        // The suite lists read known-red.txt beside config.toml.
         shared.lock().config_path = Some(dir.join("config.toml"));
         for width in [1400.0, 420.0] {
             let drawn = draw_when(&mut app, SETTINGS_PAGE, width, |a| a.settings.ai.ready()).0;
@@ -802,8 +801,6 @@ mod tests {
                     "Port",
                     "Lists of tests",
                     "Tests that fail now and then",
-                    "Tests that are red on staging",
-                    "known-red.txt",
                     "Scripts of the agents",
                     "gate/jt.sh",
                     "Present",
@@ -820,6 +817,7 @@ mod tests {
                 ],
             );
             for gone in [
+                "Tests that are red on staging",
                 "Install",
                 "Roll back",
                 "slot",

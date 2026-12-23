@@ -12,7 +12,6 @@ pub mod history;
 pub mod hold;
 pub mod icon;
 pub mod instance;
-pub mod known_red;
 pub mod landing;
 pub mod lanes;
 pub mod leftovers;
