@@ -4,7 +4,7 @@ The goal: no data is lost, and the code of the previous release keeps working wh
 
 ## You write, you never run
 
-No migration, seed, backfill, generate or migrate command, not locally either: a local `.env` may point at a real database, and the generated client is shared. Check offline with the command of the overlay. The deploy applies migrations. When tests need the new schema, report `REGENERATE: needed`; the lead runs `bash ~/.claude/gate/own-prisma-client.sh` in the batch worktree.
+No migration, seed, backfill, generate or migrate command, not locally either: a local `.env` may point at a real database, and the generated client is shared. Check offline with the command of the overlay. The deploy applies migrations. When tests need the new schema, report `REGENERATE: needed`; the lead runs `slipway worktree --own-client` there.
 
 ## Before you write
 

@@ -50,4 +50,15 @@ assert.match(run(`Remove-Item -Recurse ${W}`, {}, 'PowerShell'), /"permissionDec
 assert.match(run(`rm -rf ${W}`, { TEAM_WORKTREE_GUARD: 'warn' }), /"additionalContext":"worktree-guard \(warning/);
 assert.strictEqual(run(`rm -rf ${W}`, { TEAM_WORKTREE_GUARD: 'off' }), '');
 assert.strictEqual(run('git status', {}), '');
+
+// A subagent makes no worktree and no Prisma client, by the scripts or by the command; the lead does, and everybody may look.
+const by = (cmd, agent_id) => execFileSync(process.execPath, [path.join(__dirname, 'worktree-guard.js')], {
+  input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd }, agent_id }), encoding: 'utf8',
+  env: { ...process.env, TEAM_SETUP_ENV: path.join(__dirname, 'no-such.env'), TEAM_WORKTREE_GUARD: '' },
+});
+for (const c of ['slipway worktree w1 fix/a', 'cd x && bash ~/.claude/gate/slipway.sh worktree w1 fix/a', 'bash ~/.claude/gate/slipway-worktree.sh w1 fix/a', 'bash ~/.claude/gate/new-worktree.sh w1 fix/a origin/staging', 'slipway worktree --own-client', 'timeout 60 bash "$HOME/.claude/gate/own-prisma-client.sh"']) {
+  assert.match(by(c, 'a1'), /"permissionDecision":"deny".*the lead/, c);
+  assert.strictEqual(by(c), '', c);
+}
+for (const c of ['slipway worktree --own-client --check', 'bash ~/.claude/gate/own-prisma-client.sh --check', 'slipway worktree remove w1', 'slipway worktree --help', 'slipway status', 'cat core/gate/new-worktree.sh', 'git add core/gate/new-worktree.sh', 'git worktree list', 'node core/gate/slipway-worktree.selftest.js', 'git commit -m "x\nslipway worktree w1 fix/a\n"']) assert.strictEqual(by(c, 'a1'), '', c);
 console.log('worktree-guard selftest: ok');
