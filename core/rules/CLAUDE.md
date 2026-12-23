@@ -39,7 +39,7 @@ Every session and every subagent loads this page. `(owner)` means the owner deci
 
 ## Running things
 
-- Tests: `bash ~/.claude/gate/jt.sh [--rdb] <files>` from the folder with the jest config, never raw `npx jest`. Builds, full type checks, whole-package lint and scripts that start a browser: `bash ~/.claude/gate/heavy.sh <command>`. Both queue by themselves. A "queue: waiting" line is normal; never go around it and never pass `--maxWorkers`. Dig into one failure with `grep -A 30 "<test name>" <log path>`, never by reading the whole log.
+- Tests: `bash ~/.claude/gate/jt.sh [--rdb] <files>` from the folder with the jest config, never raw `npx jest`. Builds, full type checks, whole-package lint and scripts that start a browser: `bash ~/.claude/gate/heavy.sh <command>`. Both queue by themselves. A "queue: waiting" line is normal; never go around it and never pass `--maxWorkers`. After a red, ask `slipway why [<log path>]` first: the failed tests, the error, the code line, and whether clean staging fails the same way. For more, `grep -A 30 "<test name>" <log path>`, never the whole log. `slipway` alone lists its commands.
 - **Nobody sits and waits (owner).** A main thread starts a long command with `run_in_background: true`, calls `t3_background_wait` where it exists, and ends its turn: the end of the command wakes it. A subagent starts nothing that needs more than about 4 minutes. When a run takes longer, it waits once with `bash ~/.claude/gate/await.sh <output file>`, then commits, pushes and reports `TESTS: not finished: <command>`; the lead runs it. No sleep loops, no polling.
 - Look-ups that do not depend on each other go together in one message.
 - Read a file before you edit it, keep its line endings, never `sed -i` source files.
