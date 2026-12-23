@@ -62,7 +62,9 @@
 # tests that need the real database to rdb.txt and the others to plain.txt, relative to TEAM_RELATED_RUN_DIR (default the
 # top of the worktree), and each list becomes a jt.sh command of this check. The test files the PR adds or changes there
 # run too: one that is in neither list and in no folder a command names goes to rdb.txt, where every test can run. A
-# file that a typed list has is not run twice. A command that fails ends the call: no check without its related tests.
+# file that a typed list has is not run twice. A file the jest config leaves out unless an environment variable is set
+# (jt-filter.js --left-out asks jest) is not run: the receipt names it, and one of the PR's own files ends the call until a
+# typed command names it. A command that fails ends the call: no check without its related tests.
 # Symbol tests (BIG 2): one more line from symbol-tests.mjs on the same run list; mode TEAM_SYMBOL_TESTS_MODE (see below).
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
 # "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and adds no related tests: the
@@ -308,13 +310,34 @@ if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
   if ! bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$1\"" _ "$(native "$wl")" > "$run/related.out" 2>&1 || [ ! -f "$wl/rdb.txt" ] || [ ! -f "$wl/plain.txt" ]; then
     tail -5 "$run/related.out" >&2; echo "check-receipt: refused: could not list the related tests ($TEAM_RELATED_TESTS_CMD --list --split <folder>, its last lines are above)" >&2; exit 2
   fi
+  (cd "$wdir" 2>/dev/null && git -c core.quotePath=false diff --name-only --relative --no-renames --diff-filter=AM "$pbase" HEAD) | grep -E '\.(test|spec)\.[cm]?[jt]sx?$' > "$run/own.txt"
+  # What the jest config itself leaves out (a file that runs only with an environment variable set) joins no list, where it would
+  # make the run red. A typed command that names it runs it; else it is named, and one of the PR's own files ends the call.
+  cat "$wl/rdb.txt" "$wl/plain.txt" "$run/own.txt" | sort -u > "$run/wanted.txt"; : > "$run/leftout.txt"; unrun=()
+  if [ -s "$run/wanted.txt" ]; then
+    (cd "$wdir" && node "$(native "$gate/jt-filter.js")" --left-out "$(native "$run/wanted.txt")" ${TEAM_TMP_DIR:+--cacheDirectory="$(native "$TEAM_TMP_DIR/jest-cache-jt-$(git rev-parse --show-toplevel | tr -d '\n' | sha1sum | cut -c1-12)")"}) > "$run/leftout.txt" \
+      || { echo "check-receipt: refused: could not ask jest which related tests it runs (its error is above)" >&2; exit 2; }
+  fi
+  while IFS= read -r wf; do
+    for wc in "${cmds[@]}"; do
+      [[ ! " $wc " =~ [\ \"\'/]"$wf"[\ \"\'] ]] || continue 2
+      wl2="$(list_file "$wc")" && tr -d '\r' < "$wl2" | sed 's/^\.\///' | grep -qxF -- "$wf" && continue 2
+    done
+    ! grep -qxF -- "$wf" "$run/own.txt" || { echo "check-receipt: refused: this PR adds or changes $wf, which the jest config leaves out without a switch: type it as a command with its switch in front, such as 'cd $wdir && <VARIABLE>=1 bash ~/.claude/gate/jt.sh --rdb $wf'" >&2; exit 2; }
+    unrun+=("$wf")
+  done < "$run/leftout.txt"
+  for wk in rdb plain own; do
+    f="$wl/$wk.txt"; [ $wk != own ] || f="$run/own.txt"
+    grep -vxFf "$run/leftout.txt" "$f" > "$run/left.txt"; cat "$run/left.txt" > "$f"
+  done
   nrel="$(cat "$wl/rdb.txt" "$wl/plain.txt" | grep -c .)"; nown=0
   while IFS= read -r wf; do
     ! grep -qxF -- "$wf" "$wl/rdb.txt" "$wl/plain.txt" || continue
     for wc in "${cmds[@]}"; do jest_run "$wc" || continue; case " $wc " in *" ${wf%%/*}/ "*|*" $wdir/${wf%%/*}/ "*) continue 2 ;; esac; done
     echo "$wf" >> "$wl/rdb.txt"; nown=$((nown + 1))
-  done < <(cd "$wdir" 2>/dev/null && git diff --name-only --relative --no-renames --diff-filter=AM "$pbase" HEAD | grep -E '\.(test|spec)\.[cm]?[jt]sx?$')
+  done < "$run/own.txt"
   relinfo="- INFO: this check runs the $nrel related test file(s) the project lists and $nown more that the PR adds or changes"$'\n'
+  [ "${#unrun[@]}" = 0 ] || relinfo="$relinfo- INFO: ${#unrun[@]} related test file(s) not run, because the jest config leaves them out without a switch: $(printf '%s, ' "${unrun[@]}" | sed 's/, $//')"$'\n'
   # A file that a plain `cd <run folder> && bash <jt.sh> [--rdb] --files-from <file>` command of this call already runs is not
   # added again (2026-12-18: one check ran about 450 files twice). Any other form of the command drops nothing.
   for wc in "${cmds[@]}"; do

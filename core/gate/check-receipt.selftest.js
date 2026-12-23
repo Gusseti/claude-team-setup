@@ -11,13 +11,21 @@ const fwd = (...p) => path.join(dir, ...p).replace(/\\/g, '/');
 const write = (name, text) => { fs.mkdirSync(path.dirname(fwd(name)), { recursive: true }); fs.writeFileSync(fwd(name), text); };
 try {
   fs.mkdirSync(fwd('gate'));
-  for (const f of ['check-receipt.sh', 'config.sh', 'nap.sh', 'checks.mjs']) fs.copyFileSync(path.join(__dirname, f), fwd('gate', f));
+  for (const f of ['check-receipt.sh', 'config.sh', 'nap.sh', 'checks.mjs', 'jt-filter.js', 'jt-proven.js', 'jt-projects.js']) fs.copyFileSync(path.join(__dirname, f), fwd('gate', f));
   write('gate/jt.sh', '#!/usr/bin/env bash\nrdb=plain; [ "$1" != --rdb ] || { rdb=rdb; shift; }\n[ "$1" = --files-from ] && set -- $(cat "$2")\necho "$rdb: $*" >> "$LOG"\necho "Tests: 1 passed, 1 total"\n');
   write('gate/heavy.sh', '#!/usr/bin/env bash\nexec "$@"\n');
   write('bin/gh', '#!/usr/bin/env bash\ngit rev-parse HEAD\n');
   fs.chmodSync(fwd('bin/gh'), 0o755);
   // The project's list command: writes the two files as its environment says.
   write('list.js', 'const fs = require("fs"); const i = process.argv.indexOf("--split");\nif (!process.argv.includes("--list") || process.env.F_LIST_FAILS) { console.error("the list broke"); process.exit(1); }\nfor (const k of ["rdb", "plain"]) fs.writeFileSync(process.argv[i + 1] + "/" + k + ".txt", (process.env["F_" + k] || "").split(" ").filter(Boolean).map((l) => l + "\\n").join(""));\n');
+  // A stand-in for `jest --listTests`: every test file on disk that the filter keeps, without the wide-* ones unless WIDE=1.
+  write('repo/tests/node_modules/jest/package.json', '{"version":"30.0.0"}');
+  write('repo/tests/node_modules/jest/bin/jest.js', `const fs = require('fs'), path = require('path');
+if (process.env.F_JEST_FAILS) { console.error('the config broke'); process.exit(1); }
+const filter = process.argv.find((a) => a.startsWith('--filter=')).slice(9);
+const all = fs.readdirSync('.', { recursive: true }).filter((f) => /\\.test\\.ts$/.test(f) && (process.env.WIDE || !/wide-/.test(f))).map((f) => path.resolve(f));
+require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
+`);
   write('gitconfig', '[user]\n name = t\n email = t@t\n[core]\n autocrlf = false\n');
 
   const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0', LOG: fwd('log') };
@@ -26,6 +34,8 @@ try {
   const git = (...a) => execFileSync('git', a, { cwd: fwd('repo'), encoding: 'utf8', env }).trim();
   write('repo/a.ts', '1\n');
   write('repo/.claude/team/checks.json', JSON.stringify({ checks: [{ name: 'guards', quick: true, when: ['ts$'], cmd: `cd tests && bash ${fwd('gate/jt.sh')} meta/` }] }));
+  for (const t of ['db/x', 'db/wide-race', 'two', 'three', 'proof', 'old', 'gone']) write(`repo/tests/${t}.test.ts`, '1\n');
+  write('repo/.gitignore', 'node_modules\n');
   git('init', '-q', '-b', 'staging'); git('add', '-A'); git('commit', '-q', '-m', 'base');
   git('update-ref', 'refs/remotes/origin/staging', 'HEAD'); git('checkout', '-q', '-b', 'pr');
   write('repo/a.ts', '2\n');
@@ -62,6 +72,37 @@ try {
   r = check(lists, '--fresh', '--delta', '5', 'slipway test tests/two.test.ts');
   assert.strictEqual(r.rc, 1, r.out); assert.match(r.out, /no jest totals/);
 
+  // A file that jest leaves out unless a switch is set (2026-12-23: a list with a wide-* file made a right PR red).
+  const wide = { F_rdb: 'db/x.test.ts db/wide-race.test.ts', F_plain: 'listed.test.ts' };
+  const all4 = ['plain: listed.test.ts', 'plain: meta/', 'rdb: db/x.test.ts own.test.ts'];
+  r = check(wide, '--fresh', '5');
+  assert.deepStrictEqual([r.rc, r.ran], [0, all4], r.out);
+  assert.match(r.out, /^- INFO: this check runs the 2 related test file\(s\) the project lists and 1 more that the PR adds or changes$/m);
+  assert.match(r.out, /^- INFO: 1 related test file\(s\) not run, because the jest config leaves them out without a switch: db\/wide-race\.test\.ts$/m);
+  r = check({ F_rdb: 'db/wide-race.test.ts', F_plain: 'listed.test.ts' }, '--fresh', '5');
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts', 'plain: meta/', 'rdb: own.test.ts']], 'a list with nothing left starts nothing');
+  const switched = `cd tests && WIDE=1 bash ${fwd('gate/jt.sh')} --rdb db/wide-race.test.ts`;
+  r = check(wide, '--fresh', '5', switched);
+  assert.deepStrictEqual([r.rc, r.ran], [0, [...all4, 'rdb: db/wide-race.test.ts'].sort()], r.out);
+  assert.doesNotMatch(r.out, /leaves them out/, 'a file typed with its switch is run, so it is not named');
+  r = check({ ...wide, WIDE: '1' }, '--fresh', '5');
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts', 'plain: meta/', 'rdb: db/x.test.ts db/wide-race.test.ts own.test.ts']], 'the switch in the environment of the check');
+  r = check({ ...wide, F_JEST_FAILS: '1' }, '--fresh', '5');
+  assert.strictEqual(r.rc, 2, r.out); assert.match(r.out, /the config broke[\s\S]*could not ask jest/); assert.deepStrictEqual(r.ran, []);
+
+  // The PR's own files: a renamed one runs under its new name, a deleted one is gone, one that needs a switch must be typed.
+  git('checkout', '-q', '-b', 'moved', 'staging'); git('mv', 'tests/old.test.ts', 'tests/new.test.ts'); git('rm', '-q', 'tests/gone.test.ts'); git('commit', '-q', '-m', 'moved');
+  r = check({}, '5');
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['rdb: new.test.ts']], r.out);
+  git('checkout', '-q', '-b', 'wide', 'staging'); write('repo/tests/db/wide-race.test.ts', '2\n'); git('add', '-A'); git('commit', '-q', '-m', 'wide');
+  for (const args of [['5'], ['5', `cd tests && bash ${fwd('gate/jt.sh')} --rdb db/`]]) {
+    r = check(wide, ...args);
+    assert.strictEqual(r.rc, 2, r.out); assert.match(r.out, /refused: this PR adds or changes db\/wide-race\.test\.ts, which the jest config leaves out without a switch/); assert.deepStrictEqual(r.ran, []);
+  }
+  r = check(wide, '5', switched);
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts', 'rdb: db/wide-race.test.ts', 'rdb: db/x.test.ts']], r.out);
+
+  git('checkout', '-q', 'pr');
   for (const [why, more, args, say] of [
     ['a list that breaks', { F_LIST_FAILS: '1' }, ['5'], /the list broke[\s\S]*could not list the related tests/],
     ['the removed option', lists, ['--with-related', '5'], /--with-related is gone: a full check runs the related tests by itself/],

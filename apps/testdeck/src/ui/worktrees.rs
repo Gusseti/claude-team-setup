@@ -75,8 +75,11 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
             }
         });
     });
-    if let Some(tree) = st.ask.take_if(|_| yes) {
-        clean::start(shared, move |s| Some(remove(s, &tree)));
+    if let Some(tree) = st.ask.clone().filter(|_| yes) {
+        // While another look runs nothing starts, and the question stays.
+        if clean::start(shared, move |s| Some(remove(s, &tree))) {
+            st.ask = None;
+        }
         // A key press gives no frame of its own to see it start.
         ui.ctx().request_repaint();
     }

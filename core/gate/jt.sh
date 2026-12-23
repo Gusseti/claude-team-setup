@@ -566,15 +566,16 @@ const fs = require("fs");
 const out = process.env.JT_PROVEN_OUT;
 const left = out && fs.existsSync(out) ? fs.readFileSync(out, "utf8").split("\n").filter((l) => l.startsWith("proven\t")).map((l) => l.slice(7)) : [];
 const names = [...(JSON.parse(fs.readFileSync(process.env.JT_JSON, "utf8")).testResults || []).map((t) => t.name), ...left].flatMap((f) => [f, f.replace(/\\/g, "/")]);
-// A result without test files is the case jest handles itself ("No tests found" fails the run, or --passWithNoTests); only a pattern
-// that matched nothing while other files ran is checked here.
-if (!names.length) process.exit(0);
+// A result without test files is the case jest handles itself ("No tests found" fails the run, or --passWithNoTests); then only a
+// file that exists is named here, because the jest config leaves it out.
+const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 for (const p of process.env.JT_PATTERNS.split("\n").filter(Boolean)) {
+  if (!names.length && !isFile(p)) continue;
   let re; try { re = new RegExp(p, "i"); } catch { re = null; }
   if (names.some((n) => (re ? re.test(n) : n.includes(p)))) continue;
   const root = (process.env.JT_MSYS_ROOT || "").replace(/\/+$/, "");
   const bare = p.startsWith("/") ? p : root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length) : "";
-  const hint = bare ? ": Git Bash rewrites a leading slash to a Windows path before jest sees it, so write it without the slash (" + bare.replace(/^\/+/, "") + ")" : "";
+  const hint = isFile(p) ? ": the file is there, but the jest config leaves it out, which can depend on an environment variable" : bare ? ": Git Bash rewrites a leading slash to a Windows path before jest sees it, so write it without the slash (" + bare.replace(/^\/+/, "") + ")" : "";
   console.log(`jt: the pattern "${p}" matched no test file, so the run counts as failed${hint}`);
 }')"
   [ -n "$UNMATCHED" ] && [ "$CODE" -eq 0 ] && CODE=1
@@ -602,7 +603,9 @@ const n = (v, w) => v ? `${v} ${w}, ` : "";
 console.log(`Test Suites: ${n(r.numFailedTestSuites, "failed")}${n(r.numPendingTestSuites, "skipped")}${r.numPassedTestSuites} passed, ${r.numTotalTestSuites} total`);
 const out = process.env.JT_PROVEN_OUT;
 const left = out && fs.existsSync(out) ? fs.readFileSync(out, "utf8").split("\n").filter((l) => l.startsWith("proven\t")).length : 0;
-console.log(`Tests:       ${n(r.numFailedTests, "failed")}${n(r.numPendingTests + (r.numTodoTests || 0), "skipped")}${r.numPassedTests} passed, ${r.numTotalTests} total${left ? ` (${r.numTotalTestSuites} file${r.numTotalTestSuites === 1 ? "" : "s"} ran, ${left} proven on this content)` : ""}`);
+// A file that ran no test at all, often because an environment variable is not set: the receipt of a check shows this line.
+const idle = (r.testResults || []).filter((t) => t.status !== "failed" && (t.assertionResults || []).length && t.assertionResults.every((a) => a.status === "pending" || a.status === "todo")).map((t) => rel(t.name));
+console.log(`Tests:       ${n(r.numFailedTests, "failed")}${n(r.numPendingTests + (r.numTodoTests || 0), "skipped")}${r.numPassedTests} passed, ${r.numTotalTests} total${left ? ` (${r.numTotalTestSuites} file${r.numTotalTestSuites === 1 ? "" : "s"} ran, ${left} proven on this content)` : ""}${idle.length ? ` (all skipped in ${idle.slice(0, 3).join(", ")}${idle.length > 3 ? ` and ${idle.length - 3} more` : ""})` : ""}`);
 '
 if grep -q '"numTotalTestSuites":0' "$JSON"; then
   echo "jt: no suites ran. Last 5 log lines:"; tail -n 5 "$LOG" | sed -E $'s/\033\\[[0-9;]*m//g'
