@@ -4,7 +4,7 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 const { runAll } = require('./run-checks');
 
-const CHECKS = ['secret-print-guard.js', 'worktree-guard.js', 'role-guard.js', 'test-queue-wrap.js', 'merge-guard.js', 'group-lookups.js'];
+const CHECKS = ['secret-print-guard.js', 'worktree-guard.js', 'role-guard.js', 'old-commands.js', 'test-queue-wrap.js', 'merge-guard.js', 'group-lookups.js'];
 const env = { ...process.env, TEAM_SETUP_ENV: path.join(__dirname, 'no-such.env'), TESTDECK_PORT: '1', MERGE_GUARD_REPOS: 'acme/app', TEAM_SECRET_PRINT_GUARD: '', TEAM_WORKTREE_GUARD: '' };
 const run = (args, input) => {
   const r = spawnSync(process.execPath, args.map((a, i) => (i ? a : path.join(__dirname, a))), { input, encoding: 'utf8', env });
@@ -20,7 +20,8 @@ for (const [cmd, owner] of [
   ['cat ~/.claude/secrets/a.txt', 'secret-print-guard.js'],
   ['git worktree remove .claude/worktrees/b1', 'worktree-guard.js'],
   ['gh api repos/acme/app/git/refs/heads/main -X PATCH -f sha=1', 'role-guard.js'],
-  ['npx jest a', 'test-queue-wrap.js'],
+  ['bash ~/.claude/gate/land.sh 5', 'old-commands.js'],
+  ['npx tsc', 'test-queue-wrap.js'],
   ['gh pr merge $PR --repo acme/app', 'merge-guard.js'],
 ]) {
   const alone = owner ? run([owner], call(cmd)) : null;
@@ -28,7 +29,7 @@ for (const [cmd, owner] of [
   assert.deepStrictEqual(run(['run-checks.js', ...CHECKS], call(cmd)), alone, cmd);
 }
 // A refusal wins over a changed command, and input that is no JSON refuses nothing.
-assert.strictEqual(run(['run-checks.js', ...CHECKS], call('npx jest a && rm -rf .claude/worktrees/b1')).permissionDecision, 'deny');
+assert.strictEqual(run(['run-checks.js', ...CHECKS], call('npx tsc && rm -rf .claude/worktrees/b1')).permissionDecision, 'deny');
 assert.strictEqual(run(['run-checks.js', ...CHECKS], 'no json'), null);
 
 (async () => {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The old commands are refused, owner 2026-12-23.** `hooks/old-commands.js` stops an agent's own call of a script behind `slipway`, and a raw `npx jest` in a project of this setup, and names the command to use. The team page has one table with the command for each job.
 - **`slipway clean` answers at the first call, 2026-12-23.** Slipway looks at the worktrees when it starts. Before, the first calls after a start only said to ask again.
 - **The project's core paths command can warn on a receipt, 2026-12-23.** It gets the receipt's lines in `RECEIPT_LINES`, and its first line that starts with WARN becomes a line of its own. It never blocks.
 - **A waiting job keeps its place when the app is started anew, 2026-12-23.** Before, all jobs lined up again in the order in which they noticed it. The job says how long it waited; the app counts at most the age of the process that asks, and nothing when it cannot read that.
