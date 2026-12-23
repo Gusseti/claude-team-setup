@@ -367,6 +367,8 @@ pub struct Core {
     pub jt_cleaned: Option<(u32, usize, u64)>,
     /// The automatic removal of worktrees and leftovers.
     pub removals: crate::removal::Removals,
+    /// What the staging watch found wrong; None while it is good or off.
+    pub staging: Option<String>,
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
@@ -763,6 +765,7 @@ impl AppState {
             script_seen: None,
             jt_cleaned: None,
             removals: Default::default(),
+            staging: None,
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,
@@ -848,7 +851,7 @@ impl AppState {
         let env = c.env(now);
         if let Some(config) = &c.config_path {
             let list = crate::priority::read(&config.with_file_name(crate::priority::FILE));
-            for q in c.sched.queue.iter_mut().filter(|q| !q.req.own_priority) {
+            for q in c.sched.queue.iter_mut() {
                 q.req.priority = crate::priority::of(&list, &q.req);
             }
         }
@@ -1923,7 +1926,7 @@ mod tests {
             requester: "test".into(),
             team: String::new(),
             priority: 0,
-            own_priority: false,
+            first: false,
             log_glob: None,
             shell_pid: None,
             win_pid,

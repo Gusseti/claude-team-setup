@@ -9,7 +9,7 @@
 //   { "checks": [ { "name", "cmd", "quick": true|false, "when": [<regex on a changed path>, ...], "covers": <regex> } ],
 //     "repair": { "<regex on the output>": "<what to run or do>" } }
 // "quick" checks take seconds to a minute and run before everything else. Without "when" a check always runs. "covers" names other
-// ways to type the same check; it must match the whole command, read without heavy.sh and TD_PRIORITY.
+// ways to type the same check; it must match the whole command, read without heavy.sh.
 // Self-check: node checks.selftest.js
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ export function parse(text) {
 }
 
 /** A command without what changes nothing about its result: the queue and its priority. */
-export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bTD_PRIORITY=\d+ /g, '').replace(/\bbash \S*heavy\.sh /g, '');
+export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bbash \S*heavy\.sh /g, '');
 
 export function plan(list, changed, typed) {
   const need = list.checks.filter((c) => changed.some((f) => c.when.some((r) => r.test(f))));
@@ -38,13 +38,31 @@ export function plan(list, changed, typed) {
   return { need, drop };
 }
 
-const bare = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+export const bare = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
 /** The lines that say what is wrong: of a jest message the received side of the difference, else its first lines. */
-function told(message) {
+export function told(message) {
   const lines = bare(message).split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s+at |^\s*(>\s*)?\d+ \||^\s*\|/.test(l));
   const got = lines.filter((l) => /^\s*\+ /.test(l) && !/^\s*\+ Received/.test(l) && /[\w]/.test(l)).map((l) => l.trim().slice(2).trim());
   return (got.length ? got : lines).slice(0, 12).map((l) => l.trim().slice(0, 300));
 }
+
+/** Of output that is no jest result: the error lines of tsc and the linters (with the file they stand under), else the last 20. */
+function plainFaults(out) {
+  const rows = bare(out).split(/\r?\n/).filter((l) => l.trim() && !/^(queue|testdeck|slipway|nap): /.test(l));
+  const bad = [];
+  let file = '';
+  for (const l of rows) {
+    if (/^\S.*\.[cm]?[jt]sx?$/.test(l)) file = l;
+    else if (/error TS\d+|^\s+\d+:\d+\s+error\s|^\s*[×✖]\s|╭─\[/.test(l)) {
+      if (file && /^\s+\d+:\d+/.test(l)) { bad.push(file); file = ''; }
+      bad.push(l);
+    }
+  }
+  return (bad.length ? bad.slice(0, 40) : rows.slice(-20)).map((l) => l.slice(0, 300));
+}
+
+/** A path as node reads it: Git Bash writes /c/... into its output. */
+export const real = (p) => (process.platform === 'win32' && p.startsWith('/') ? execFileSync('cygpath', ['-w', p], { encoding: 'utf8' }).trim() + (p.endsWith('/') ? '\\' : '') : p);
 
 export function faults(out, list, results = []) {
   const failed = results.flatMap((r) => (r.testResults ?? []).filter((t) => t.status === 'failed').flatMap((t) => {
@@ -54,7 +72,7 @@ export function faults(out, list, results = []) {
   }));
   const lines = failed.length
     ? failed.flatMap(([head, ...rest]) => [head, ...rest.map((l) => `  ${l}`)])
-    : bare(out).split(/\r?\n/).filter((l) => l.trim() && !/^(queue|slipway|testdeck|nap): /.test(l)).slice(-20).map((l) => l.slice(0, 300));
+    : plainFaults(out);
   const all = lines.join('\n');
   const fix = Object.entries(list?.repair ?? {}).filter(([r]) => new RegExp(r).test(all)).map(([, f]) => `repair: ${f}`);
   return [...lines, ...fix];
@@ -74,7 +92,6 @@ function main([what, ...args]) {
   } else if (what === 'faults') {
     const out = fs.readFileSync(args[0], 'utf8');
     const logs = [...new Set([...bare(out).matchAll(/full log (\S*)jest\.log/g)].map((m) => m[1]))];
-    const real = (p) => (process.platform === 'win32' && p.startsWith('/') ? execFileSync('cygpath', ['-w', p], { encoding: 'utf8' }).trim() : p);
     const results = logs.flatMap((d) => { try { return [JSON.parse(fs.readFileSync(path.join(real(d), 'result.json'), 'utf8'))]; } catch { return []; } });
     console.log(faults(out, list, results).join('\n'));
   } else throw new Error('usage: checks.mjs plan|faults');

@@ -238,6 +238,12 @@ pub async fn store(State(s): State<Shared>, Json(b): Json<CacheBody>) -> Json<Va
     Json(json!({"status": "ok"}))
 }
 
+/// `GET /flaky`: the `flaky_suites` config list, one path or fragment per line. jt.sh reruns a failure once alone when
+/// every failing suite matches.
+pub async fn flaky(State(s): State<Shared>) -> String {
+    s.lock().config.flaky_suites.join("\n")
+}
+
 #[derive(Deserialize)]
 pub struct FirstBody {
     #[serde(default)]

@@ -17,9 +17,18 @@ good, 2 wrong use, 5 the app does not answer.
 - `slipway packages`: is the shared install (`TEAM_SHARED_INSTALL_WORKTREE`) what the lock files of the integration branch say.
   `slipway packages --renew`, for the lead after a merged lock file change, builds a new one beside it, checks it, swaps it in
   when no job runs and checks it again; a red puts the old one back. It waits at most 30 minutes for its turn.
+  Start it in the background with `timeout: 7200000`. When a program keeps the old install from going back, it names the folder,
+  keeps the queue held and goes on trying: end that program.
   After a crash in the swap, `slipway packages` says BROKEN and the next `--renew` first puts every old folder back; after a
   crash before it the old install is in use, after it the new one. What a crash leaves (`<shared install>.next`, `.old`,
   `.trash-<time>`) the next renewal deletes itself.
+- `slipway why [ticket | log | run folder]`: says what a red run shows, never whose fault it is: the failed tests, and how
+  many of them also fail on clean staging the same way (the whole error and every frame in the repository; run in the
+  locked worktree `why-staging`), how many pass there, and that the branch lacks commits of staging when it does. Other
+  red output beside the runs, a run without an end line and unusual `jt:` lines are shown too. A test known as random
+  (red, then green on the same code within 14 days; `random.log` in the data folder, written by `why-note.mjs`) gets one
+  extra run. Both runs are kept with the red run and not repeated while staging has not moved. Exit 1 when anything is
+  red, 0 only when nothing is. It does not need the app.
 
 ## The old name
 
@@ -48,9 +57,9 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   waiting gate, Start with Windows (off by default) and Quit.
 - **Options of the exe:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
   uses another port (0 = any free one).
-- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`, `removed.log`). The environment
+- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `random.log`, `removed.log`). The environment
   variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
-- **First start:** copies the settings, history, cache and known-red list of the Testdeck add-on of Toolboks once from
+- **First start:** copies the settings, history and cache of the Testdeck add-on of Toolboks once from
   `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`. It only reads that folder and never overwrites a file the new
   folder already has. A config that still holds the old defaults (0.75 GB per worker, 8 workers per run) gets the new
   ones once.
@@ -78,6 +87,16 @@ time, path, size and reason.
 
 The Cleanup page shows every worktree with its size and the reason it stays. Its Remove button asks once more. To see
 what would go, without removing anything: `cargo run --release --example removals`.
+
+## The staging watch
+
+Every 5 minutes (`staging.rs`) Slipway asks which commit is deployed on staging and whether the start page opens. It only
+reads. It says something only when it is wrong: an address gives no good answer twice in a row, or the same old commit is
+deployed for 45 minutes while the integration branch has a newer one. Then comes one message of Windows, `slipway status`
+shows the reason, and one message says when it is good again. When GitHub does not answer either, the
+network of the PC is the fault: no message, only a line in `slipway status`.
+The addresses are `TEAM_VERSION_URL` and `TEAM_STAGING_PAGE` in `team-setup.env`; without the first the watch is off. An
+address whose host does not say staging, or says prod, is never asked.
 
 ## How a job is admitted
 
@@ -111,7 +130,8 @@ hunt = -1
 ```
 
 The name is a batch, a checkout, a folder in the path, or a thread id, as a whole word (`B109` does not fit `b1096-link`).
-A job that sets `TD_PRIORITY` keeps its own number.
+Nobody else sets a priority (owner 2026-12-23): Slipway ignores a number a job brings. Only the quick checks of a landing
+(`check-receipt.sh`) count as at least 9 by themselves. A worker count a caller names only lowers what Slipway grants.
 
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or

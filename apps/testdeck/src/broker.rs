@@ -37,11 +37,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/cache/wait", post(crate::cache::wait))
         .route("/cache/store", post(crate::cache::store))
         .route("/failed_first", post(crate::cache::failed_first))
-        .route("/flaky", get(crate::known_red::flaky))
-        .route(
-            "/known_red",
-            get(crate::known_red::get).post(crate::known_red::add),
-        )
+        .route("/flaky", get(crate::cache::flaky))
         .layer(middleware::from_fn_with_state(shared.clone(), seen))
         .layer(middleware::from_fn(loopback_only))
         .with_state(shared)
@@ -104,8 +100,8 @@ struct AcquireBody {
     command: String,
     #[serde(default)]
     requester: String,
-    /// Absent: the client named none, and the priority file decides.
-    priority: Option<i32>,
+    #[serde(default)]
+    first: bool,
     /// The agent thread or session that asks.
     #[serde(default)]
     team: String,
@@ -139,8 +135,8 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 command: b.command,
                 requester: b.requester,
                 team: b.team,
-                priority: b.priority.unwrap_or(0),
-                own_priority: b.priority.is_some(),
+                priority: 0,
+                first: b.first,
                 log_glob: b.log_path.or(b.log_glob),
                 shell_pid: b.shell_pid,
                 win_pid: b.win_pid,
@@ -661,7 +657,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn e5_the_priority_file_decides_unless_the_client_names_a_priority() {
+    async fn s7_the_priority_file_decides_and_no_number_of_a_client_does() {
         let (s, port, _stop) = admission("e5-file", 64.0).await;
         let dir = std::env::temp_dir().join(format!("td-prio-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -673,7 +669,7 @@ mod tests {
             for body in [
                 r#"{"kind":"jest","requester":"b1091-x"}"#,
                 r#"{"kind":"jest","requester":"b1090-x"}"#,
-                r#"{"kind":"jest","requester":"b1090-x","priority":0}"#,
+                r#"{"kind":"jest","requester":"b1092-x","first":true}"#,
                 r#"{"kind":"jest","requester":"b1092-x","priority":7}"#,
             ] {
                 ask(port, body);
@@ -691,11 +687,11 @@ mod tests {
                     })
                     .collect()
             };
-            assert_eq!(order(&s), [(4, 7), (2, 5), (1, 0), (3, 0)]);
+            assert_eq!(order(&s), [(3, 9), (2, 5), (1, 0), (4, 0)]);
             // Read again at the next admission.
-            std::fs::write(dir.join(crate::priority::FILE), "b1091 = 9\n").unwrap();
+            std::fs::write(dir.join(crate::priority::FILE), "b1091 = 11\nb1092 = -1\n").unwrap();
             s.set_paused(true);
-            assert_eq!(order(&s), [(1, 9), (4, 7), (2, 0), (3, 0)]);
+            assert_eq!(order(&s), [(1, 11), (3, 9), (2, 0), (4, -1)]);
             let _ = std::fs::remove_dir_all(&dir);
         })
         .await

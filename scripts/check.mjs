@@ -26,7 +26,7 @@ const own = files.filter((f) => f.startsWith('core/') && f.endsWith('.selftest.j
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
 const fwd = (p) => p.replace(/\\/g, '/');
 
-const env = { ...process.env, CLAUDE_HOME: fwd(path.join(home, 'home')), SLIPWAY_BIN_DIR: fwd(path.join(home, 'bin')), TESTDECK_DISABLE: '1', FREEZE_FILE: fwd(path.join(home, 'none')) };
+const env = { ...process.env, CLAUDE_HOME: fwd(path.join(home, 'home')), SLIPWAY_BIN_DIR: fwd(path.join(home, 'bin')), TESTDECK_PORT: '0', FREEZE_FILE: fwd(path.join(home, 'none')) };
 for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
 const run = (name, cmd, args) => new Promise((done) => {
   const p = spawn(cmd, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });

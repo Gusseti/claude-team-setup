@@ -193,21 +193,18 @@ fn e3_the_first_start_copies_the_old_data_and_leaves_the_source_alone() {
     let old = root.join("old");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("config.toml"), "cache_ttl_hours = 48\n").unwrap();
-    std::fs::write(old.join("known-red.txt"), "a/b\n").unwrap();
-    let before: Vec<_> = ["config.toml", "known-red.txt"]
+    std::fs::write(old.join("cache.db"), "").unwrap();
+    let before: Vec<_> = ["config.toml", "cache.db"]
         .map(|n| std::fs::read(old.join(n)).unwrap())
         .into();
     let data = root.join("new");
     let run = spawn(&data, 0, Some(&old));
     let _ = listening_port(&run);
-    assert_eq!(
-        std::fs::read_to_string(data.join("known-red.txt")).unwrap(),
-        "a/b\n"
-    );
+    assert!(data.join("cache.db").exists());
     let config = std::fs::read_to_string(data.join("config.toml")).unwrap();
     assert!(config.contains("cache_ttl_hours = 48"), "{config}");
     assert!(data.join("migrated-from-toolboks.txt").exists());
-    let after: Vec<_> = ["config.toml", "known-red.txt"]
+    let after: Vec<_> = ["config.toml", "cache.db"]
         .map(|n| std::fs::read(old.join(n)).unwrap())
         .into();
     assert_eq!(before, after, "the old folder is unchanged");

@@ -28,7 +28,7 @@ This repo is the source of truth. `install.sh` copies it into `~/.claude`.
 ## Prerequisites
 
 - Claude Code, Node 20+, `gh` (logged in), git.
-- Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` and `clean-worktrees.*` use PowerShell junctions and are Windows only.
+- Windows: Git for Windows (Git Bash). The scripts are bash. macOS and Linux work for the queue and agents; `new-worktree.sh` uses PowerShell junctions and is Windows only, and so is Slipway, which removes finished worktrees.
 - Plugins: `savvy-progress` is on. `caveman`, `ponytail` and `superpowers` are switched off in the settings: their start texts cost tokens in every session. This repository holds a copy of `savvy-progress` and is a marketplace for it (see "Plugins and third-party skills" below).
 - Third-party skills the agents expect, also copied here under `vendor/skills/` and installed by `install.sh`: `impeccable` (frontend design critique, used for every UI job), `github-issues` (issue management through the GitHub MCP server), `code-review-and-quality` (five-axis code review; `core/orchestrate/review.md` says where the house rules win). Notion and other synced skills are not part of this repository.
 
@@ -113,7 +113,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_RDB_SPLIT_MIN` | machine | `check-receipt.sh` splits the largest `jt.sh --rdb --files-from` list of a call into 2 shards of 4 workers on 2 real-DB lanes when the list names at least this many test files and the test broker reports a quiet machine (owner decision 234); `0` turns the split off. | `60` |
 | `TEAM_RDB_SPLIT_RAM_GB` | machine | The free RAM in GB the test broker must report before `check-receipt.sh` splits a real-DB list (owner decision 234). | `8` |
 | `TEAM_RELATED_TESTS_MODE` | machine | `block` (a guard that does not pass fails the receipt, and `hooks/merge-guard.js` does not count a receipt with a related-tests WARN line), `warn` (it adds a WARN line) or `off`. A guard that exits 3 (over the cap, nothing comparable) passes on a CAPPED line that states why. | `block` |
-| `TEAM_WORKTREE_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/worktree-guard.js`, which refuses a Bash or PowerShell command that runs `git worktree remove` or deletes a folder under the worktrees folder recursively; `gate/clean-worktrees.sh` is the one removal path. | `block` |
+| `TEAM_WORKTREE_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/worktree-guard.js`, which refuses a Bash or PowerShell command that runs `git worktree remove` or deletes a folder under the worktrees folder recursively; Slipway removes finished worktrees. | `block` |
 | `TEAM_SECRET_PRINT_GUARD` | machine | `block` (default), `warn` or `off` for `hooks/secret-print-guard.js`, which refuses a Bash or PowerShell command that would print a file of the secrets folder into the tool output. | `block` |
 | `TEAM_SECRETS_DIRS` | machine | More secrets folders for that hook, comma-separated path parts (`.claude/secrets/` is always one). | none |
 | `TEAM_REVIEWERS` | machine | comma list of the reviewer names as the review verdict comments write them; with it `hooks/merge-guard.js` asks that the latest verdict of each listed reviewer approves the PR head | none: the question is not asked |
@@ -121,7 +121,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
 | `TEAM_OWNER_DECISIONS_ISSUE` | project | the decisions issue: every question only the owner can answer is logged there (no script reads it; the Master reads the project file) | none (asked in chat) |
-| `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `clean-worktrees`, `regen-prisma-clients.sh` |
+| `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `new-worktree.sh`, `regen-prisma-clients.sh` and Slipway's removal of worktrees |
 | `TEAM_GATE_WORKTREE` | machine, else project | persistent worktree of the gate | none: required by `gate.sh` |
 | `TEAM_RDB_LANES` | machine, else project | four `<mysql>:<redis>` port pairs, lanes A to D | none: required by `gate.sh`, `rdb-lock.sh` |
 | `TEAM_RDB_DB_NAME` | project | name of the test database on each lane | `app_test` |
@@ -164,7 +164,7 @@ Install (you build it yourself, there is no download):
 2. `bash install.sh --testdeck` shows what would happen and writes nothing. `bash install.sh --testdeck --apply` builds `apps/testdeck` with `cargo build --release` (several minutes the first time), copies `testdeck.exe` to `%LOCALAPPDATA%\Testdeck` and adds `Slipway` to the Start menu. Without Rust it says what to install and changes nothing. A normal `bash install.sh` never builds it.
 3. Start it from the Start menu. Closing the window hides it to the tray icon; right-click the icon and choose Quit to end it. Starting with Windows is off; turn it on under Settings or in the tray menu.
 
-Only one queue can use the port. If Slipway says the port is taken, the Testdeck add-on of Toolboks is still running: open Toolboks, go to Add-ons and turn the Testdeck add-on off (or remove it), then press Try again in the Slipway window. On the first start Slipway copies the settings, history, cache and known-red list of the add-on once from `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`; it never changes or deletes them, so you can go back by turning the add-on on again and quitting Slipway. Its own data lives in `%LOCALAPPDATA%\Testdeck`.
+Only one queue can use the port. If Slipway says the port is taken, the Testdeck add-on of Toolboks is still running: open Toolboks, go to Add-ons and turn the Testdeck add-on off (or remove it), then press Try again in the Slipway window. On the first start Slipway copies the settings, history and cache of the add-on once from `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`; it never changes or deletes them, so you can go back by turning the add-on on again and quitting Slipway. Its own data lives in `%LOCALAPPDATA%\Testdeck`.
 
 To update after a `git pull`: quit Slipway from its tray icon, then run `bash install.sh --testdeck --apply` again. More in `apps/testdeck/README.md`.
 

@@ -1,11 +1,18 @@
 # Changelog
 
 ## Unreleased
+- **`slipway why`, owner 2026-12-23.** It says what a red run shows, in a few lines, and never whose fault it is: test, what it got, code line, and how many of the failed tests also fail on clean staging the same way; a test known as random gets one extra run. Exit 1 when anything in the input is red, 0 only when nothing is. `tsc`, eslint and guard output get their error lines and the project's repair hint.
+  - The known-red list is gone (the app's editor, its route and the tag in `jt.sh`): its only writer could never run, so it stayed empty. `known-red.txt` files on disk are left alone. `flaky_suites` stays.
 - **Testdeck is now Slipway, and has a command line, owner 2026-12-23** ("start the work on the slipway project!"). It becomes the one program agents use to test, check and land their work.
   - The window, tray, icon, messages and texts say Slipway. The exe, the data folder, the port, `TESTDECK_*` and the script names stay, because running scripts use them.
   - `slipway status` (Git Bash and PowerShell) says what runs, what waits and what holds it, and whether another team fits. The dispatch rule asks it instead of `curl` and a JSON field.
   - `slipway packages` says whether the shared install is up to date; `--renew` builds a new one beside it, checks it before and after the swap and puts the old one back on a red. It swaps only when no job runs. A stored test result from before a renewal no longer counts: npm's list and the Prisma schema are part of its key (`testdeck-client.sh`).
+  - Staging watch: a Windows message and a line in `slipway status` when staging does not answer or stays on an old commit for 45 minutes. Reads only (`TEAM_VERSION_URL`, `TEAM_STAGING_PAGE`).
+- **Only Slipway decides priority, workers and the way into the queue, owner 2026-12-23.** A job can no longer bring its own priority number, take more workers than it was granted, or go around the queue with a variable.
+  - `TD_PRIORITY` and `TESTDECK_DISABLE` are gone. The order comes from `priorities.txt` and the window. The quick checks of a landing still go in front (`TD_FIRST`, set by `check-receipt.sh`).
+  - `jt.sh --maxWorkers=N` (also `-w N`) lowers the grant and never raises it. Inside a gate the gate still divides its own workers.
 - **Testdeck removes finished worktrees and temp leftovers, owner 2026-12-23** ("let testdeck deal with deleting workfolders"). `apps/testdeck/README.md`, "What it removes by itself", has the rules.
+  - `clean-worktrees.*` and `clean-temp.mjs` are gone, and so is the cleaning step of the lead. The ban on `git worktree remove` and its hook stay.
   - The Cleanup page lists every worktree with its size and why it stays; unsaved or unmerged work goes only by a button that asks once more.
   - The size limit for jest caches works while tests run: only the caches of running and waiting jobs stay.
   - `removed.log` in Testdeck's data folder names each removed thing with size and reason.

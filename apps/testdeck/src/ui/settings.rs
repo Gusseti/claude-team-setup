@@ -40,12 +40,12 @@ pub(crate) fn show(ui: &mut Ui, st: &mut State, snap: &Snapshot, shared: &Shared
         }
         if ui.available_width() < TWO {
             left(ui, st, &mut d, snap);
-            right(ui, st, &mut d, snap, shared);
+            right(ui, st, &mut d, snap);
             return;
         }
         ui.columns(2, |columns| {
             left(&mut columns[0], st, &mut d, snap);
-            right(&mut columns[1], st, &mut d, snap, shared);
+            right(&mut columns[1], st, &mut d, snap);
         });
     });
     if d != snap.config {
@@ -83,13 +83,12 @@ fn left(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
     ai::show(ui, &mut st.ai, snap.script_seen);
 }
 
-fn right(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot, shared: &Shared) {
+fn right(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
     theme::group(ui, "Release gates", "", |ui| gates(ui, d, &mut st.night));
     theme::group(ui, "Housekeeping", "", |ui| housekeeping(ui, d));
     theme::group(ui, "Earlier results", "", |ui| cache(ui, d, snap));
     theme::group(ui, "Lists of tests", "", |ui| {
         super::lists::flaky(ui, &mut st.lists, &mut d.flaky_suites);
-        super::lists::known_red(ui, &mut st.lists, shared);
     });
 }
 

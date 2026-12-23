@@ -9,7 +9,7 @@ import('./checks.mjs').then(({ parse, plan, plain, faults }) => {
     ],
     repair: { 'max-lines': 'split the file' },
   }));
-  const typed = ['cd tests && TD_PRIORITY=5 bash ~/.claude/gate/jt.sh meta/', 'cd client && bash ~/.claude/gate/heavy.sh npm run typecheck', 'cd tests && bash ~/.claude/gate/jt.sh meta/ other/', 'cd client && npm run typecheck && node x'];
+  const typed = ['cd tests && bash ~/.claude/gate/jt.sh meta/', 'cd client && bash ~/.claude/gate/heavy.sh npm run typecheck', 'cd tests && bash ~/.claude/gate/jt.sh meta/ other/', 'cd client && npm run typecheck && node x'];
   const names = (p) => p.need.map((c) => c.name);
   const client = plan(list, ['client/src/a.ts'], typed);
   assert.deepStrictEqual(names(client), ['guards', 'client types', 'browser']);
@@ -27,5 +27,8 @@ import('./checks.mjs').then(({ parse, plan, plain, faults }) => {
   ] };
   assert.deepStrictEqual(faults('', list, [result]), ['tests/meta/max-lines-ratchet.test.ts: no file is over', '  Object {', '  "client/src/big.ts": 812,', 'tests/meta/b.test.ts', '  Test suite failed to run', '  Cannot find module x', 'repair: split the file']);
   assert.deepStrictEqual(faults('queue: waiting\n\x1b[31ma.ts(1,2): error TS1\x1b[0m\n', null), ['a.ts(1,2): error TS1']);
+  // Lint output: the errors with the file they stand under, not the last lines.
+  assert.deepStrictEqual(faults(`src/a.tsx\n  12:5  error  no unused  x\n  13:1  warning  y  z\n${'\u2716 1 problem\n'}`, null), ['src/a.tsx', '  12:5  error  no unused  x', '\u2716 1 problem']);
+  assert.deepStrictEqual(faults('one\ntwo\n', null), ['one', 'two']);
   console.log('checks selftest: PASS');
 }).catch((e) => { console.error(e); process.exit(1); });
