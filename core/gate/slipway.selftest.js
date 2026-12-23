@@ -22,6 +22,12 @@ const slipway = (port, ...args) => new Promise((done) => {
   for (const wrong of ['nothing', '../slots', 'STATUS']) assert.strictEqual((await slipway(port, wrong)).rc, 2, wrong);
   assert.deepStrictEqual(await slipway(port, 'status'), { rc: 0, out: 'Slipway: 1 running\n' });
   await new Promise((r) => app.close(r));
+  const old = http.createServer((q, r) => { r.statusCode = q.url === '/health' ? 200 : 404; r.end(); });
+  await new Promise((r) => old.listen(port, '127.0.0.1', r));
+  const older = await slipway(port, 'status');
+  assert.strictEqual(older.rc, 5);
+  assert.match(older.out, /older than this command/);
+  await new Promise((r) => old.close(r));
   const gone = await slipway(port, 'status');
   assert.strictEqual(gone.rc, 5);
   assert.match(gone.out, /does not answer/);
