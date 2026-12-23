@@ -473,8 +473,11 @@ _jt_run() {
 }
 JT_STALLED=""
 # _jt_note <exit code>: what `slipway why` needs of a red run, and of a green one after a red in this folder (why-note.mjs).
-# Best effort: it never changes the exit code, and a green run without an earlier red starts nothing.
+# Best effort: it never changes the exit code, and a green run without an earlier red starts nothing more. A run that `why`
+# itself starts leaves nothing (SLIPWAY_WHY_RUN). The hash of the code is taken beside jest's start, so it costs no time.
 _jt_note() {
+  [ -z "${SLIPWAY_WHY_RUN:-}" ] || return 0
+  [ -n "${_jt_tree_pid:-}" ] && wait "$_jt_tree_pid" 2>/dev/null
   local mark="${PWD//[^A-Za-z0-9]/_}"
   [ ${#mark} -gt 180 ] && mark="${mark: -180}"
   mark="${TMPDIR:-/tmp}/jt-red/$mark"
@@ -482,6 +485,11 @@ _jt_note() {
   node "$(dirname "${BASH_SOURCE[0]}")/why-note.mjs" "$1" "$DIR" "$mark" "${TD_TICKET:-}" "${_jt_orig[@]}" >/dev/null 2>&1
   return 0
 }
+_jt_tree_pid=""
+if [ -z "${SLIPWAY_WHY_RUN:-}" ]; then
+  node "$(dirname "${BASH_SOURCE[0]}")/why-note.mjs" tree > "$DIR/tree" 2>/dev/null </dev/null &
+  _jt_tree_pid=$!
+fi
 
 while :; do
 [ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON" "$DIR/proven.txt"
