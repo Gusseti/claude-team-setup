@@ -43,7 +43,7 @@ at its right end: "I am using the PC" and "Pause queue". Each page starts with o
   says in plain words what goes on. Red is only for a landing that stopped; the script's own words are in its hover text.
   The steps before Check are read from git and the jobs and are a guess: a red test is Build again, and Review means the
   quick checks passed and no file changed since. The heading with the names of the steps stays at the top while the
-  changes scroll. From `landings::WIDE` (680 px) the steps stand beside the words, else under them. A worktree in which nothing happened for three hours is not shown.
+  changes scroll. From `landings::WIDE` (680 px) the steps stand beside the words, else under them. A worktree in which nothing happened for 45 minutes is not shown.
 - Teams: each team with a job or a change, what runs and waits by category, and for an hour a team that was started and
   has neither ("Reading the issues"). A press shows only that team, a second press
   or All shows all again, and a line says which team is shown.

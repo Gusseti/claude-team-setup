@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Slipway drops a quiet change after 45 minutes, 2026-12-23.** Before, a work folder that a finished team left behind counted as a change on the way for three hours, when its work had landed from another branch. It comes back with the next write, job or landing.
 - **Slipway is compact, owner 2026-12-23.** Smaller text, buttons and rows on all four pages, a job on one line, and the controls of the queue in the top bar, so about twice as much fits without scrolling. The names of the steps stay at the top while the changes scroll, and in a wide window the steps stand beside a change.
 - **Slipway shows each change from its worktree to live, owner 2026-12-23.** On the Jobs page the group Changes takes the place of Landings: one row per worktree with work in it and the steps Start, Build, Test, Review, Check, Turn, Merge, Live. A batch thread that was just started shows under Teams as reading its issues. For show only: a passed quick check and the launch of a batch thread (hook `team-start.js`) tell the app; without it nothing changes.
 - **Slipway shows landings and teams, owner 2026-12-23.** The Jobs page shows each landing with its steps Check, Turn, Merge and Live in plain words, and each team with what it runs and waits for; a press on a team shows only its work. `land.sh` tells the app where it is, for show only: with an older app, or none that answers that call, it lands as before. Settings no longer says "Not registered" for a hook that is started through a runner.

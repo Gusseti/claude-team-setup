@@ -15,7 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// A worktree in which nothing happened for so long is not shown.
+/// A worktree in which nothing happened for so long is not shown: a finished team can leave one whose work landed from
+/// another branch, and git cannot tell. It comes back with the next write, job or landing.
+const IDLE: f64 = 45.0 * 60.0;
+/// A worktree without a commit or a job for so long is not even looked at.
 const QUIET: f64 = 3.0 * 3600.0;
 /// So long a team is shown as reading, unless its first change comes before.
 const READING: Secs = 3600.0;
@@ -181,7 +184,7 @@ impl Changes {
                 Job::Nothing => 0.0,
             };
             let last = [t.made, t.edited, ran, review.map_or(0.0, |r| r.at)];
-            if now + zero - last.into_iter().fold(0.0, f64::max) > QUIET {
+            if now + zero - last.into_iter().fold(0.0, f64::max) > IDLE {
                 continue;
             }
             let (step, note) = stage(t, review, &job);
@@ -581,10 +584,10 @@ mod tests {
     fn finished_landed_and_quiet_worktrees_are_not_shown() {
         let shown = |c: &Changes, job: Job, now| c.list(&[], &|_| job.clone(), now, ZERO).len();
         let mut c = with(vec![tree("b70-x", 2, 100.0)]);
-        assert_eq!(shown(&c, Job::Nothing, 100.0 + QUIET), 1);
-        assert_eq!(shown(&c, Job::Nothing, 101.0 + QUIET), 0);
+        assert_eq!(shown(&c, Job::Nothing, 100.0 + IDLE), 1);
+        assert_eq!(shown(&c, Job::Nothing, 101.0 + IDLE), 0);
         let runs = Job::Runs("Tests".into());
-        assert_eq!(shown(&c, runs, 101.0 + QUIET), 1, "a job runs in it");
+        assert_eq!(shown(&c, runs, 101.0 + IDLE), 1, "a job runs in it");
         c.landed("b70-x", ZERO + 150.0);
         assert_eq!(shown(&c, Job::Nothing, 160.0), 0, "git did not fetch yet");
         c.trees[0].edited = ZERO + 170.0;
