@@ -367,6 +367,8 @@ pub struct Core {
     pub jt_cleaned: Option<(u32, usize, u64)>,
     /// The automatic removal of worktrees and leftovers.
     pub removals: crate::removal::Removals,
+    /// What the staging watch found wrong; None while it is good or off.
+    pub staging: Option<String>,
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
@@ -763,6 +765,7 @@ impl AppState {
             script_seen: None,
             jt_cleaned: None,
             removals: Default::default(),
+            staging: None,
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,
