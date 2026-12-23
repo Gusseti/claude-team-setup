@@ -8,7 +8,9 @@
 //   1. a PR comment is a review verdict APPROVE (or APPROVE WITH NITS) that names the current head, or
 //   2. the last verdict is an APPROVE of an older commit and the head adds nothing of its own on top of it: only
 //      merges of the base branch (the PR's own changed lines are the same at both commits), or
-//   3. a waiver comment names the head: `No-review (head <sha>): <reason>` (Master docs PRs, dependabot).
+//   3. a waiver comment names the head: `No-review (head <sha>): <reason>` (Master docs PRs, dependabot), or
+//   4. the last waiver names an older commit, the head adds only merges of the base branch on top of it (as in 2), and no
+//      comment with REQUEST CHANGES came after it (the Master, 2026-12-23). `No-check` below follows the same rule.
 // It is refused when a verdict REQUEST CHANGES names the head or the last reviewed commit, or when nothing covers the head.
 //
 // A verdict comment holds the word review or verdict, a verdict word, and the reviewed commit, written as one of:
@@ -17,7 +19,8 @@
 //
 // Check receipt (2026-11-24): the same question for the combined check. `gate/check-receipt.sh` posts the comment
 // "Check: PASS (head <sha>)" after the check passed on the PR head. A head is covered by a receipt that names it, by a
-// receipt of an older commit when the head adds only merges of the base, or by the waiver "No-check (head <sha>): <reason>".
+// receipt of an older commit when the head adds only merges of the base, or by the waiver "No-check (head <sha>): <reason>" of
+// the head or, as in 4 above, of an older commit.
 // A waiver whose reason starts with "text-only" counts only when a full receipt covers an earlier commit of the PR and every
 // file the PR changed after it is a .md file (docs, release fragments; owner 2026-11-30, learn B493).
 // What a missing receipt does is the machine key TEAM_MERGE_GUARD_CHECK (or the environment's MERGE_GUARD_CHECK):
@@ -31,7 +34,7 @@
 // list of the names the verdict comments use, e.g. "Opus,Terra") every listed reviewer that has a verdict on the PR needs
 // its LATEST verdict to approve the head (or a commit the head only merges the base onto). A verdict comment belongs to
 // the listed name that comes first in its text; a comment that holds both an approve and a request for changes counts as
-// a request for changes. The exception is a comment that names the head: the waiver above, or `Ruling (head <sha>):
+// a request for changes. The exception is the waiver above, or a comment that names the head: `Ruling (head <sha>):
 // <reason>` for the exception of orchestrate.md, "One fix round". Mode: TEAM_MERGE_GUARD_REVIEWERS (or the environment's
 // MERGE_GUARD_REVIEWERS), `warn` (default), `block` or `off`; logged to the same file with the word "reviewers:".
 // Without TEAM_REVIEWERS the question is not asked.
@@ -111,6 +114,27 @@ function parseWaiver(body, head, word = 'No-review') {
   return m && head.startsWith(m[1].toLowerCase()) ? m[2].trim() : null;
 }
 
+/**
+ * The last waiver comment when it names an older commit: { ok, reason }, or null without one. It holds while the head adds
+ * nothing of its own on top of that commit (`sameChange` of judge()) and no comment asked for changes after it.
+ */
+function olderWaiver(comments, head, sameChange, word = 'No-review') {
+  let w = null;
+  for (const c of comments || []) {
+    const text = String(c.body || '');
+    if (/\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) && /review|verdict/i.test(text) && !/^Check: /.test(text)) {
+      if (w) w.ended = true;
+      continue;
+    }
+    const sha = first(new RegExp(`^${word}\\b[^\\n:]*?(${SHA})[^\\n:]*:\\s*\\S`, 'mi'), text);
+    if (sha) w = { sha: sha.toLowerCase(), why: parseWaiver(text, sha.toLowerCase(), word) };
+  }
+  if (!w) return null;
+  const at = w.sha.slice(0, 9);
+  if (!w.ended && sameChange(w.sha, head)) return { ok: true, why: w.why, reason: `head ${head.slice(0, 9)} adds only merges of the base on top of ${at}, which has the comment ${word}: ${w.why}` };
+  return { ok: false, reason: `the ${word} of ${at} does not count for the head ${head.slice(0, 9)}: ${w.ended ? 'a REQUEST CHANGES came after it' : 'the head has changes of its own after it, or it is no commit of this PR'}. ` };
+}
+
 /** The commit a check receipt comment covers ("Check: PASS (head <sha>)", posted by gate/check-receipt.sh), else null. */
 function parseCheck(body) {
   const sha = first(new RegExp(`^Check: PASS \\(head (${SHA})\\)`, 'mi'), String(body || ''));
@@ -136,15 +160,17 @@ function judgeCheck(pr, sameChange = () => false, relatedBlock = true, nonText =
   }
   if (checked.some((sha) => head.startsWith(sha))) return { ok: true, reason: `head ${short} has a check receipt` };
   const last = checked.length ? checked[checked.length - 1] : null;
+  const older = waiver ? null : olderWaiver(pr.comments, head, sameChange, 'No-check');
+  if (older && older.ok) waiver = older.why;
   if (waiver && /^text-only\b/i.test(waiver)) {
     const bad = last ? nonText(last, head) : null;
     if (bad && !bad.length) return { ok: true, reason: `text-only waiver for head ${short}: only .md files changed after the checked ${last.slice(0, 9)}` };
     const what = !last ? 'no full receipt covers an earlier commit of this PR' : bad ? `files other than .md changed after the checked ${last.slice(0, 9)}: ${bad.slice(0, 5).join(', ')}` : `git could not compare ${last.slice(0, 9)} with the head`;
     return { ok: false, reason: `the text-only waiver for head ${short} does not hold: ${what}. Run the full combined check on the head: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ...` };
   }
-  if (waiver) return { ok: true, reason: `check waiver for head ${short}: ${waiver}` };
+  if (waiver) return { ok: true, reason: older ? older.reason : `check waiver for head ${short}: ${waiver}` };
   if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
-  const how = `${fewer ? 'A receipt on this PR ran fewer related test files than the related-tests guard names (its WARN line) and does not count: run them too. ' : ''}`
+  const how = `${older ? older.reason : ''}${fewer ? 'A receipt on this PR ran fewer related test files than the related-tests guard names (its WARN line) and does not count: run them too. ' : ''}`
     + `Run the full combined check (not --delta) on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
     + `or, for a PR that needs no check, post the comment "No-check (head ${short}): <reason>".`;
   return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
@@ -169,6 +195,8 @@ function judgeReviewers(pr, names, sameChange = () => false) {
     if (who) latest.set(who[0], { sha: v.sha, verdict: /\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) ? 'changes' : v.verdict });
   }
   if (waiver) return { ok: true, reason: `waiver or ruling for head ${short}: ${waiver}` };
+  const older = olderWaiver(pr.comments, head, sameChange);
+  if (older && older.ok) return older;
   const how = `or, when the orchestrator ruled its open points below the blocking bar (orchestrate.md, "One fix round"), post the comment "Ruling (head ${short}): <reason>".`;
   for (const [n, v] of latest) {
     const at = v.sha.slice(0, 9);
@@ -223,9 +251,11 @@ function judge(pr, sameChange = () => false) {
   if (onHead.some((v) => v.verdict === 'changes')) return { ok: false, reason: `a review verdict REQUEST CHANGES names the head ${short}: fix it and get a delta review of the new head` };
   if (onHead.length) return { ok: true, reason: `head ${short} has an approving verdict` };
   if (waiver) return { ok: true, reason: `waiver for head ${short}: ${waiver}` };
+  const older = olderWaiver(pr.comments, head, sameChange);
+  if (older && older.ok) return older;
   const last = verdicts.length ? verdicts[verdicts.length - 1].sha : null;
   const lastShort = last ? last.slice(0, 9) : 'none';
-  const how = `Get a delta review of ${last ? `${lastShort}..${short}` : short} and post its verdict as a PR comment `
+  const how = `${older ? older.reason : ''}Get a delta review of ${last ? `${lastShort}..${short}` : short} and post its verdict as a PR comment `
     + `("Review: <model>, reviewed head ${short}. Verdict: APPROVE."), or, for a PR that needs no review, post the comment `
     + `"No-review (head ${short}): <reason>". Then merge again.`;
   if (!last) return { ok: false, reason: `no review verdict comment names a commit of this PR (head ${short}). ${how}` };
@@ -241,7 +271,8 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
   const git = (args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
   try {
     git(['merge-base', '--is-ancestor', reviewed, head]);
-    const id = (sha) => git(['patch-id', '--stable'], git(['diff', '-U0', '--no-color', `${baseRef}...${sha}`])).split(/\s+/)[0] || 'empty';
+    // --verbatim: without it a change of spaces alone is no change.
+    const id = (sha) => git(['patch-id', '--verbatim'], git(['diff', '-U0', '--no-color', `${baseRef}...${sha}`])).split(/\s+/)[0] || 'empty';
     return id(reviewed) === id(head);
   } catch {
     return false;

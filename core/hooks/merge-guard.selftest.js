@@ -64,6 +64,31 @@ assert.match(judgeCheck(pr('No-check (head 164e17809): text-only'), () => false,
 assert.strictEqual(judgeCheck(textOnly()).ok, false, 'the default nonText cannot tell, so no pass');
 assert.strictEqual(judge(pr('No-check (head 164e17809): docs only')).ok, false);
 
+// A waiver of an older commit holds for a head that only merges the base on top of it (the Master, 2026-12-23).
+const on = (sha) => (from, head) => from === sha && head === HEAD;
+const WAIVED = '52c5f1470';
+const NO_REVIEW = `No-review (head ${WAIVED}): self (no critical area)`;
+const NO_CHECK = `No-check (head ${WAIVED}): docs only`;
+const NO = 'Review: Opus, reviewed head 1111111. Verdict: REQUEST CHANGES.';
+for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, NO_CHECK, 'No-check']]) {
+  assert.match(ask(pr(text), on(WAIVED)).reason, new RegExp(`only merges of the base on top of 52c5f1470, which has the comment ${word}: `));
+  assert.strictEqual(ask(pr(text), on(WAIVED)).ok, true);
+  const own = ask(pr(text), () => false);
+  assert.strictEqual(own.ok, false, 'a head with changes of its own');
+  assert.match(own.reason, new RegExp(`the ${word} of 52c5f1470 does not count for the head 164e17809: .*${word} \\(head 164e17809\\): <reason>`));
+  assert.strictEqual(ask(pr(NO, text), on(WAIVED)).ok, true, 'a request for changes before the waiver was answered by it');
+  const ended = ask(pr(text, NO), on(WAIVED));
+  assert.strictEqual(ended.ok, false, 'a request for changes after it, on any commit, ends it');
+  assert.match(ended.reason, /REQUEST CHANGES came after it/);
+  assert.strictEqual(ask(pr(text, 'Review: Opus. Verdict: REQUEST CHANGES, the lock is missing.'), on(WAIVED)).ok, false, 'also one that names no commit');
+  assert.strictEqual(ask(pr(text, NO, text), on(WAIVED)).ok, true, 'a new waiver after it counts again');
+  assert.strictEqual(ask(pr(`${NO}\n${text}`), on(WAIVED)).ok, false, 'a request for changes that holds the line is no waiver');
+}
+assert.strictEqual(judge(pr(NO_CHECK), () => true).ok, false, 'one waiver does not stand for the other');
+assert.strictEqual(judgeCheck(pr(NO_REVIEW), () => true).ok, false);
+assert.strictEqual(judgeCheck(pr(receipt('1111111'), `No-check (head ${WAIVED}): text-only`), on(WAIVED), true, () => ['src/a.ts']).ok, false, 'an older text-only waiver is asked the same question');
+assert.strictEqual(judgeCheck(pr(receipt('1111111'), `No-check (head ${WAIVED}): text-only`), on(WAIVED), true, () => []).ok, true);
+
 // Head covered by an approving verdict.
 assert.strictEqual(judge(pr('Review: Terra, delta review of head 164e17809 (`9c7aaa8ae..164e17809`). Verdict: APPROVE.')).ok, true);
 // Verdicts only on an older head and the head has changes of its own (the S21 case).
@@ -116,6 +141,9 @@ assert.strictEqual(judgeReviewers(pr('Review: Opussum, reviewed head 52c5f1470. 
 assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 164e17809): round 2, the open point is below the blocking bar; Opus approved the head'), WHO).ok, true);
 assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 52c5f1470): round 2'), WHO).ok, false, 'a ruling for another commit');
 assert.strictEqual(judgeReviewers(pr(terraNo, 'No-review (head 164e17809): docs only'), WHO).ok, true);
+assert.strictEqual(judgeReviewers(pr(terraNo, NO_REVIEW), WHO, on(WAIVED)).ok, true, 'the waiver of an older commit counts here too');
+assert.strictEqual(judgeReviewers(pr(NO_REVIEW, terraNo), WHO, on(WAIVED)).ok, false);
+assert.strictEqual(judgeReviewers(pr(terraNo, 'Ruling (head 52c5f1470): round 2'), WHO, on(WAIVED)).ok, false, 'a ruling names the head');
 assert.strictEqual(judge(pr('Ruling (head 164e17809): round 2')).ok, false, 'a ruling does not replace the approving verdict of the first question');
 
 // PR body lines (learn B805-1): a Review path line always, a Reuse line when the diff adds a file that is not .md.
@@ -217,6 +245,29 @@ try {
   const merged = git('rev-parse', 'HEAD');
   assert.strictEqual(sameOwnChange(repo, 'base', reviewed, merged), true, 'a clean merge of the base adds nothing');
   assert.deepStrictEqual(addedFiles(repo, 'base', merged), [], 'a changed file is not an added file');
+  // The waiver of an older commit, asked with the real comparison: a clean merge keeps it, one changed byte ends it.
+  const waived = (from, head) => ['No-review', 'No-check'].map((word, i) => [judge, judgeCheck][i]({ headRefOid: head, comments: [{ body: `${word} (head ${from}): why` }] }, (a, b) => sameOwnChange(repo, 'base', a, b)).ok);
+  assert.deepStrictEqual(waived(reviewed, merged), [true, true]);
+  assert.deepStrictEqual(waived(reviewed.slice(0, 9), merged), [true, true], 'a short commit id');
+  assert.deepStrictEqual(waived(git('rev-parse', 'base'), merged), [false, false], 'a commit of the base is not one of this PR');
+  assert.deepStrictEqual(waived('deadbeef00', merged), [false, false], 'an unknown commit');
+  write('a.txt', 'one\nTWO \nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'one space');
+  assert.deepStrictEqual(waived(merged, git('rev-parse', 'HEAD')), [false, false], 'one space is a change');
+  // A commit that is on a branch beside this PR, and a conflict solved by hand.
+  git('checkout', '-q', '-b', 'beside', reviewed);
+  git('commit', '-q', '--allow-empty', '-m', 'beside');
+  assert.deepStrictEqual(waived(git('rev-parse', 'HEAD'), merged), [false, false], 'a commit of another branch');
+  git('checkout', '-q', '-b', 'base-b', 'base');
+  write('a.txt', 'one\ntwo!\nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'the same line');
+  git('checkout', '-q', '-b', 'pr-b', merged);
+  assert.throws(() => git('merge', '-q', '--no-edit', 'base-b'), 'a conflict');
+  write('a.txt', 'one\nTWO!\nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'solved by hand');
+  assert.strictEqual(sameOwnChange(repo, 'base-b', merged, git('rev-parse', 'HEAD')), false, 'a conflict solved by hand');
+  git('checkout', '-q', 'pr'); write('a.txt', 'one\nTWO\nthree\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'the space away');
   write('a.txt', 'one\nTWO\nthree\nfour\n');
   git('add', '-A'); git('commit', '-q', '-m', 'late fix');
   const late = git('rev-parse', 'HEAD');
