@@ -165,7 +165,7 @@ function stagingAt(wt, repo, ref, shared) {
     if (made.status !== 0 || !ours(wt, repo)) return `the staging folder could not be made (exit ${made.status}): ${cut(`${made.stdout}${made.stderr}`.trim().split('\n').pop() ?? '', 150)}`;
   }
   if (!ours(wt, repo)) return `${wt} is not the staging worktree of this command; nothing in it was changed`;
-  // Locked: clean-worktrees and the app leave a locked worktree alone.
+  // Locked: Slipway removes finished worktrees and leaves a locked one alone.
   try { git(repo, 'worktree', 'lock', '--reason', 'slipway why runs clean staging here', wt); } catch { /* locked already */ }
   // gate.sh moves its worktree with `checkout --detach` and a reset. -f does both at once: it discards every change to a tracked
   // file. A new file a test left stays, so a folder that holds one is not clean and is not used.
