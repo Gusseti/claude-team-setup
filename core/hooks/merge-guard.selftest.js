@@ -113,6 +113,14 @@ assert.strictEqual(pressed([APPROVE], button('APPROVED', '2026-12-01T10:00:05Z')
 assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z'), button('COMMENTED', '2026-12-01T10:00:06Z')).ok, false, 'a later comment does not take it back');
 
 assert.strictEqual(pressed(['a comment', 'Review: Opus, reviewed head 164e17809. My earlier APPROVED is withdrawn. Verdict: REQUEST CHANGES.'], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, 'a later comment that asks for changes is no APPROVE');
+// The word after "Verdict:" counts, not the first one in the text.
+const WITHDRAWN = 'Review: Sonnet, reviewed head 164e17809. My earlier APPROVED is withdrawn. Verdict: REQUEST CHANGES.';
+const REPAIRED = 'Review: Opus, reviewed head 164e17809. The findings of the earlier REQUEST CHANGES are fixed. Verdict: APPROVE.';
+assert.deepStrictEqual(parseVerdict(WITHDRAWN), v('changes', '164e17809'));
+assert.deepStrictEqual(parseVerdict(REPAIRED), v('approve', '164e17809'));
+assert.deepStrictEqual(parseVerdict('Review of 164e17809. Verdict: APPROVE. Later the same day, verdict: REQUEST CHANGES.'), v('changes', '164e17809'));
+assert.strictEqual(judge(pr(WITHDRAWN)).ok, false);
+assert.strictEqual(pressed(['a comment', REPAIRED], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, true, 'an APPROVE that names the old request answers the button');
 
 // A waiver never replaces a review of the same commit that asked for changes: refused on that commit, so also after a merge of the base.
 const NO_SAME = `Review: Opus, reviewed head ${WAIVED}. Verdict: REQUEST CHANGES.`;

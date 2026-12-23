@@ -93,6 +93,11 @@ async function guardedRepos(cwd) {
 }
 const SHA = '[0-9a-f]{7,40}';
 const VERDICT = /\b(APPROVED?|REQUEST(?:S|ED)?\s+CHANGES)\b/;
+/** The answer that stands right after the word "verdict", which counts before any other word of the comment. Two that differ ask for changes. */
+const labelled = (body) => {
+  const said = [...String(body || '').slice(0, 800).matchAll(/\b(?:[Vv]erdict|VERDICT)\W{1,8}(APPROVE|REQUEST(?:S|ED)?\s+CHANGES\b)/g)].map((m) => m[1] !== 'APPROVE');
+  return said.length ? (said.includes(true) ? 'changes' : 'approve') : null;
+};
 const first = (re, text) => (re.exec(text) || [])[1] || null;
 
 /** { verdict: 'approve' | 'changes', sha } for a review verdict comment, else null. */
@@ -107,7 +112,7 @@ function parseVerdict(body) {
     || first(new RegExp(`\\breview\\s+of\\W{0,3}(${SHA})\\b(?!\\.\\.)`, 'i'), text)
     || (ranges.length ? ranges[ranges.length - 1][2] : null);
   if (!sha) return null;
-  return { verdict: /^REQUEST/i.test(m[1]) ? 'changes' : 'approve', sha: sha.toLowerCase() };
+  return { verdict: labelled(text) || (/^REQUEST/i.test(m[1]) ? 'changes' : 'approve'), sha: sha.toLowerCase() };
 }
 
 /** The reason of a waiver comment (`No-review`, or `No-check` for the check receipt) for this head, else null. */
@@ -246,7 +251,7 @@ function buttonStops(pr, head, sameChange) {
   if (!asked) return false;
   const yes = [
     ...reviews.filter((r) => r.state === 'APPROVED').map((r) => ({ at: r.submittedAt, sha: String((r.commit || {}).oid || '').toLowerCase() })),
-    ...(pr.comments || []).filter((c) => !asksChanges(c.body)).map((c) => ({ at: c.createdAt, ...parseVerdict(c.body) })).filter((c) => c.verdict === 'approve'),
+    ...(pr.comments || []).filter((c) => !asksChanges(c.body) || labelled(c.body) === 'approve').map((c) => ({ at: c.createdAt, ...parseVerdict(c.body) })).filter((c) => c.verdict === 'approve'),
   ];
   return !yes.some((y) => y.sha && y.at > asked && (head.startsWith(y.sha) || sameChange(y.sha, head)));
 }

@@ -305,8 +305,8 @@ fi
 show_faults() { echo "== ${cmds[$1]}"; node "$checks" faults "$(native "$run/$1.out")"; }
 # Related tests (see the head of this file). The lists stay in the state folder of this head, so a second call on it keeps their passes.
 if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
-  wl="$run/lists"; [ "$resume" = 0 ] || wl="$st/lists"
-  wdir="${TEAM_RELATED_RUN_DIR:-.}"; rm -f "$wl"/*.txt; mkdir -p "$wl"
+  # Built in the folder of this call and moved at the end: another check on this head may have the same lists in the queue.
+  wl="$run/lists"; wdir="${TEAM_RELATED_RUN_DIR:-.}"; mkdir -p "$wl"
   if ! bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$1\"" _ "$(native "$wl")" > "$run/related.out" 2>&1 || [ ! -f "$wl/rdb.txt" ] || [ ! -f "$wl/plain.txt" ]; then
     tail -5 "$run/related.out" >&2; echo "check-receipt: refused: could not list the related tests ($TEAM_RELATED_TESTS_CMD --list --split <folder>, its last lines are above)" >&2; exit 2
   fi
@@ -320,6 +320,7 @@ if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
   fi
   while IFS= read -r wf; do
     for wc in "${cmds[@]}"; do
+      jest_run "$wc" || continue
       [[ ! " $wc " =~ [\ \"\'/]"$wf"[\ \"\'] ]] || continue 2
       wl2="$(list_file "$wc")" && tr -d '\r' < "$wl2" | sed 's/^\.\///' | grep -qxF -- "$wf" && continue 2
     done
@@ -347,6 +348,7 @@ if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
     tr -d '\r' < "$wf" | sed 's/^\.\///' | grep . > "$run/listed.txt" || continue
     grep -vxFf "$run/listed.txt" "$wl/$wk.txt" > "$run/left.txt"; mv "$run/left.txt" "$wl/$wk.txt"
   done
+  if [ "$resume" != 0 ]; then mkdir -p "$st/lists" && mv -f "$wl/rdb.txt" "$wl/plain.txt" "$st/lists/" || exit 2; wl="$st/lists"; fi
   [ ! -s "$wl/plain.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --files-from \"$wl/plain.txt\"")
   [ ! -s "$wl/rdb.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --rdb --files-from \"$wl/rdb.txt\"")
 fi
@@ -464,11 +466,11 @@ for i in "${order[@]}"; do
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -vE '^[[:space:]]*$|^(queue|slipway|testdeck): ' | tail -1)"
   if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped-other ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, another command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   if [ "$rc" = 0 ] && jest_run "$c" && no_totals "$run/$i.out"; then res="FAIL (no jest totals, learn R169)"; failed=1; fi
-  lines="$lines- $res: \`${label[$i]:-$c}\`${note[$i]:-}: ${sum:0:160}"$'\n'
+  lines="$lines- $res: \`${label[$i]:-$c}\`${note[$i]:-}: ${sum:0:400}"$'\n'
   # The state is keyed by the text the caller gave: the two shards of a split command share one key.
   kh="$(skey "${label[$i]:-$c}")"
   if [ "$res" = PASS ]; then
-    stext[$kh]="${label[$i]:-$c}"; ssum[$kh]="${ssum[$kh]:+${ssum[$kh]} + }${sum:0:160}"
+    stext[$kh]="${label[$i]:-$c}"; ssum[$kh]="${ssum[$kh]:+${ssum[$kh]} + }${sum:0:400}"
     ran_of "$clean" | tee -a "$run/ran.all" >> "$run/$kh.ran"
   else sbad[$kh]=1; fi
 done

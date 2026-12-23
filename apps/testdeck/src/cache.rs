@@ -106,9 +106,12 @@ fn claimed(s: &Shared, c: &Cache, key: &str) -> bool {
 /// Nor a run in which no test passed or failed (all skipped): on the `--rdb` path rdb-lock's jest guard turns that
 /// exit 0 into 3 only after the nested jt.sh has stored it.
 fn storable(code: i32, summary: &str) -> bool {
+    // Only the counts: the names of files after " total" can hold any word.
     let nothing_ran = summary
         .lines()
-        .any(|l| l.starts_with("Tests:") && l.contains(" 0 passed") && !l.contains("failed"));
+        .filter(|l| l.starts_with("Tests:"))
+        .map(|l| l.split(" total").next().unwrap_or(l))
+        .any(|l| l.contains(" 0 passed") && !l.contains("failed"));
     !nothing_ran
         && (code == 0
             || ![
@@ -282,6 +285,18 @@ pub async fn failed_first(State(s): State<Shared>, Json(b): Json<FirstBody>) -> 
 mod tests {
     use super::*;
     use crate::state::{AppState, Deps};
+
+    #[test]
+    fn a_run_in_which_every_test_was_skipped_is_not_stored() {
+        let skipped = "Tests:       3 skipped, 0 passed, 3 total";
+        assert!(!storable(0, skipped));
+        assert!(!storable(
+            0,
+            &format!("{skipped} (all skipped in auth/last-failed-stamp.test.ts)")
+        ));
+        assert!(storable(0, "Tests:       3 skipped, 2 passed, 5 total"));
+        assert!(storable(1, "Tests:       1 failed, 0 passed, 1 total"));
+    }
 
     #[tokio::test]
     async fn cache_answers_are_counted_and_a_hit_goes_on_the_ribbon() {

@@ -85,6 +85,8 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   r = check(wide, '--fresh', '5', switched);
   assert.deepStrictEqual([r.rc, r.ran], [0, [...all4, 'rdb: db/wide-race.test.ts'].sort()], r.out);
   assert.doesNotMatch(r.out, /leaves them out/, 'a file typed with its switch is run, so it is not named');
+  r = check(wide, '--fresh', '5', 'echo db/wide-race.test.ts');
+  assert.match(r.out, /leaves them out without a switch: db\/wide-race\.test\.ts$/m, 'a command that only names the file does not run it');
   r = check({ ...wide, WIDE: '1' }, '--fresh', '5');
   assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts', 'plain: meta/', 'rdb: db/x.test.ts db/wide-race.test.ts own.test.ts']], 'the switch in the environment of the check');
   r = check({ ...wide, F_JEST_FAILS: '1' }, '--fresh', '5');
@@ -95,7 +97,7 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   r = check({}, '5');
   assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: meta/', 'rdb: new.test.ts']], r.out);
   git('checkout', '-q', '-b', 'wide', 'staging'); write('repo/tests/db/wide-race.test.ts', '2\n'); git('add', '-A'); git('commit', '-q', '-m', 'wide');
-  for (const args of [['5'], ['5', `cd tests && bash ${fwd('gate/jt.sh')} --rdb db/`]]) {
+  for (const args of [['5'], ['5', `cd tests && bash ${fwd('gate/jt.sh')} --rdb db/`], ['5', 'echo db/wide-race.test.ts']]) {
     r = check(wide, ...args);
     assert.strictEqual(r.rc, 2, r.out); assert.match(r.out, /refused: this PR adds or changes db\/wide-race\.test\.ts, which the jest config leaves out without a switch/); assert.deepStrictEqual(r.ran, []);
   }
