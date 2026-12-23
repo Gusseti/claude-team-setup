@@ -129,7 +129,7 @@ fi
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): 2 slots shared with heavy.sh; gate.sh takes all of them.
 # Take the slot BEFORE the rdb lane lock (same order as gate.sh, so they cannot deadlock).
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
-# Slipway phase 2 (docs/PLAN.md, "jt.sh token savers"): only while the broker answers. With TESTDECK_DISABLE=1, a
+# Slipway phase 2 (docs/PLAN.md, "jt.sh token savers"): only while the broker answers. With a
 # down broker or no testdeck-client.sh, jt.sh runs exactly as before. Inside a gate: no cache, no failed-first,
 # no requeue. The tag lines ("jt: ...") only follow the summary.
 JT_NESTED="${GATE_EXCL_HELD:-}${JT_SLOT_HELD:-}"
@@ -161,7 +161,7 @@ _jt_hit() {
 }
 # 1. Result cache and dedupe, before the slot: a hit or a joined identical run needs no slot. A miss makes this
 # run the key's owner; the run that executes jest (this one, or the nested one on the --rdb path) stores it.
-if [ -z "$JT_NESTED${TESTDECK_DISABLE:-}" ] && declare -F td_cache_key >/dev/null; then
+if [ -z "$JT_NESTED" ] && declare -F td_cache_key >/dev/null; then
   # The key holds the content of a --files-from list, not only its path.
   case " $* " in *" --full "*) ;; *) JT_CACHE_KEY=$(td_cache_key "$@" ${JT_LIST:+"list:$(sha1sum < "$JT_LIST")"}) || JT_CACHE_KEY="";; esac
 fi
@@ -242,11 +242,11 @@ if [ -z "$JT_NESTED" ]; then
         *) TD_SUITES=""; break ;; esac
     done <<< "$JT_PATTERNS"
   fi
-  TD_MAX_WORKERS=""
-  case " $* " in
-    *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
-    *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
-  esac
+  TD_MAX_WORKERS=""; _jt_skip=""
+  for _a in "$@"; do
+    [ -z "$_jt_skip" ] || { TD_MAX_WORKERS="$_a"; _jt_skip=""; continue; }
+    case "$_a" in --maxWorkers|-w) _jt_skip=1 ;; --maxWorkers=*|-w=*) TD_MAX_WORKERS="${_a#*=}" ;; --runInBand|-i) TD_MAX_WORKERS=1 ;; esac
+  done
   # Without a number of the caller the run is elastic: testdeck-runner.js asks Slipway all the time how many workers it may
   # use, so it grows when cores come free and gives some back when another job needs them (owner 2026-12-19).
   TD_ELASTIC=""; [ -z "$TD_MAX_WORKERS" ] && TD_ELASTIC=1
@@ -309,7 +309,16 @@ case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
   fi ;;
 esac
 _jt_wcaller=""
-case " $* " in *" --maxWorkers"*|*" -w "*|*" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *)
+case " $* " in *" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *" --maxWorkers"*|*" -w "*|*" -w="*) _jt_wcaller=1
+ # Slipway decides the workers (owner 2026-12-23): a number of the caller only lowers what it grants.
+ if [ -n "${TD_TICKET:-}" ] && [ -n "${TD_WORKERS:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
+  _jt_args=(); _jt_skip=""
+  for _a in "$@"; do
+    if [ -n "$_jt_skip" ]; then _jt_skip=""; continue; fi
+    case "$_a" in --maxWorkers|-w) _jt_skip=1 ;; --maxWorkers=*|-w=*) ;; *) _jt_args+=("$_a") ;; esac
+  done
+  set -- --maxWorkers="$TD_WORKERS" "${_jt_args[@]}"
+ fi ;; *)
  if [ -n "${TD_TICKET:-}" ] && [ -n "${TD_WORKERS:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
   # Owner 2026-11-30: a broker grant is the worker count, unchanged. The broker caps a job and sizes it by free cores
   # and RAM; the cap and the RAM cut below hold only without it, and inside the gate.

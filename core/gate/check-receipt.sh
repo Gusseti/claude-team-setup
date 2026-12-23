@@ -285,7 +285,6 @@ list_file() {
 }
 # rdb_quiet: 0 when the broker answers and reports a quiet machine (see "Split when quiet" above).
 rdb_quiet() {
-  [ -z "${TESTDECK_DISABLE:-}" ] || return 1
   curl -s --connect-timeout 1 --max-time 3 "http://127.0.0.1:${TESTDECK_PORT:-47123}/status" 2>/dev/null | node -e '
     let s = ""; process.stdin.on("data", d => s += d).on("end", () => { try { const j = JSON.parse(s);
       const q = !(j.running || []).length && !(j.queue || []).length && !j.gates_held && !j.paused && !j.user_mode &&
@@ -399,9 +398,9 @@ cheap=(); rdb=(); declare -A phase=()
 if [ "$quick_n" -gt 0 ]; then
   fast=(); for ((i = 0; i < quick_n; i++)); do [ -n "${kept[$i]:-}" ] || { fast+=("$i"); phase[$i]=quick; }; done
   # They take minutes, so they go in front in the machine-wide queue (measured 2026-12-22: 13 minutes of waiting for 2.5 of work).
-  was="$all"; all=1; tp="${TD_PRIORITY:-}"; export TD_PRIORITY="${tp:-9}"
+  was="$all"; all=1; export TD_FIRST=1
   [ "${#fast[@]}" = 0 ] || lanes "${fast[@]}"
-  all="$was"; if [ -n "$tp" ]; then TD_PRIORITY="$tp"; else unset TD_PRIORITY; fi; [ -d "$run" ] || exit 130
+  all="$was"; unset TD_FIRST; [ -d "$run" ] || exit 130
   bad=(); for i in "${fast[@]}"; do
     [ "$(cat "$run/$i.rc" 2>/dev/null)" = 0 ] || { bad+=("$i"); continue; }
     case "${cmds[$i]}" in *jt.sh*) no_totals "$run/$i.out" && bad+=("$i") ;; esac

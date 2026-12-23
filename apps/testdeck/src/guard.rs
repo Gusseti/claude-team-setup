@@ -288,7 +288,7 @@ mod tests {
                         requester: "test".into(),
                         team: String::new(),
                         priority: 0,
-                        own_priority: false,
+                        first: false,
                         log_glob: None,
                         shell_pid: None,
                         win_pid: Some(pid),
