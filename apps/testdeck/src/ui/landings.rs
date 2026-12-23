@@ -13,7 +13,7 @@ const WIDE: f32 = 680.0;
 const BAR: f32 = 7.0;
 const BETWEEN: f32 = 3.0;
 /// The time at the right edge of a wide row.
-const TIME: f32 = 80.0;
+const TIME: f32 = 104.0;
 /// The space over and under the words of a row.
 const OVER: f32 = 6.0;
 

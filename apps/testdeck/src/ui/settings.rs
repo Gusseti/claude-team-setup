@@ -192,7 +192,7 @@ fn time(ui: &mut Ui, name: &str, typed: &mut String, saved: &mut String) {
         .char_limit(5)
         .font(Weight::Semi.font(13.0))
         .margin(egui::Margin::symmetric(10, 5))
-        .desired_width(50.0)
+        .desired_width(62.0)
         .hint_text("HH:MM")
         .text_color(color);
     if ui.add(edit).on_hover_text(name).changed() && valid_time(typed) {
