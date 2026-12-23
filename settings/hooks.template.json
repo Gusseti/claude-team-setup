@@ -31,6 +31,12 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/run-checks.js", "role-guard.js", "team-start.js"] }
         ]
+      },
+      {
+        "matcher": "mcp__t3-code__t3_thread_send",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/run-checks.js", "team-start.js"] }
+        ]
       }
     ],
     "PostToolUse": [

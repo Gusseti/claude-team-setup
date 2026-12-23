@@ -191,6 +191,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     lanes::spawn_poller(shared.clone());
     let s = shared.clone();
     std::thread::spawn(move || staging::watch(&s));
+    changes::load(&shared);
     let s = shared.clone();
     std::thread::spawn(move || changes::watch(&s));
     let broker_error = Arc::new(Mutex::new(None));

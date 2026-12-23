@@ -28,8 +28,9 @@ good, 2 wrong use, 5 the app does not answer.
   - `land.sh` also tells the app where it is (`POST /landing/step`, `steps.rs`), for the Jobs page only: it gives no turn,
     and an app that does not know it changes nothing in the landing.
   - What comes before a landing the app reads itself while the Jobs page is open (`changes.rs`). `check-receipt.sh --quick`
-    after a pass and the hook `team-start.js` at the launch of a batch thread tell it the rest (`POST /change`), also for
-    show only.
+    after a pass and the hook `team-start.js` at the launch of a batch thread and at its report `Report B<n>: done` tell it
+    the rest (`POST /change`), also for show only. What a finished team leaves behind and nobody touches again is not shown;
+    `done-teams.json` in the data folder keeps that over a restart.
   - When only the integration branch moved on, it merges that in, pushes, runs the quick checks and goes on. A conflict, a red, a
     missing review or a missing PR line stops it with one line; the last two before the full check.
   - Without the app nothing lands. Tests still run.

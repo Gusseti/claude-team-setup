@@ -1,7 +1,7 @@
 //! The changes on the way, from the work folder to live, for the Jobs page only. A landing says itself where it is
 //! (`steps.rs`). What comes before it is read here: git and the files of each worktree say Start and Build, its jobs say
-//! Test, and `POST /change` tells of a passed quick check (Review) and of a team that starts. Nothing here decides
-//! anything, so a wrong guess costs nothing.
+//! Test, and `POST /change` tells of a passed quick check (Review) and of a team that starts or is done. Nothing here
+//! decides anything, so a wrong guess costs nothing.
 use crate::naming::batch_name;
 use crate::scheduler::Secs;
 use crate::state::{Core, Outcome, Shared};
@@ -12,14 +12,15 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// A worktree in which nothing happened for so long is not shown: a finished team can leave one whose work landed from
-/// another branch, and git cannot tell. It comes back with the next write, job or landing.
+/// A worktree in which nothing happened for so long is not shown, also when its team never said that it is done.
 const IDLE: f64 = 45.0 * 60.0;
 /// A worktree without a commit or a job for so long is not even looked at.
 const QUIET: f64 = 3.0 * 3600.0;
+/// The teams that are done, in Slipway's data folder: a restart does not bring their worktrees back.
+const DONE_FILE: &str = "done-teams.json";
 /// So long a team is shown as reading, unless its first change comes before.
 const READING: Secs = 3600.0;
 /// Between two looks at the worktrees, and how long after the page was drawn they go on.
@@ -62,6 +63,9 @@ pub struct Changes {
     landed: HashMap<String, f64>,
     /// A team that was started, and when.
     reading: Vec<(String, Secs)>,
+    /// When a team reported that it is done. It can leave worktrees whose work landed from another branch, and git cannot
+    /// tell: what did not move since then is over.
+    done: HashMap<String, f64>,
     viewed: Option<Secs>,
     looked: Option<Secs>,
 }
@@ -128,6 +132,11 @@ impl Changes {
                 let much = self.reading.len().saturating_sub(MOST);
                 self.reading.drain(..much);
             }
+            Said::Done if !b.team.is_empty() => {
+                self.reading.retain(|(team, _)| *team != b.team);
+                self.done.retain(|_, at| now_unix - *at < QUIET);
+                self.done.insert(b.team, now_unix);
+            }
             Said::Review if !b.folder.is_empty() => {
                 if self.reviews.len() >= MOST {
                     self.reviews.retain(|_, r| now_unix - r.at < QUIET);
@@ -157,8 +166,10 @@ impl Changes {
             t.made.max(before.unwrap_or(0.0)) - zero
         };
         let tree = |folder: &str| self.trees.iter().find(|t| t.folder == folder);
+        let over = |team: &str, last: f64| self.done.get(team).is_some_and(|at| last <= *at);
         let mut list: Vec<Change> = landings
             .iter()
+            .filter(|l| !(l.stop.as_ref()).is_some_and(|s| over(&l.team, s.at + zero)))
             .map(|l| Change {
                 pr: Some(l.pr),
                 title: l.title.clone(),
@@ -184,14 +195,16 @@ impl Changes {
                 Job::Nothing => 0.0,
             };
             let last = [t.made, t.edited, ran, review.map_or(0.0, |r| r.at)];
-            if now + zero - last.into_iter().fold(0.0, f64::max) > IDLE {
+            let last = last.into_iter().fold(0.0, f64::max);
+            let team = batch_name(&[&t.folder, &t.branch]).unwrap_or_else(|| t.folder.clone());
+            if now + zero - last > IDLE || over(&team, last) {
                 continue;
             }
             let (step, note) = stage(t, review, &job);
             list.push(Change {
                 pr: review.map(|r| r.pr),
                 title: review.map_or_else(|| t.folder.clone(), |r| r.title.clone()),
-                team: batch_name(&[&t.folder, &t.branch]).unwrap_or_else(|| t.folder.clone()),
+                team,
                 folder: t.folder.clone(),
                 since: since(t),
                 step,
@@ -288,6 +301,7 @@ fn kind(name: &str) -> String {
 enum Said {
     Reading,
     Review,
+    Done,
 }
 
 #[derive(Deserialize)]
@@ -311,9 +325,28 @@ pub async fn post(State(s): State<Shared>, Json(mut b): Json<Body>) -> Json<Valu
     }
     let now = s.now();
     let now_unix = s.to_unix(now);
-    s.lock().changes.report(b, now, now_unix);
+    let file = matches!(b.step, Said::Done).then(|| done_file(&s));
+    let mut c = s.lock();
+    c.changes.report(b, now, now_unix);
+    if let Some(file) = file {
+        let text = json!(c.changes.done).to_string();
+        if let Err(e) = std::fs::write(&file, text) {
+            eprintln!("slipway: {}: {e}", file.display());
+        }
+    }
+    drop(c);
     s.repaint();
     Json(json!({"status": "ok"}))
+}
+
+fn done_file(s: &Shared) -> PathBuf {
+    s.data_dir().join(DONE_FILE)
+}
+
+/// Which teams are done, from before the start.
+pub fn load(s: &Shared) {
+    let text = std::fs::read_to_string(done_file(s)).unwrap_or_default();
+    s.lock().changes.done = serde_json::from_str(&text).unwrap_or_default();
 }
 
 /// Looks at the worktrees while the Jobs page is on the screen.
@@ -578,6 +611,26 @@ mod tests {
             ]
         );
         assert!(list[0].landing() && !list[3].landing());
+    }
+
+    #[test]
+    fn a_team_that_is_done_leaves_nothing_until_something_moves_again() {
+        let mut c = with(vec![tree("b70-old", 5, 100.0), tree("b71-x", 1, 100.0)]);
+        say(&mut c, 110.0, json!({"step": "reading", "team": "B70"}));
+        let stopped = [landing(3, "b70-red", "stopped")];
+        let shown = |c: &Changes, job: Job| {
+            let list = c.list(&stopped, &|_| job.clone(), 200.0, ZERO);
+            list.into_iter().map(|x| x.folder).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&c, Job::Nothing), ["b70-red", "b70-old", "b71-x"]);
+        say(&mut c, 150.0, json!({"step": "done", "team": "B70"}));
+        assert!(c.reading(150.0).is_empty());
+        assert_eq!(shown(&c, Job::Nothing), ["b71-x"]);
+        assert_eq!(shown(&c, Job::Passed(ZERO + 140.0)), ["b71-x"]);
+        let runs = Job::Runs("Tests".into());
+        assert_eq!(shown(&c, runs), ["b70-old", "b71-x"], "a job runs in it");
+        c.trees[0].edited = ZERO + 160.0;
+        assert_eq!(shown(&c, Job::Nothing), ["b70-old", "b71-x"], "a new write");
     }
 
     #[test]
