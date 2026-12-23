@@ -26,7 +26,7 @@ echo "gh $*" >> "$LOG"
 case "$1 $2" in
   "pr view")
     [ ! -e "$DONE" ] || F_STATE=MERGED
-    [ "${*##*--json }" != baseRefName ] || F_BASE="${F_LAST_BASE:-staging}"   # the last look before the merge
+    case "$*" in *"--json baseRefName") F_BASE="${F_LAST_BASE:-staging}" ;; esac   # the last look before the merge
     at="${F_HEAD:-$(git -C "$ORIGIN" rev-parse "${F_BRANCH:-pr}")}"; git -C "$ORIGIN" update-ref refs/pull/5/head "$at"
     printf '{"number":5,"url":"https://github.com/o/r/pull/5","author":{"login":"o"},"reviews":[],"comments":[%s],"state":"%s","isDraft":%s,"baseRefName":"%s","headRefName":"%s","isCrossRepository":%s,"headRefOid":"%s","body":"%s","mergeCommit":{"oid":"%s"}}' \
       "$(paste -sd, "$COMMENTS")" "${F_STATE:-OPEN}" "${F_DRAFT:-false}" "${F_BASE:-staging}" "${F_BRANCH:-pr}" "${F_FORK:-false}" "$at" "${F_BODY:-Refs #7, #81\nReview path: S}" "$F_MERGE" ;;
