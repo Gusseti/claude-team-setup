@@ -250,7 +250,7 @@ pub fn with_keeper<R>(s: &AppState, f: impl FnOnce(&Keeper) -> R) -> Result<R, S
 pub fn stop(s: &AppState, why: &str) {
     eprintln!("testdeck: no more worktrees are removed: {why}");
     s.lock().removals.stopped = Some(why.to_string());
-    crate::notify::toast("Testdeck removes no more worktrees", why);
+    crate::notify::toast("Slipway removes no more worktrees", why);
 }
 
 pub struct Keeper<'a> {
