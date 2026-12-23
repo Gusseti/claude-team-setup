@@ -44,9 +44,9 @@ w() { cygpath -w "$1"; }
 same() { [ -r "$1" ] && [ -r "$2" ] && cmp -s <(tr -d ' \t\r' < "$1") <(tr -d ' \t\r' < "$2"); }
 
 if [ "$mode" = check ]; then
-  [ -e "$marker" ] || { echo "SHARED: $nm is not an own client (no marker); run own-prisma-client.sh"; exit 1; }
+  [ -e "$marker" ] || { echo "SHARED: $nm is not an own client (no marker); run slipway worktree --own-client"; exit 1; }
   if same "$nm/.prisma/client/schema.prisma" "$srv/prisma/schema.prisma"; then echo "current: own client of $name matches its schema"; exit 0; fi
-  echo "STALE: own client of $name does not match server/prisma/schema.prisma; rerun own-prisma-client.sh"; exit 1
+  echo "STALE: own client of $name does not match server/prisma/schema.prisma; run slipway worktree --own-client"; exit 1
 fi
 
 if [ ! -e "$marker" ]; then

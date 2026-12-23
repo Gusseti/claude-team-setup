@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// PreToolUse hook for Bash and PowerShell (learn S49-3, 2026-12-12): refuses a command that removes a worktree by hand.
+// PreToolUse hook for Bash and PowerShell (learn S49-3, 2026-12-12): refuses a command that removes a worktree by hand, and one of a
+// subagent that makes a worktree or a Prisma client (`slipway worktree` and the two scripts behind it): the lead does that.
 //
 // Why: a `node_modules` folder in a worktree is a junction to the shared install, so `git worktree remove` or a
 // recursive delete follows it and wipes the install of every thread. The written rule did not stop it. Nobody
@@ -23,6 +24,11 @@ const LEAD = /^\s*(?:[({]\s*|(?:then|do|else|sudo|time|command)\s+|[A-Za-z_][A-Z
 const GIT_REMOVE = /^(?:\S*[\\/])?git(?:\.exe)?\s+(?:(?:-[Cc]\s+)?\S+\s+)*?worktree\s+remove\b/i;
 const DELETE = /^(?:\S*[\\/])?(rm|rmdir|rd|del|erase|ri|remove-item)(?:\.exe)?(?=\s|$)/i;
 const RECURSIVE = /(^|\s)(-[a-qs-z]*r[a-z]*|--recursive|-recurse|\/s)(?=\s|$)/i;
+
+// A script counts after a shell (not `bash -n`, which only reads it) or `./`: a bare path is as often the argument of a reading command.
+const SCRIPT = /(?:(?:\S*[\\/"'])?(?:ba|z|da)?sh(?:\.exe)?["']?\s+(?:(?:-o\s+(?!noexec)\w+|--[\w-]+|-[a-mo-z]+)\s+)*\S*?|["']?\.[\\/]\S*?)(?:new-worktree|own-prisma-client|slipway-worktree)\.sh/;
+const COMMAND = /(?:(?:\S*[\\/"'])?(?:ba|z|da)?sh(?:\.exe)?["']?\s+)?["']?[^\s"'=]*?slipway(?:\.sh|\.ps1)?["']?\s+worktree/;
+const MAKES = new RegExp(`^(?:(?:\\w+=\\S*|timeout\\s+\\S+|nohup|env|time|command|exec|if|then|do|else|!)\\s+)*(?:${SCRIPT.source}|${COMMAND.source})(?=["'\\s]|$)(?!.*\\s(?:--check|--help|-h|remove|--remove)(?:\\s|$))`, 'i');
 
 /** The worktrees folder parts to look for, lower case with forward slashes and no trailing slash. */
 function worktreeParts(extra) {
@@ -59,11 +65,12 @@ async function setup(cwd) {
 /** The hook answer for a tool call, or null (also called by run-checks.js). */
 async function hook(input) {
   const cmd = input && input.tool_input && input.tool_input.command;
-  // The config is read only for a command that holds a removal word at all.
-  if (!cmd || !/worktree|\brm\b|rmdir|\brd\b|\bdel\b|erase|\bri\b|remove-item/i.test(cmd)) return null;
+  // The config is read only for a command that holds one of these words at all.
+  if (!cmd || !/worktree|own-prisma-client|\brm\b|rmdir|\brd\b|\bdel\b|erase|\bri\b|remove-item/i.test(cmd)) return null;
   const { mode, extra } = await setup(input.cwd);
   if (mode === 'off') return null;
-  const reason = judgeCommand(cmd, extra);
+  const reason = judgeCommand(cmd, extra) || (input.agent_id && require('./role-guard.js').segments(cmd).some((seg) => MAKES.test(seg))
+    ? 'a subagent makes no worktree and no Prisma client: the lead does. Work in the folder your brief names, and report `REGENERATE: needed` when tests need the new schema.' : '');
   if (!reason) return null;
   return mode === 'block'
     ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `worktree-guard: ${reason}` } }

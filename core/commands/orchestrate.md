@@ -23,7 +23,7 @@ A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent
 
 ## The way of a change
 
-1. **Start.** `git fetch`. Read each issue and its comments, and check on `origin/staging` that the problem is still there; if not, say so with the proof, close it and build nothing. Another open PR, or an assignee who is not you, means it is taken. An issue needs a goal and numbered results (`E1. <state> -> <outcome>`); write them into the body when the intent is clear, ask when it is not. Make the worktree: `bash ~/.claude/gate/new-worktree.sh <name> <branch>`.
+1. **Start.** `git fetch`. Read each issue and its comments, and check on `origin/staging` that the problem is still there; if not, say so with the proof, close it and build nothing. Another open PR, or an assignee who is not you, means it is taken. An issue needs a goal and numbered results (`E1. <state> -> <outcome>`); write them into the body when the intent is clear, ask when it is not. Make the worktree: `slipway worktree <name> <branch>`.
 2. **Build.** By `builder-rules.md`. One commit per issue. Push and open a draft PR as soon as the first commit stands. After each builder check that `HEAD` equals `origin/<branch>` and nothing is uncommitted.
 3. **Quick checks, before the review (owner).** The changed tests, then `bash ~/.claude/gate/check-receipt.sh --quick <PR>` in the worktree: diff guard, cheap guards, type checks and lint, one to two minutes. Fix everything it lists. Nothing bigger runs now, and you do not merge staging now.
 4. **Review.** Make the PR body final first. Look at `git diff --stat` and the hunks against the critical areas of `review.md`.
@@ -39,7 +39,7 @@ A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent
    - A test that an open flake issue names is run once more alone; both runs go in the PR.
    - A red that `origin/staging` has too, in files you do not touch: tell the Master, do not repair it twice. Wait for that fix, merge `origin/staging` by hand, push and land.
    - A migration or `.env` path is refused by the script: merge `origin/staging` by hand, run `check-receipt.sh --all <PR>` on the final head, follow the project's migration rules, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=merge -f sha=<checked head>` and close the issues. Never merge a real `.env` file, a secret or production data.
-7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Save nothing else. Send the report. Leave the worktrees: Slipway removes them.
+7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Save nothing else. Send the report.
 
 ## The PR
 
