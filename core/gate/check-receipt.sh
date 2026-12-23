@@ -90,6 +90,7 @@
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$gate/config.sh"
+gh() { timeout -k 10 120 gh "$@"; }   # a call that hangs would keep the turn of a landing for ever
 dry=""; delta=""; serial=""; fresh=""; all=""; quick=""
 while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) echo "check-receipt: refused: --with-related is gone: a full check runs the related tests by itself. Leave the option out." >&2; exit 2 ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; --quick) quick=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift

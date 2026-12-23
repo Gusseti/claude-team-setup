@@ -26,6 +26,7 @@
 # a release branch, the integration branch or a fork, nor a commit of yours that is not pushed yet.
 # One landing at a time: the Slipway app gives the turn (POST /landing). The full check and the wait for the deploy are
 # outside it. No app, no landing.
+# A start after a red full check of the same head takes that branch in only at the end, so what passed on this head is kept.
 # After every stop the worktree is as it was, except for such a merge that was already pushed; the last line then says so.
 # Deploy wait, machine keys (none set: no wait, the summary says so):
 #   TEAM_VERSION_URL     an address that answers with the deployed commit; it must hold the merge or a later commit.
@@ -40,8 +41,12 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/config.sh"
 . "$here/testdeck-client.sh"
+# A connection that hangs would keep the turn for ever: git gives up after a minute without data and never asks for a password,
+# and every call of gh and of the guard has two minutes.
+export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60
+gh() { timeout -k 10 120 gh "$@"; }
 taken=""   # said in the last line once the integration branch was merged in and pushed
-stop() { echo "LAND: STOPPED at $1: $2${taken:+ ($taken)}"; exit "${3:-1}"; }
+stop() { echo "LAND: STOPPED at $1: ${2//$'\n'/ }${taken:+ ($taken)}"; exit "${3:-1}"; }
 pr=""; closes=(); note=""; wait_deploy=1; dry=0; full=0; cmds=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,7 +57,9 @@ while [ $# -gt 0 ]; do
     --no-wait) wait_deploy=0 ;;
     --dry-run) dry=1 ;;
     --) shift; cmds=("$@"); break ;;
-    [0-9]*) case "$1" in *[!0-9]*) stop arguments "'$1' is not a PR number" 2 ;; esac; pr="$1" ;;
+    [0-9]*) case "$1" in *[!0-9]*) stop arguments "'$1' is not a PR number" 2 ;; esac
+      [ -z "$pr" ] || stop arguments "two PR numbers, $pr and $1: give one, and --close once for every issue" 2
+      pr="$1" ;;
     *) stop arguments "unknown argument '$1' (check commands go after --)" 2 ;;
   esac
   shift
@@ -117,9 +124,10 @@ clean_worktree
 # ask_guard: sets verdict; only a missing receipt and a stale head may be open after it.
 guard_says() { printf '%s\n' "$verdict" | grep -E -- "$1" | head -1; }
 ask_guard() {
-  local other
-  verdict="$(node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1)" && return
-  other="$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | grep -vE '^REFUSE #[0-9]+ (check|stale): ' | head -2)"
+  local other rc
+  verdict="$(timeout -k 10 120 node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1)" && return
+  rc=$?; [ $rc != 124 ] && [ $rc != 137 ] || stop "merge guard" "it did not answer in two minutes: start this again"
+  other="$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | grep -vE '^REFUSE #[0-9]+ (check|stale): ')"
   [ -n "$other" ] || [ -n "$(guard_says '^REFUSE')" ] || other="it ended without an answer: $(printf '%s\n' "$verdict" | tail -1)"
   [ -z "$other" ] || stop "merge guard" "$other"
 }
@@ -133,21 +141,37 @@ fi
 if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr at ${head:0:9} may go to the check"; exit 0; fi
 
 # ---- the integration branch, and the check -------------------------------------------------------------------------------
-behind() { git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || stop fetch "could not fetch origin/$base"; ! git merge-base --is-ancestor "origin/$base" "$head"; }
+# behind: fetches, and sets up to the commit of origin/$base. Everything after it uses up: another landing may fetch at any moment.
+# All worktrees share the ref, and two fetches at the same moment fail with "cannot lock ref", so it tries again.
+behind() {
+  local i err
+  for i in 1 2 3 4 5; do
+    err="$(git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>&1)" && break
+    [ $i -lt 5 ] || stop fetch "could not fetch origin/$base: $err"
+    sleep "0.$((RANDOM % 7 + 2))"
+  done
+  up="$(git rev-parse -q --verify "origin/$base")" || stop fetch "there is no origin/$base"
+  ! git merge-base --is-ancestor "$up" "$head"
+}
+# combine: sets tree to the merge of up and the head, made beside the worktree; stops at a conflict.
+combine() {
+  local rc
+  tree="$(git merge-tree --write-tree --name-only --no-messages "$head" "$up")"; rc=$?
+  [ $rc -le 1 ] || stop "$base" "git could not merge origin/$base"
+  [ $rc = 0 ] || stop conflict "origin/$base conflicts in $(printf '%s\n' "$tree" | tail -n +2 | tr '\n' ' ')- merge it by hand, push, and start this again"
+}
 may_push() {
   [ "$fork" = false ] || return 1
   case "$(printf '%s' "$branch" | tr 'A-Z' 'a-z')" in ""|main|master|prod|production|release|release/*) return 1 ;; esac
   [ "$branch" != "$TEAM_INTEGRATION_BRANCH" ]
 }
-# take_in: merges origin/$base into the PR branch and pushes. The merge is made beside the worktree, which moves only after the push.
+# take_in: merges up into the PR branch and pushes. The worktree moves only after the push.
 take_in() {
-  local new tree rc i=0
+  local new i=0
   may_push || stop "$base" "the head is stale, and this script never pushes to the branch $branch$([ "$fork" = false ] || echo " of a fork"): merge origin/$base by hand"
   clean_worktree
-  tree="$(git merge-tree --write-tree --name-only --no-messages "$head" "origin/$base")"; rc=$?
-  [ $rc -le 1 ] || stop "$base" "git could not merge origin/$base"
-  [ $rc = 0 ] || stop conflict "origin/$base conflicts in $(printf '%s\n' "$tree" | tail -n +2 | tr '\n' ' ')- merge it by hand, push, and start this again"
-  new="$(git commit-tree "$tree" -p "$head" -p "origin/$base" -m "Merge remote-tracking branch 'origin/$base' into $branch")" || stop "$base" "could not write the merge of origin/$base"
+  combine
+  new="$(git commit-tree "$tree" -p "$head" -p "$up" -m "Merge remote-tracking branch 'origin/$base' into $branch")" || stop "$base" "could not write the merge of origin/$base"
   git push -q origin "$new:refs/heads/$branch" || stop push "could not push the merge of origin/$base to $branch"
   taken="origin/$base was merged into $branch and pushed as ${new:0:9}"; head="$new"; echo "$taken"
   git merge -q --ff-only "$new" || stop worktree "$wt could not take the pushed merge: pull there"
@@ -157,11 +181,12 @@ take_in() {
   done
 }
 out="$(mktemp)"; trap 'give_back; rm -f "$out"' EXIT
+redone="$(git rev-parse --absolute-git-dir)/land-red-head"   # the head whose full check was red here; check-receipt.sh keeps its passes
 checked=""   # the head on which the full or the quick checks passed in this call
 # check <word> <arguments of check-receipt.sh>
 check() {
-  local what="$1"; shift
-  bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" "$@" > "$out" 2>&1 || { tail -n 40 "$out"; stop check "the $what check of ${head:0:9} did not pass (its last lines are above)"; }
+  local what="$1" rc; shift
+  bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" "$@" > "$out" 2>&1 || { rc=$?; [ "$what$rc" != combined1 ] || echo "$head" > "$redone"; tail -n 40 "$out"; stop check "the $what check of ${head:0:9} did not pass (its last lines are above)"; }
   checked="$head"
 }
 # settle: goes on only when the guard accepts the head and the quick checks passed on it. The passes of a full check on
@@ -169,7 +194,9 @@ check() {
 settle() {
   local round=0
   while :; do
+    if behind; then combine; fi   # a conflict also stops it where the guard asks for no merge (.md files)
     ask_guard
+    [ -z "$(guard_says 'stale head not checked')" ] || stop "merge guard" "$(guard_says 'stale head not checked')"
     [ -z "$(no_receipt)" ] || stop "merge guard" "$(no_receipt)"
     if [ -n "$(guard_says '^REFUSE')" ]; then
       behind && [ $round -lt 3 ] || stop "merge guard" "$(guard_says '^REFUSE')"
@@ -179,7 +206,10 @@ settle() {
   done
 }
 if [ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ]; then
-  if behind && may_push; then take_in; ask_guard; fi
+  if behind && may_push; then
+    if [ "$(cat "$redone" 2>/dev/null)" = "$head" ]; then echo "origin/$base moved on and is taken in at the end, so what passed on ${head:0:9} is kept. When the red comes from $base and is repaired there, merge origin/$base by hand first"
+    else take_in; ask_guard; fi
+  fi
   check combined --all "$pr" "${cmds[@]}"
   grep -E '^(Check: |- )' "$out" | head -20
 fi
@@ -190,9 +220,21 @@ while :; do
   if frozen; then stop freeze "a release freeze is on"; fi
   take_turn; [ "$turn" != "$mine" ] || break   # another number: the app was started anew, and another PR may have landed
 done
+# The merge names the head, not the base, so somebody could have pointed the PR at another branch meanwhile.
+now="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json baseRefName 2>/dev/null)" || stop read "could not read PR #$pr again"
+case "$now" in *"\"baseRefName\":\"$base\""*) ;; *) stop base "PR #$pr does not go to $base any more" ;; esac
 
 # ---- merge ----------------------------------------------------------------------------------------------------------------
-merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || stop merge "$merge"
+# merged_as: the merge commit when GitHub says that this head is merged
+merged_as() { gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,headRefOid,mergeCommit 2>/dev/null | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); if (j.state==="MERGED" && j.headRefOid===process.argv[1]) process.stdout.write(j.mergeCommit.oid)' "$head" 2>/dev/null; }
+merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || {
+  rc=$?; said="$merge"; merge="$(merged_as)"
+  if [ -z "$merge" ] && { [ $rc = 124 ] || [ $rc = 137 ]; }; then   # no answer: GitHub may still be at it
+    for i in 1 2 3; do sleep "${TEAM_LAND_POLL_SECS:-20}"; merge="$(merged_as)"; [ -z "$merge" ] || break; done
+    said="GitHub did not answer the merge call and does not show PR #$pr as merged: look at the PR, then start this again"
+  fi
+  [ -n "$merge" ] || stop merge "$said"
+}
 case "$merge" in ""|*[!0-9a-f]*) stop merge "GitHub gave no merge commit: $merge" ;; esac
 give_back
 echo "merged #$pr as ${merge:0:9}"
