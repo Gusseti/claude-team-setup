@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **A full check runs the related tests by itself, 2026-12-23.** `check-receipt.sh` asks the project's command (`TEAM_RELATED_TESTS_CMD`) for the tests of the change, runs them, and adds the test files the PR adds or changes that nothing else runs. The caller types only what this does not reach, and a call without a typed command is allowed.
+  - Before, it ran what was typed and compared that with the list afterwards. That comparison is gone, with `--with-related` (an old call stops with one line), `--direct`, and the keys `TEAM_RELATED_TESTS_DIRECT`, `_MODE`, `TEAM_RELATED_RUN_CMD`, `TEAM_RELATED_RDB_PATTERN` and `_GREP`. `TEAM_RELATED_TESTS_CMD` must take `--list --split <folder>`.
 - **A `No-review` or `No-check` stays good over a clean merge of the integration branch, 2026-12-23.** The merge guard asks the same comparison as for a review; a change of its own, a conflict solved by hand or a later REQUEST CHANGES ends it. That comparison now also sees a change of spaces alone, for a review too.
 - **Testdeck is now Slipway, and has a command line, owner 2026-12-23** ("start the work on the slipway project!"). It becomes the one program agents use to test, check and land their work.
   - The window, tray, icon, messages and texts say Slipway. The exe, the data folder, the port, `TESTDECK_*` and the script names stay, because running scripts use them.

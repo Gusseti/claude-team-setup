@@ -5,7 +5,7 @@
 # process environment, then the default below. The project file is checked in to a branch, so it is trusted less than the
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH
-#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_RELATED_TESTS_DIRECT;
+#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT;
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
 #     worktree, the shared install or the test-database lanes): TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES.
 # Paths, commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.
@@ -25,7 +25,7 @@ _ts_top=""; _ts_common=""
 _ts_main=""; [ -n "$_ts_common" ] && _ts_main="${_ts_common%/*}"
 _ts_repo="${TEAM_REPO:-$_ts_main}"
 _ts_pf="${TEAM_PROJECT_ENV:-}"
-_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_RELATED_TESTS_DIRECT "
+_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT "
 _ts_fill=" TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES "
 if [ -z "$_ts_pf" ]; then _ts_root="${_ts_top:-${TEAM_REPO:-}}"; [ -n "$_ts_root" ] && _ts_pf="$_ts_root/.claude/team-setup.env"; fi
 TEAM_PROJECT_ENV="$_ts_pf"
@@ -49,7 +49,6 @@ if [ -n "$_ts_pf" ] && [ -r "$_ts_pf" ]; then
       TEAM_GATE_WORKTREE|TEAM_SHARED_INSTALL_WORKTREE) case "$_ts_v" in ""|-*|.|..|*[!A-Za-z0-9._-]*) continue ;; esac ;;
       TEAM_RDB_LANES) case "$_ts_v" in *[!0-9:\ ]*) continue ;; esac ;;
       TEAM_RDB_DB_NAME) case "$_ts_v" in *[!A-Za-z0-9_]*) continue ;; esac ;;
-      TEAM_RELATED_TESTS_DIRECT) case "$_ts_v" in 0|1) ;; *) continue ;; esac ;;
     esac
     printf -v "$_ts_k" '%s' "$_ts_v"
   done < "$_ts_pf"

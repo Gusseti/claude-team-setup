@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-receipt.sh: run the one combined check of a PR and post its receipt as a PR comment.
 # usage (from the worktree of the PR branch, after the push):
-#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]
+#   bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--fresh] <pr number> ['<command>' ...]
 #   bash ~/.claude/gate/check-receipt.sh --quick <pr number>
 #   e.g. bash ~/.claude/gate/check-receipt.sh 123 'cd tests && bash ~/.claude/gate/jt.sh --rdb a.test.ts' \
 #                                                 'cd server && bash ~/.claude/gate/heavy.sh npm run typecheck'
@@ -47,8 +47,9 @@
 # each shard its own lane. The other --rdb commands of the call start at once beside them.
 # Not split: --serial, a command that names its own workers, --shard or RDB_FORCE_LANE, or a busy machine or a
 # broker that does not answer. Each shard is its own receipt line with its own Tests line,
-# and the related-tests guard reads the result.json of both.
-# The script does not pick the commands: the caller names the proof suites and type checks (commands/orchestrate.md).
+# and the symbol-tests line reads the result.json of both.
+# The commands: the project's own checks, its related tests (below) and what the caller types on top (commands/orchestrate.md).
+# A full check may be called without a typed command when the related tests are set up; --delta always needs one.
 # Refused (exit 2, nothing runs) when a tracked file is modified or HEAD is not the PR head: a receipt must describe
 # the commit that merges. When every command exits 0 it posts "Check: PASS (head <sha>)" with one line per command;
 # hooks/merge-guard.js looks for that line. A failed command posts nothing. A check that changes a tracked file or
@@ -56,33 +57,18 @@
 # Diff guards (owner decisions 2026-11-29; since owner 2026-12-06 they run BEFORE any command, learn B562-1: a finding in block mode ends the call with no command run): diff-guard.mjs reads the diff of HEAD against
 # origin/<TEAM_INTEGRATION_BRANCH> and the PR body (test weakening and shortcuts on added lines; see its head) and adds
 # one line. Machine key TEAM_DIFF_GUARDS: block (the default: a finding fails the receipt), warn (a WARN line) or off.
-# Related tests (learn R148, B365): when the machine key TEAM_RELATED_TESTS_CMD names the project's related-tests guard
-# (a command that takes `--ran-list <file>` and exits 0 when every related test file is in that list), the receipt
-# adds one line from it, run on the same head: the test files come from the result.json of every jt.sh run the
-# commands made (jt.sh names its run folder: "full log <dir>/jest.log"), never from a typed list. Mode
-# TEAM_RELATED_TESTS_MODE: `block` (the default, owner 2026-11-26: a guard that does not pass fails the receipt like a
-# failed command), `warn` (it adds a WARN line and the receipt still passes) or `off`. Without the key there is no such
-# line.
-# Direct set (owner 2026-12-14, the light per-PR check): with TEAM_RELATED_TESTS_DIRECT=1 (a project key, so only a branch whose
-# guard knows the flag gets it) the guard is also called with `--direct`: it compares the direct tests only, whatever the set's
-# size, and the receipt line says "related tests, direct set".
-# Cap (learn R162): the guard gets TEAM_RELATED_TESTS_CAP (default 300) in its environment. Over the cap it checks only
-# the tests that import the changed file directly plus the tests of its own area, and its last line starts with
-# "capped" and names its full count; the receipt line then says "capped at <cap>". The full gate covers the rest.
-# A guard that prints "related set of <n> is over the limit <cap>: narrowed to the <m> ..." on any line gets "capped
-# at <cap>, <n> related narrowed to <m>" on the receipt line too (learn B620-1).
-# A guard that exits 3 could not compare within the cap: the receipt passes and states why on its line
-# ("CAPPED (exit 3)", "none compared" and the guard's own words), the one reason a receipt may cover fewer related files (learn R148).
+# Related tests, which the check runs by itself: the machine key TEAM_RELATED_TESTS_CMD names the project's
+# command that lists the tests of the changed files. A full check calls it with `--list --split <folder>`; it writes the
+# tests that need the real database to rdb.txt and the others to plain.txt, relative to TEAM_RELATED_RUN_DIR (default the
+# top of the worktree), and each list becomes a jt.sh command of this check. The test files the PR adds or changes there
+# run too: one that is in neither list and in no folder a command names goes to rdb.txt, where every test can run. A
+# file that a typed list has is not run twice. A command that fails ends the call: no check without its related tests.
 # Symbol tests (BIG 2): one more line from symbol-tests.mjs on the same run list; mode TEAM_SYMBOL_TESTS_MODE (see below).
 # --delta (learn R160): a check after a fix that runs only the tests related to the fix commits. It posts
-# "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and runs no related-tests guard: the
+# "Delta check: PASS (head <sha>)", which hooks/merge-guard.js does not count, and adds no related tests: the
 # full check runs once, on the head that merges.
 # No totals (learn R169): a jt.sh command that exits 0 but prints no jest "Tests:" line with at least 1 test is a
 # FAIL ("no jest totals"): B393 got a PASS receipt whose test line held only "jt: --maxWorkers=1".
-# --with-related (owner 2026-12-06, learn R261): adds the related test files the guard names as not in the run to this call as
-# extra commands; see the block after `cmds=("$@")` below for the four optional machine keys TEAM_RELATED_RUN_CMD,
-# TEAM_RELATED_RUN_DIR, TEAM_RELATED_RDB_PATTERN and TEAM_RELATED_RDB_GREP. Needs TEAM_RELATED_TESTS_CMD. When the guard
-# caps the related set, the test files that name a changed file by its path are added too and named on an INFO line.
 # Red-first (owner 2026-12-06, learn B653-1): after the commands pass, `jt-runlog.mjs check` runs over the test files the branch adds or
 # changes and adds one line; NO-RED is a WARN by default (TEAM_RED_FIRST_MODE: warn, block or off; see the block below).
 # Untested changes (learn B835-1): with the machine key TEAM_UNTESTED_CHANGES_CMD the receipt adds the WARN line of the
@@ -94,27 +80,27 @@
 # failed, was NOT RUN or is new in this call runs. A pass is kept only for the same head and the same command text, with
 # the same content of the list file its `--files-from` names (a list that cannot be read is never kept), and only when
 # the call that ran it ended on that head with no modified tracked file (this call refuses a modified tracked file
-# before it reads the state). The diff-guard, related-tests and symbol-tests lines are computed anew in every call; the
+# before it reads the state). The diff-guard and symbol-tests lines are computed anew in every call; the
 # run list they get also holds the test files of the kept commands, which the state stores per command. A --delta call
 # and a full call share the state: a pass is a pass of that command on that head. State (this machine only, never in a
 # repository): <TEAM_TMP_DIR>/check-receipt-state/<repository>/pr-<n>/<head>/<hash of the command text>/; the folders
 # of the other heads of the PR are removed when a call sees a new head. --fresh forgets the kept results of this head
 # and runs everything; the machine key TEAM_RECEIPT_RESUME=0 turns the resume off (nothing kept, nothing saved).
-# shortcut: a --with-related command names a list file in this call's temp folder, so its text is new in every call and
-# it always runs; give it a stable key when that costs real runs.
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$gate/config.sh"
-dry=""; delta=""; serial=""; withrel=""; fresh=""; all=""; quick=""
-while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) withrel=1; shift ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; --quick) quick=1; shift ;; *) break ;; esac; done
+dry=""; delta=""; serial=""; fresh=""; all=""; quick=""
+while :; do case "${1:-}" in --dry-run) dry=1; shift ;; --delta) delta=1; shift ;; --serial) serial=1; shift ;; --with-related) echo "check-receipt: refused: --with-related is gone: a full check runs the related tests by itself. Leave the option out." >&2; exit 2 ;; --fresh) fresh=1; shift ;; --all) all=1; shift ;; --quick) quick=1; shift ;; *) break ;; esac; done
 pr="${1:-}"; [ "$#" -gt 0 ] && shift
 case "$pr" in ''|*[!0-9]*) pr="" ;; esac
-if [ -z "$pr" ] || { [ -z "$quick" ] && [ "$#" -lt 1 ]; } || { [ -n "$quick" ] && [ "$#" -gt 0 ]; }; then
-  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--with-related] [--fresh] <pr number> '<command>' ['<command>' ...]  or  check-receipt.sh --quick <pr number>" >&2; exit 2
+if [ -z "$pr" ] || { [ -n "$delta" ] && [ "$#" -lt 1 ]; } || { [ -n "$quick" ] && [ "$#" -gt 0 ]; }; then
+  echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--fresh] <pr number> ['<command>' ...]  or  check-receipt.sh --quick <pr number>" >&2; exit 2
 fi
-[ -z "$quick" ] || withrel=""
 team_need TEAM_GH_REPO
+if [ "$#" = 0 ] && [ -z "$quick" ] && [ -z "${TEAM_RELATED_TESTS_CMD:-}" ]; then
+  echo "check-receipt: refused: no test command. Type one, or set the machine key TEAM_RELATED_TESTS_CMD (the project's list of related tests)" >&2; exit 2
+fi
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
 cd "$top" || exit 2
 dirty() { [ -n "$(git status --porcelain --untracked-files=no)" ]; }
@@ -292,18 +278,6 @@ rdb_quiet() {
         !j.foreign_busy && ((j.load || {}).ram_free_gb || 0) >= Number(process.argv[1]);
       process.exit(q ? 0 : 1) } catch (e) { process.exit(1) } })' "${TEAM_RDB_SPLIT_RAM_GB:-8}"
 }
-# related_guard <cap> <run list>: the project's related-tests guard, in a queue turn of 1 worker (owner 2026-12-19: its jest
-# lookup keeps one core busy for over a minute and the broker booked it as another program). This script holds no turn itself,
-# so the guard never waits for a turn of its own call; under a gate or another holder heavy.sh takes none. The guard's own exit
-# code comes back through a file, because heavy.sh also exits by itself (3 cancelled in the queue, 4 release freeze) and 3 from
-# the guard means "capped": a guard that never ran is exit 1.
-related_guard() {
-  rm -f "$run/guard.rc"
-  TEAM_RELATED_TESTS_CAP="$1" TD_KIND=lint TD_MAX_WORKERS=1 TD_LABEL="related tests lookup" JT_WORKERS=1 bash "$gate/heavy.sh" \
-    bash -c "( $TEAM_RELATED_TESTS_CMD$direct --ran-list \"\$1\" ); echo \$? > \"\$2\"" _ "$2" "$run/guard.rc" 2>&1
-  [ -s "$run/guard.rc" ] || { echo "related tests guard did not run: the test queue gave it no turn"; return 1; }
-  return "$(cat "$run/guard.rc")"
-}
 cmds=("$@")
 # The project's own checks: they go in front of the typed commands, the quick ones first (quick_n of them).
 checks="$gate/checks.mjs"; command -v cygpath >/dev/null 2>&1 && checks="$(cygpath -w "$checks")"
@@ -326,60 +300,34 @@ if [ -z "$delta" ]; then
 fi
 # show_faults <index>: every fault of a failed command, and how to repair it.
 show_faults() { echo "== ${cmds[$1]}"; node "$checks" faults "$(native "$run/$1.out")"; }
-direct=""; [ "${TEAM_RELATED_TESTS_DIRECT:-}" != 1 ] || direct=" --direct"
-# --with-related (owner 2026-12-06, learn R261): the related-tests guard is run first with an empty run list, and the test
-# files it names as "not in the run" are added to this call as extra commands (one `--files-from` run, and a second one
-# with --rdb for the files that match TEAM_RELATED_RDB_PATTERN). TEAM_RELATED_RUN_DIR is the folder the run starts in
-# (default the top of the worktree; a path the guard prints under it loses that prefix), TEAM_RELATED_RUN_CMD the
-# command that takes `--files-from <file>` (default jt.sh of this folder). A capped guard (exit 3) lists nothing itself.
-if [ -n "$withrel" ]; then
-  [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { echo "check-receipt: refused: --with-related needs the machine key TEAM_RELATED_TESTS_CMD" >&2; exit 2; }
-  : > "$run/empty.txt"; wl="$run/empty.txt"; command -v cygpath >/dev/null 2>&1 && wl="$(cygpath -w "$wl")"
-  wout="$(related_guard "${TEAM_RELATED_TESTS_CAP:-300}" "$wl")"; wrc=$?
-  wdir="${TEAM_RELATED_RUN_DIR:-.}"; wpre=""; [ "$wdir" = . ] || wpre="${wdir%/}/"
-  printf '%s\n' "$wout" | sed 's/\x1b\[[0-9;]*m//g' \
-    | awk -v pre="$wpre" '/^RELATED TESTS .*not in the run/ { on = 1; next } on && /^  [^ ]/ { sub(/^  /, ""); sub(/  \(.*$/, ""); if (pre != "" && index($0, pre) == 1) $0 = substr($0, length(pre) + 1); print; next } { on = 0 }' \
-    | sort -u > "$run/related.txt"
-  # A capped related set (learn B754-1, B794-2): the guard compared a narrowed set or none (exit 3), so the test files
-  # that name a changed file by its path (an import, or a read of the file as text) are found here with one `git grep`
-  # of the changed paths without their extension, and always run; the receipt names them.
-  if [ "$wrc" = 3 ] || printf '%s\n' "$wout" | grep -qiE '^capped|is over the limit'; then
-    wbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"
-    [ -n "$wbase" ] && git diff --name-only --diff-filter=AMR "$wbase" HEAD 2>/dev/null | tr -d '\r' \
-      | grep -vE '\.(test|spec|pw)\.' | grep / | sed -E 's/\.[A-Za-z0-9]+$//' > "$run/stems.txt"
-    if [ -s "$run/stems.txt" ]; then
-      git grep -l -F -f "$run/stems.txt" -- '*.test.*' '*.spec.*' 2>/dev/null | tr -d '\r' \
-        | awk -v pre="$wpre" 'pre == "" { print; next } index($0, pre) == 1 { print substr($0, length(pre) + 1) }' | sort -u > "$run/direct.txt"
-      if [ -s "$run/direct.txt" ]; then
-        sort -u -o "$run/related.txt" "$run/related.txt" "$run/direct.txt"
-        relinfo="- INFO: related tests capped: $(grep -c . "$run/direct.txt") test file(s) that name a changed file by its path were added to the run: $(head -30 "$run/direct.txt" | tr '\n' ' ' | sed 's/ $//; s/ /, /g')$([ "$(grep -c . "$run/direct.txt")" -gt 30 ] && echo ', and more')"$'\n'
-      fi
-    fi
+# Related tests (see the head of this file). The lists stay in the state folder of this head, so a second call on it keeps their passes.
+if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
+  wl="$run/lists"; [ "$resume" = 0 ] || wl="$st/lists"
+  wdir="${TEAM_RELATED_RUN_DIR:-.}"; rm -f "$wl"/*.txt; mkdir -p "$wl"
+  if ! bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$1\"" _ "$(native "$wl")" > "$run/related.out" 2>&1 || [ ! -f "$wl/rdb.txt" ] || [ ! -f "$wl/plain.txt" ]; then
+    tail -5 "$run/related.out" >&2; echo "check-receipt: refused: could not list the related tests ($TEAM_RELATED_TESTS_CMD --list --split <folder>, its last lines are above)" >&2; exit 2
   fi
-  # Real-DB files: by path (TEAM_RELATED_RDB_PATTERN) or by what the file holds (TEAM_RELATED_RDB_GREP, an extended
-  # regular expression, such as the import of the project's real-database helper or the name of its database URL
-  # variable; learn B794-3, B807-1: a real-DB test whose name did not match the path pattern ran without a database).
-  : > "$run/related-rdb.txt"
-  [ -z "${TEAM_RELATED_RDB_PATTERN:-}" ] || grep -E "$TEAM_RELATED_RDB_PATTERN" "$run/related.txt" >> "$run/related-rdb.txt"
-  [ -z "${TEAM_RELATED_RDB_GREP:-}" ] || ( cd "$wdir" 2>/dev/null && grep -vxFf "$run/related-rdb.txt" "$run/related.txt" | tr '\n' '\0' | xargs -0 -r grep -lE -- "$TEAM_RELATED_RDB_GREP" 2>/dev/null ) >> "$run/related-rdb.txt"
-  grep -vxFf "$run/related-rdb.txt" "$run/related.txt" > "$run/related-plain.txt"
+  nrel="$(cat "$wl/rdb.txt" "$wl/plain.txt" | grep -c .)"; nown=0
+  while IFS= read -r wf; do
+    ! grep -qxF -- "$wf" "$wl/rdb.txt" "$wl/plain.txt" || continue
+    for wc in "${cmds[@]}"; do case " $wc " in *jt.sh*" ${wf%%/*}/ "*|*jt.sh*" $wdir/${wf%%/*}/ "*) continue 2 ;; esac; done
+    echo "$wf" >> "$wl/rdb.txt"; nown=$((nown + 1))
+  done < <(cd "$wdir" 2>/dev/null && git diff --name-only --relative --no-renames --diff-filter=AM "$pbase" HEAD | grep -E '\.(test|spec)\.[cm]?[jt]sx?$')
+  relinfo="- INFO: this check runs the $nrel related test file(s) the project lists and $nown more that the PR adds or changes"$'\n'
   # A file that a plain `cd <run folder> && bash <jt.sh> [--rdb] --files-from <file>` command of this call already runs is not
-  # added again (2026-12-18: one check ran about 450 files twice). Any other form of the command (a filter, a
-  # shard, a longer line) drops nothing, and the guard after the run still names a related file that did not run.
+  # added again (2026-12-18: one check ran about 450 files twice). Any other form of the command drops nothing.
   for wc in "${cmds[@]}"; do
     [[ "$wc" =~ ^cd\ \"?${wdir//./\\.}\"?\ \&\&\ bash\ [^\ \;\&\|]*jt\.sh\"?(\ --rdb)?\ --files-from[\ =][^\ \;\&\|]+$ ]] || continue
     wk=plain; [ -z "${BASH_REMATCH[1]}" ] || wk=rdb
-    wl="$(list_file "$wc")" || continue
-    tr -d '\r' < "$wl" | sed 's/^\.\///' | grep . > "$run/listed.txt" || continue
-    grep -vxFf "$run/listed.txt" "$run/related-$wk.txt" > "$run/left.txt"; mv "$run/left.txt" "$run/related-$wk.txt"
+    wf="$(list_file "$wc")" || continue
+    tr -d '\r' < "$wf" | sed 's/^\.\///' | grep . > "$run/listed.txt" || continue
+    grep -vxFf "$run/listed.txt" "$wl/$wk.txt" > "$run/left.txt"; mv "$run/left.txt" "$wl/$wk.txt"
   done
-  wrun="${TEAM_RELATED_RUN_CMD:-bash \"$gate/jt.sh\"}"; nrel=0
-  for wk in plain rdb; do
-    wf="$run/related-$wk.txt"; wn="$(grep -c . "$wf")"; [ "$wn" -gt 0 ] || continue
-    wflag=""; [ "$wk" = rdb ] && wflag=" --rdb"
-    cmds+=("cd \"$wdir\" && $wrun$wflag --files-from \"$wf\""); nrel=$((nrel + wn))
-  done
-  echo "check-receipt: --with-related: $nrel related test file(s) not in the call added as commands" >&2
+  [ ! -s "$wl/plain.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --files-from \"$wl/plain.txt\"")
+  [ ! -s "$wl/rdb.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --rdb --files-from \"$wl/rdb.txt\"")
+fi
+if [ "${#cmds[@]}" = 0 ]; then
+  echo "check-receipt: refused: this diff needs no check of the project and has no related test, so there is nothing to run. Type a test command, or post \"No-check (head ${head:0:9}): <reason>\" on the PR" >&2; exit 2
 fi
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
 # --rdb), then the real-DB set (every jt.sh --rdb command), which starts only when the whole first phase passed.
@@ -548,37 +496,10 @@ fi
 # ran_files: the test files of every jt.sh run the commands of this call made and of the kept commands (collected in
 # the receipt loop above; this point is reached only when every command passed).
 ran_files() { sort -u "$run/ran.all"; }
-rmode="${TEAM_RELATED_TESTS_MODE:-block}"
-if [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] && [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
-  ranf="$(mktemp)"
-  ran_files > "$ranf"
-  nran="$(grep -c . "$ranf")"
-  rl="$(command -v cygpath >/dev/null 2>&1 && cygpath -w "$ranf" || echo "$ranf")"
-  echo "check-receipt: related tests: $TEAM_RELATED_TESTS_CMD$direct --ran-list <$nran files>" >&2
-  rcap="${TEAM_RELATED_TESTS_CAP:-300}"
-  # The label names the limit in use, so a value that is no positive whole number counts as 300 (learn B654).
-  [[ $rcap =~ ^[1-9][0-9]*$ ]] || { echo "check-receipt: TEAM_RELATED_TESTS_CAP=$rcap is not a positive integer; using 300" >&2; rcap=300; }
-  # Captured first, then copied to stderr: tee /dev/stderr reopens stderr and empties a log file it is redirected to.
-  rout="$(related_guard "$rcap" "$rl")"; rrc=$?
-  printf '%s\n' "$rout" >&2
-  rm -f "$ranf"
-  rsum="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
-  if [ "$rrc" = 0 ]; then res="PASS"; elif [ "$rrc" = 3 ]; then res="CAPPED (exit 3)"; elif [ "$rmode" = warn ]; then res="WARN (exit $rrc)"; else res="FAIL (exit $rrc)"; failed=1; fi
-  rlabel="related tests${direct:+, direct set}"; case "$rrc:$rsum" in 3:*|*:[Cc]apped*) rlabel="related tests, capped at $rcap" ;; esac
-  # A guard that narrows by itself and passes says so in an earlier line, not in its last one (learn B620-1).
-  rnar="$(printf '%s\n' "$rout" | sed -n 's/^.*related set of \([0-9][0-9]*\) is over the limit [0-9][0-9]*: narrowed to the \([0-9][0-9]*\) .*$/\1 related narrowed to \2/p' | head -1)"
-  [ -n "$rnar" ] && rlabel="related tests, capped at $rcap, $rnar"
-  # Exit 3 compared nothing, whatever the guard narrowed to before it gave up (learn B633).
-  [ "$rrc" = 3 ] && rlabel="related tests, capped at $rcap, none compared"
-  lines="$lines- $res: $rlabel (guard on this head, $nran test files ran): ${rsum:0:160}"$'\n'
-  # The guard line that names the route walkers it ran goes under the related line, so a reader sees which ran (learn B718, #4059).
-  rwalk="$(printf '%s\n' "$rout" | sed 's/\x1b\[[0-9;]*m//g' | grep '^check-related-tests: route walkers' | head -3)"
-  [ -n "$rwalk" ] && while IFS= read -r wl; do lines="$lines- INFO: ${wl:0:200}"$'\n'; done <<< "$rwalk"
-fi
 # Symbol tests (weekly review 2026-11-30, BIG 2; learn B484, B488): symbol-tests.mjs lists the test files that name a
 # symbol the diff declares or changes (a rule constant, a function, a shared test helper, a changed file's name) and did
 # not run. Mode TEAM_SYMBOL_TESTS_MODE: `warn` (the default for its first week: a WARN line, the receipt passes), `block`
-# or `off`. Over TEAM_RELATED_TESTS_CAP files it passes as CAPPED and says so, like the related-tests guard.
+# or `off`. Over TEAM_RELATED_TESTS_CAP files it passes as CAPPED and says so.
 smode="${TEAM_SYMBOL_TESTS_MODE:-warn}"
 if [ "$smode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
   sranf="$(mktemp)"

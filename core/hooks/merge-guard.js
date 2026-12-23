@@ -26,8 +26,6 @@
 // What a missing receipt does is the machine key TEAM_MERGE_GUARD_CHECK (or the environment's MERGE_GUARD_CHECK):
 // `block` (default, owner 2026-11-26) refuses the merge, `warn` lets it pass and says so, `off` skips the question.
 // Every answer is one line in merge-guard-check.log in the project's reports folder.
-// Related tests (learn R148): a receipt whose related-tests line is a WARN ran fewer related test files than the guard
-// names, so it does not count unless TEAM_RELATED_TESTS_MODE is `warn` or `off`. A "capped" line states why and counts.
 //
 // Latest verdict per reviewer (learn G16, 2026-11-24): the first question passes on ANY approving verdict on the head, so
 // a PR merged while another reviewer's last verdict still asked for changes. With the machine key TEAM_REVIEWERS (comma
@@ -145,18 +143,15 @@ function parseCheck(body) {
  * { ok, reason }: does a full check receipt cover the PR head? Same shape and same `sameChange` as judge(). A delta
  * receipt ("Delta check: PASS", posted after a fix) never counts: the full check runs once on the head that merges (learn R160).
  */
-function judgeCheck(pr, sameChange = () => false, relatedBlock = true, nonText = () => null) {
+function judgeCheck(pr, sameChange = () => false, nonText = () => null) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
   const checked = [];
   let waiver = null;
-  let fewer = false;
   for (const c of pr.comments || []) {
     waiver = parseWaiver(c.body, head, 'No-check') || waiver;
     const sha = parseCheck(c.body);
-    if (!sha) continue;
-    if (relatedBlock && /^- WARN \(exit \d+\): related tests/m.test(c.body)) fewer = true;
-    else checked.push(sha);
+    if (sha) checked.push(sha);
   }
   if (checked.some((sha) => head.startsWith(sha))) return { ok: true, reason: `head ${short} has a check receipt` };
   const last = checked.length ? checked[checked.length - 1] : null;
@@ -170,7 +165,7 @@ function judgeCheck(pr, sameChange = () => false, relatedBlock = true, nonText =
   }
   if (waiver) return { ok: true, reason: older ? older.reason : `check waiver for head ${short}: ${waiver}` };
   if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
-  const how = `${older ? older.reason : ''}${fewer ? 'A receipt on this PR ran fewer related test files than the related-tests guard names (its WARN line) and does not count: run them too. ' : ''}`
+  const how = `${older ? older.reason : ''}`
     + `Run the full combined check (not --delta) on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
     + `or, for a PR that needs no check, post the comment "No-check (head ${short}): <reason>".`;
   return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
@@ -207,13 +202,12 @@ function judgeReviewers(pr, names, sameChange = () => false) {
 }
 
 /**
- * { mode, log, rmode, bmode, names, relatedBlock } for a directory: `mode` (check receipt, default 'block'), `rmode` (latest
- * verdict per reviewer, default 'warn') and `bmode` (PR body lines, default 'block') are 'warn' | 'block' | 'off', `log` a path or '', `names` the reviewer list,
- * `relatedBlock` whether a receipt with a related-tests WARN line is refused. The checked-in project file cannot set them.
+ * { mode, log, rmode, bmode, names } for a directory: `mode` (check receipt, default 'block'), `rmode` (latest
+ * verdict per reviewer, default 'warn') and `bmode` (PR body lines, default 'block') are 'warn' | 'block' | 'off', `log` a path or '', `names` the reviewer list.
+ * The checked-in project file cannot set them.
  */
 async function checkSetup(cwd) {
   const pick = (m, def) => (['warn', 'block', 'off'].includes(m) ? m : def);
-  let relatedBlock = true;
   let mode = process.env.MERGE_GUARD_CHECK || '';
   let rmode = process.env.MERGE_GUARD_REVIEWERS || '';
   let bmode = process.env.MERGE_GUARD_BODY || '';
@@ -226,11 +220,10 @@ async function checkSetup(cwd) {
     rmode = rmode || team('TEAM_MERGE_GUARD_REVIEWERS');
     bmode = bmode || team('TEAM_MERGE_GUARD_BODY');
     names = team('TEAM_REVIEWERS') || '';
-    relatedBlock = !['warn', 'off'].includes(team('TEAM_RELATED_TESTS_MODE'));
     const dir = team('TEAM_REPORTS_DIR') || (team('TEAM_REPO') && path.join(team('TEAM_REPO'), '.claude', 'reports'));
     if (dir) log = path.join(dir, 'merge-guard-check.log');
   } catch { /* no config: the default modes, no log, no reviewer list */ }
-  return { mode: pick(mode, 'block'), log, rmode: pick(rmode, 'warn'), bmode: pick(bmode, 'block'), names: String(names).split(',').map((s) => s.trim()).filter(Boolean), relatedBlock };
+  return { mode: pick(mode, 'block'), log, rmode: pick(rmode, 'warn'), bmode: pick(bmode, 'block'), names: String(names).split(',').map((s) => s.trim()).filter(Boolean) };
 }
 
 /**
@@ -448,7 +441,7 @@ function nonTextIn(cwd, pr) {
  * mode `block` refuses the merge.
  */
 async function checkIn(cwd, pr) {
-  const { mode, log, rmode, bmode, names, relatedBlock } = await checkSetup(cwd);
+  const { mode, log, rmode, bmode, names } = await checkSetup(cwd);
   const same = sameChangeIn(cwd, pr);
   const out = [];
   const add = (what, m, r) => {
@@ -460,7 +453,7 @@ async function checkIn(cwd, pr) {
     } catch { /* a log that cannot be written never stops a merge */ }
   };
   if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
-  else add('check', mode, judgeCheck(pr, same, relatedBlock, nonTextIn(cwd, pr)));
+  else add('check', mode, judgeCheck(pr, same, nonTextIn(cwd, pr)));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
   // One fetch of the base and the PR head for the two questions below; without it each passes and says so.
   const fetched = (mode !== 'off' || bmode !== 'off') && fetchPr(cwd, pr);

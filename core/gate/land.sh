@@ -3,7 +3,7 @@
 # close the issues. An orchestrator starts it once in the background and is woken once, with one summary line, instead of
 # spending a turn on each step (owner 2026-12-16, token cost: these turns need no judgement).
 # usage (from the worktree of the PR branch, after the push, the review verdict or waiver and the final PR body):
-#   bash ~/.claude/gate/land.sh <pr> [--close <issue>]... [--note '<text for the closing comment>'] [--with-related]
+#   bash ~/.claude/gate/land.sh <pr> [--close <issue>]... [--note '<text for the closing comment>']
 #        [--no-wait] [--dry-run] [-- '<check command>' ['<check command>' ...]]
 #   The check commands go to check-receipt.sh --all as they are: this is the one full check of a PR, and one call names every
 #   red (owner). Without them a receipt must already cover the head.
@@ -31,12 +31,12 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/config.sh"
 stop() { echo "LAND: STOPPED at $1: $2"; exit 1; }
-pr=""; closes=(); note=""; wait_deploy=1; dry=0; related=(); cmds=()
+pr=""; closes=(); note=""; wait_deploy=1; dry=0; cmds=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --close) shift; case "${1:-}" in ""|*[!0-9]*) stop arguments "--close takes an issue number" ;; esac; closes+=("$1") ;;
     --note) shift; note="${1:-}" ;;
-    --with-related) related=(--with-related) ;;
+    --with-related) echo "land: stopped: --with-related is gone: a full check runs the related tests by itself" >&2; exit 2 ;;
     --no-wait) wait_deploy=0 ;;
     --dry-run) dry=1 ;;
     --) shift; cmds=("$@"); break ;;
@@ -80,7 +80,7 @@ if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr at ${head:0:9} may go 
 # ---- the check ----------------------------------------------------------------------------------------------------------
 if [ "${#cmds[@]}" -gt 0 ]; then
   out="$(mktemp)"; trap 'rm -f "$out"' EXIT
-  if ! bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" --all "${related[@]}" "$pr" "${cmds[@]}" > "$out" 2>&1; then
+  if ! bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" --all "$pr" "${cmds[@]}" > "$out" 2>&1; then
     tail -n 40 "$out"; stop check "the combined check of ${head:0:9} did not pass (its last lines are above)"
   fi
   grep -E '^(Check: |- )' "$out" | head -20
