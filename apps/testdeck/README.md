@@ -9,7 +9,7 @@ need no change. Without Slipway they use the file queue.
 
 ## The command `slipway`
 
-`slipway <command>` works in Git Bash and in PowerShell; `slipway` alone lists the commands. `install.sh` puts it in
+`slipway <command>` works in Git Bash and in PowerShell 7; `slipway` alone lists the commands. `install.sh` puts it in
 `~/.local/bin`; each command is a file `core/gate/slipway-<command>.sh` or `.mjs`. Exit codes: 0 good, 1 stopped or not
 good, 2 wrong use, 5 the app does not answer.
 
