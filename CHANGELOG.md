@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The button "Request changes" on GitHub stops a merge, 2026-12-23.** An APPROVE comment on the head no longer wins over it. It ends when that review is dismissed or a newer APPROVE covers the head; a `No-review` comment does not end it.
 - **`slipway land <pr> --close <issue>` lands a PR to the end, 2026-12-23.** It takes the integration branch in, runs the full check, merges, waits for the deploy and closes the issues. When the integration branch moves on meanwhile, it merges it in and runs only the quick checks; before, the agent did that by hand and started again.
   - One landing at a time has the turn, given by the Slipway app. Without the app nothing lands (exit 5), also through `land.sh`.
   - It works from any folder, needs a clean worktree that holds the pushed head, and never pushes to main, a release branch, the integration branch or a fork.
