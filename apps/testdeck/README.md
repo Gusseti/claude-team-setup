@@ -14,12 +14,13 @@ need no change. Without Slipway they use the file queue.
 good, 2 wrong use, 5 the app does not answer.
 
 - `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
-- `slipway why [ticket | log | run folder]`: why a run is red, in a few lines, and whether clean staging fails the same
-  way (run in the locked worktree `why-staging`). Exit 0 only when every red thing in the whole input is proven red on
-  clean staging in the same way (the whole error and the asserting line); a timeout, a random test, a failed fetch, a run
-  without an end line, other output beside the runs and anything else unclear is exit 1. A test known as random (red,
-  then green on the same code within 14 days; `random.log` in the data folder, written by `why-note.mjs`) gets one extra
-  run. Both runs are kept with the red run and not repeated while staging has not moved. It does not need the app.
+- `slipway why [ticket | log | run folder]`: says what a red run shows, never whose fault it is: the failed tests, and how
+  many of them also fail on clean staging the same way (the whole error and every frame in the repository; run in the
+  locked worktree `why-staging`), how many pass there, and that the branch lacks commits of staging when it does. Other
+  red output beside the runs, a run without an end line and unusual `jt:` lines are shown too. A test known as random
+  (red, then green on the same code within 14 days; `random.log` in the data folder, written by `why-note.mjs`) gets one
+  extra run. Both runs are kept with the red run and not repeated while staging has not moved. Exit 1 when anything is
+  red, 0 only when nothing is. It does not need the app.
 
 ## The old name
 

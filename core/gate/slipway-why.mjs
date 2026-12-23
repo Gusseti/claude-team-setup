@@ -1,13 +1,12 @@
 #!/usr/bin/env node
-// slipway why [ticket | log | run folder]: why a run is red, in a few lines; without an argument, the last red test run here
+// slipway why [ticket | log | run folder]: what a red run shows and whether clean staging fails too; no argument: the last one here
 //
-// For a jest red it says the test, what it got and the code line, and whether clean <integration branch> fails the same way: it
-// runs the failing files there, through jt.sh, in the locked worktree .claude/worktrees/why-staging that only this command moves.
+// It says what it saw and never whose fault it is. For a jest red: the test, what it got, the code line, and how many of the
+// failed tests also fail on clean <integration branch>: it runs the failing files there, through jt.sh, in the locked worktree .claude/worktrees/why-staging that only this command moves.
 // A test known as random (why-note.mjs) gets one extra run. Both runs are kept in the red run's meta.json and not run again.
 // Any other output (tsc, eslint, a guard, a build) gets its error lines and the project's repair hint (checks.mjs, `faults`).
-// Exit 0 only when every red thing in the whole input is proven red on clean <integration branch> in the same way: the whole error
-// and the assertion's line; a timeout and a random test never count. 1 in every other case, 2 wrong use. It does not need the
-// Slipway app.
+// "The same way" is the whole error and every stack frame of the repository; a timeout never is.
+// Exit 1 when anything in the input is red, 0 only when nothing is, 2 wrong use. It does not need the Slipway app.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +25,9 @@ const LINES = 12;
 const TIMEOUT = /exceeded timeout|timed out|timeout of \d+ ?ms|ETIMEDOUT/i;
 // The lines of a jt.sh summary that only repeat the result; any other line there is a reason of its own.
 const SUMMARY = /^(FAIL |SUITE FAIL |\.\.\. \d+ more|Test Suites: |Tests: |jt: (exit \d|pass|flaky))/;
+
+// What jt.sh says about every run; its other lines say that something is wrong.
+const KNOWN = /^jt: (--maxWorkers|workers from|exit \d|pass, |full log |flaky|projects: |warning: this run is in the main checkout|\(|an identical run is in progress)/;
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const out = (...lines) => console.log(lines.join('\n'));
@@ -54,9 +56,10 @@ function find(arg) {
     return { dirs: [dir] };
   }
   if (/^\d+$/.test(arg) && !exists(arg)) {
-    const dir = runFolders().find((d) => readJson(path.join(d, 'meta.json'))?.ticket === Number(arg));
-    if (!dir) end(1, `why: no red run with ticket ${arg} is on record (a green run keeps none)`);
-    return { dirs: [dir] };
+    // The commands inside one heavy.sh or gate job share its ticket: all of their red runs.
+    const dirs = runFolders().filter((d) => readJson(path.join(d, 'meta.json'))?.ticket === Number(arg)).reverse();
+    if (!dirs.length) end(1, `why: no red run with ticket ${arg} is on record (a green run keeps none)`);
+    return { dirs };
   }
   const p = path.resolve(arg);
   if (!exists(p)) end(2, `why: no such file or folder: ${arg}`, 'usage: slipway why [ticket | log | run folder]');
@@ -80,31 +83,31 @@ function got(message) {
   return (values.length ? [lines[0], ...values] : lines).slice(0, 3).join(' | ');
 }
 
-/** The first stack line in the repository itself, with the source line it names. */
-function place(message, top) {
-  for (const line of bare(message).split('\n')) {
+/** The stack lines in the repository itself, each with the source line it names. */
+function frames(message, top) {
+  return bare(message).split('\n').flatMap((line) => {
     const m = /^\s*at (?:.*\()?(.+?):(\d+):\d+\)?\s*$/.exec(line);
-    if (!m) continue;
+    if (!m) return [];
     const rel = slash(path.relative(top, m[1]));
-    if (!path.isAbsolute(m[1]) || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes('node_modules') || !exists(m[1])) continue;
-    return { file: m[1], rel, line: Number(m[2]), source: fs.readFileSync(m[1], 'utf8').split('\n')[Number(m[2]) - 1]?.trim() ?? '' };
-  }
-  return null;
+    if (!path.isAbsolute(m[1]) || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes('node_modules') || !exists(m[1])) return [];
+    const text = fs.readFileSync(m[1], 'utf8').replace(/\r/g, '');
+    return [{ file: m[1], rel, line: Number(m[2]), source: text.split('\n')[Number(m[2]) - 1]?.trim() ?? '', hash: crypto.createHash('sha1').update(text).digest('hex') }];
+  });
 }
 
 function codeLine(message, top, ran) {
-  const at = place(message, top);
+  const [at] = frames(message, top);
   if (!at) return '';
   // A file saved after the run can have another line there now.
   const later = ran && fs.statSync(at.file).mtimeMs > ran ? ' (file changed since the run)' : '';
   return `at ${at.rel}:${at.line}${later}  ${cut(at.source, 100)}`;
 }
 
-/** What has to be equal for "fails the same way": the whole error, and the file and text of the line that asserts. */
-function sameAs(f, root) {
-  const at = place(f.message, root);
-  return `${f.suite}\0${f.name}\0${norm(f.message, root)}\0${at ? `${at.rel}\0${at.source}` : ''}`;
-}
+/** What "fails the same way" compares: the whole error and every frame in the repository. */
+const sameAs = (f, root) => ({ what: `${f.suite}\0${f.name}\0${norm(f.message, root)}`, at: frames(f.message, root).map((a) => [a.rel, a.line, a.source, a.hash]) });
+// Line numbers count where the file is the same on both sides; elsewhere the text of the line does.
+const alike = (a, b) => a.what === b.what && a.at.length === b.at.length
+  && a.at.every(([rel, line, source, hash], i) => rel === b.at[i][0] && source === b.at[i][2] && (hash !== b.at[i][3] || line === b.at[i][1]));
 
 // --- the runs: always through jt.sh, so through the queue ---
 
@@ -168,7 +171,8 @@ function stagingAt(wt, repo, ref, shared) {
   // file. A new file a test left stays, so a folder that holds one is not clean and is not used.
   git(wt, 'checkout', '-q', '-f', '--detach', ref);
   if (branch) try { git(repo, 'branch', '-q', '-D', branch); } catch { /* it stays, harmless */ }
-  return git(wt, 'status', '--porcelain') ? `${wt} holds files that a run left there` : '';
+  const left = git(wt, 'status', '--porcelain').split('\n').filter(Boolean).map((l) => l.slice(3));
+  return left.length ? `a run left ${left[0]}${left.length > 1 ? ` and ${left.length - 1} more` : ''} in ${slash(path.relative(repo, wt))}: delete ${left.length > 1 ? 'them' : 'it'} there and ask again` : '';
 }
 
 /** An absolute path in the config arguments, moved to the staging folder. Null when it lies outside this checkout. */
@@ -212,16 +216,15 @@ function stagingRun({ repo, top, cwd, meta }, ref, files, mine) {
   }
 }
 
-/** Sets f.staging for every failure and returns { line, sure }: the line about the integration branch, and whether it can acquit. */
+/** Sets f.staging for every failure and returns the lines about the integration branch. */
 function staging(run, failures) {
   const { top } = run;
   const branch = teamConfig(top)('TEAM_INTEGRATION_BRANCH', 'staging');
   const ref = `origin/${branch}`;
-  let sure = true;
-  try { git(top, 'fetch', '-q', 'origin', branch); } catch { sure = false; }
-  const older = sure ? '' : ' (fetch failed: an older one)';
+  let older = '';
+  try { git(top, 'fetch', '-q', 'origin', branch); } catch { older = ' (fetch failed: an older one)'; }
   let tip;
-  try { tip = git(top, 'rev-parse', '--verify', ref); } catch { return { line: `${branch}: not compared (no ${ref} here)`, sure: false }; }
+  try { tip = git(top, 'rev-parse', '--verify', ref); } catch { return [`${branch}: not compared (no ${ref} here)`]; }
   const has = (f) => { try { git(top, 'cat-file', '-e', `${ref}:${f}`); return true; } catch { return false; } };
   const why = new Map();
   for (const s of new Set(failures.map((f) => f.suite))) why.set(s, branchChanged(top, s) ? 'your branch changed or added its file' : has(s) ? '' : `its file is not on ${branch}`);
@@ -230,21 +233,24 @@ function staging(run, failures) {
   const skipped = [...new Set([...why.values()].filter(Boolean))];
   if (all.length > RUNS) skipped.push(`only ${RUNS} of ${all.length} files are run`);
   const note = skipped.length ? `; not compared: ${skipped.join(', ')}` : '';
-  if (!comparable.length) return { line: `${branch}: ${note.slice(2)}`, sure };
+  if (!comparable.length) return [`${branch}: ${note.slice(2)}`];
   let there = run.meta.there;
   if (!there || there.sha !== tip || comparable.some((s) => !there.files.includes(s))) {
     there = stagingRun(run, ref, comparable, failures);
-    if (there.skip) return { line: `${branch}: not compared (${there.skip})`, sure: false };
+    if (there.skip) return [`${branch}: not compared (${there.skip})`];
     run.keep({ there });
   }
   const left = [...there.same];
   for (const f of failures.filter((x) => comparable.includes(x.suite))) {
-    const at = TIMEOUT.test(f.message) || !norm(f.message, top) ? -1 : left.indexOf(sameAs(f, top));
+    const mine = sameAs(f, top);
+    const at = TIMEOUT.test(f.message) || !norm(f.message, top) ? -1 : left.findIndex((t) => alike(mine, t));
     if (at >= 0) { left.splice(at, 1); f.staging = 'same'; } else f.staging = there.passed.includes(`${f.suite}\0${f.name}`) ? 'passes' : 'other';
   }
-  const count = (k) => failures.filter((f) => f.staging === k).length;
-  const parts = [['same', 'fail there the same way'], ['passes', 'pass there'], ['other', 'fail there differently or by time']].filter(([k]) => count(k)).map(([k, t]) => `${count(k)} ${t}`);
-  return { line: `${branch} (${there.sha.slice(0, 10)}${older}): ${parts.join(', ')}${note}`, sure };
+  const behind = failures.some((f) => f.staging === 'passes') ? Number(git(top, 'rev-list', '--count', `HEAD..${ref}`)) : 0;
+  return [
+    `compared with clean ${branch} ${there.sha.slice(0, 10)}${older}${note}`,
+    ...(behind ? [`your branch lacks ${behind} commit${behind === 1 ? '' : 's'} of ${branch}, which may hold the repair: take ${branch} in and run again`] : []),
+  ];
 }
 
 // --- the answers ---
@@ -275,10 +281,17 @@ function judge(dir) {
   }
   const at = { repo: roots.repo, top: roots.top, cwd, meta: { cfg: [], rdb: false, ...meta } };
   // Kept in the run's own meta.json, so a second question starts nothing.
-  at.keep = (more) => { Object.assign(at.meta, more); try { fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ ...readJson(path.join(dir, 'meta.json')), ...more })); } catch { /* asked again, then */ } };
-  const compared = staging(at, run.failures);
-  run.notes.push(compared.line);
-  if (!compared.sure) run.reasons.push('');
+  at.keep = (more) => {
+    Object.assign(at.meta, more);
+    const file = path.join(dir, 'meta.json');
+    const old = readJson(file);
+    if (!old) return;
+    try {
+      fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify({ ...old, ...more }));
+      fs.renameSync(`${file}.${process.pid}`, file);
+    } catch { /* asked again, then */ }
+  };
+  run.notes.push(...staging(at, run.failures));
 
   const seen = randomSeen(roots.repo);
   const random = run.failures.filter((f) => seen.has(testKey(f, roots.top)) && exists(path.join(roots.top, f.suite)));
@@ -301,12 +314,15 @@ function judge(dir) {
 function around(text, dirs) {
   const lines = text.split('\n').map((l) => l.trimEnd()).filter(Boolean);
   const theirs = new Set(dirs.flatMap((d) => (read(path.join(d, 'summary.txt')) ?? '').split('\n').map((l) => l.trimEnd())));
-  const foreign = lines.filter((l) => !theirs.has(l) && !/^(jt|queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/.test(l));
+  const extra = lines.filter((l) => !theirs.has(l) && !/^(queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/.test(l) && !KNOWN.test(l));
+  // A `jt:` line that is not one of the usual ones ("jt: refused: ...") is a reason as it stands.
+  const foreign = extra.filter((l) => !l.startsWith('jt: '));
   const count = (re) => lines.filter((l) => re.test(l)).length;
   const last = lines.filter((l) => !/^(\[exited with code|(queue|nap|testdeck|slipway): )/.test(l)).pop() ?? '';
   const open = count(/^jt: (--maxWorkers|workers from)/) > count(/^jt: (exit \d|pass|full log)/) || !/^jt: (exit \d|pass,|full log|flaky|CONTROL)/.test(last);
   return [
     ...(open ? ['this file has no end line at its end: a run in it may still be going'] : []),
+    ...extra.filter((l) => l.startsWith('jt: ')),
     ...(foreign.length ? [`this file holds more than those runs (${foreign.length} line(s), not compared):`, ...faults(foreign.join('\n'), null).slice(-3)] : []),
   ];
 }
@@ -319,20 +335,18 @@ function explainRuns({ dirs, text }) {
     ...(text ? around(text, here) : []),
     ...runs.flatMap((r) => r.reasons),
   ];
-  if (!runs.length && !reasons.length) reasons.push('nothing in these runs is red');
   const failures = runs.flatMap((r) => r.failures.map((f) => ({ ...f, run: r })));
   const random = runs.flatMap((r) => r.random);
-  const open = failures.filter((f) => f.staging !== 'same');
-  const yours = open.filter((f) => f.staging === 'passes').length;
-  const code = reasons.length || random.length || open.length ? 1 : 0;
-  let result;
-  if (random.length) result = `RESULT: known as random: red, then ${random.includes('red again') ? 'red again' : 'green'}; it is not proven that your branch is innocent`;
-  else if (!code) result = 'RESULT: not your branch (red without it too)';
-  else if (!open.length) result = 'RESULT: not proven that your branch is innocent (see above)';
-  else result = yours === open.length && !reasons.length ? `RESULT: your branch causes ${yours} of ${failures.length} red` : `RESULT: treat ${open.length} of ${failures.length} red as yours`;
+  const counts = [['passes', 'pass on clean staging'], ['same', 'also fail on clean staging, the same way'], ['other', 'fail there differently or by time'], [undefined, 'not compared']]
+    .map(([k, says]) => [failures.filter((f) => f.staging === k).length, says]).filter(([n]) => n);
+  let result = counts.length
+    ? `RESULT: ${counts[0][0]} of ${failures.length} failed tests ${counts[0][1]}${counts.slice(1).map(([n, says]) => `, ${n} ${says}`).join('')}`
+    : runs.length || reasons.length ? 'RESULT: red, with no failed test to compare (see above)' : 'RESULT: nothing here is red';
+  if (random.length) result += `; known as random: red, then ${random.includes('red again') ? 'red again' : 'green'}`;
+  const code = runs.length || reasons.length ? 1 : 0;
 
-  const said = [...new Set(reasons.filter(Boolean))];
-  const notes = runs.flatMap((r) => r.notes);
+  const said = [...new Set(reasons)];
+  const notes = [...new Set(runs.flatMap((r) => r.notes))];
   const tail = [...notes.slice(0, 3), ...(notes.length > 3 ? [`and ${notes.length - 3} more lines of other runs`] : []), ...said.slice(0, 4), ...(said.length > 4 ? [`and ${said.length - 4} more reasons`] : []), result];
   const shown = Math.min(SHOWN, Math.max(1, Math.floor((LINES - 1 - tail.length) / 3)));
   const lines = [];
@@ -343,7 +357,7 @@ function explainRuns({ dirs, text }) {
   }
   const files = new Set(failures.map((f) => f.suite)).size;
   if (failures.length > shown) lines.push(`and ${failures.length - shown} more (${failures.length} red in ${files} file${files === 1 ? '' : 's'})`);
-  end(code, ...lines, ...tail.map((l) => cut(l, 220)));
+  end(code, ...lines, ...tail.map((l) => cut(l, l === result ? 300 : 220)));
 }
 
 function explainText({ text }) {

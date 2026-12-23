@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **`slipway why`, owner 2026-12-23.** It says why a run is red in a few lines: test, what it got, code line, whether clean staging fails the same way, and whether the test is known random (one extra run, both results said). Exit 0 only when every red thing is proven red on clean staging in the same way; a random test never is. `tsc`, eslint and guard output get their error lines and the project's repair hint.
+- **`slipway why`, owner 2026-12-23.** It says what a red run shows, in a few lines, and never whose fault it is: test, what it got, code line, and how many of the failed tests also fail on clean staging the same way; a test known as random gets one extra run. Exit 1 when anything in the input is red, 0 only when nothing is. `tsc`, eslint and guard output get their error lines and the project's repair hint.
   - The known-red list is gone (the app's editor, its route and the tag in `jt.sh`): its only writer could never run, so it stayed empty. `known-red.txt` files on disk are left alone. `flaky_suites` stays.
 - **Testdeck is now Slipway, and has a command line, owner 2026-12-23** ("start the work on the slipway project!"). It becomes the one program agents use to test, check and land their work.
   - The window, tray, icon, messages and texts say Slipway. The exe, the data folder, the port, `TESTDECK_*` and the script names stay, because running scripts use them.

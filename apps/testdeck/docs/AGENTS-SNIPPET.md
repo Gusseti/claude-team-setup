@@ -18,7 +18,7 @@ What the output lines mean:
 - Lines starting with `jt: ` follow the summary: `jt: (cached <age> ago)` (a stored result for the same code),
   `jt: (joined an identical run)`, `jt: flaky, passed on rerun: <suite>`, `jt: flaky, failed twice: <suite>`.
 - A red you do not understand: `slipway why` (or `slipway why <output file>`) gives the test, what it got, the code
-  line and whether clean staging fails the same way. Only its exit 0 says the red is not yours.
+  line and how many of them also fail on clean staging. It says what it saw; judge yourself whose red it is.
 
 How to wait:
 - Claude Code: a hook decides. When cores are free your command runs in the foreground with a 10-minute timeout;

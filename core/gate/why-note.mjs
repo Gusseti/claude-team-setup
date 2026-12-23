@@ -52,12 +52,15 @@ export function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-/** Every failed test of a result: { suite (from the repository root), name, message }. A file that failed as a whole has no name. */
+/** Every failed test of a result: { suite (from the repository root), name, message }. A file that failed as a whole, or has an
+ *  error outside its tests (an afterAll), has an entry without a name for that. */
 export function failuresOf(result, top) {
   return (result?.testResults ?? []).filter((t) => t.status === 'failed').flatMap((t) => {
     const suite = slash(path.relative(top, t.name));
-    const bad = t.assertionResults.filter((a) => a.status === 'failed');
-    return bad.length ? bad.map((a) => ({ suite, name: a.fullName, message: a.failureMessages.join('\n') })) : [{ suite, name: '', message: t.message ?? '' }];
+    const bad = t.assertionResults.filter((a) => a.status === 'failed').map((a) => ({ suite, name: a.fullName, message: a.failureMessages.join('\n') }));
+    // Beside failed tests jest puts such an error only into the file's message, in a block of its own.
+    const outside = bare(t.message ?? '').split(/^(?=\s*● )/m).filter((b) => /^\s*● Test suite failed to run/.test(b)).join('');
+    return outside || !bad.length ? [...bad, { suite, name: '', message: outside || (t.message ?? '') }] : bad;
   });
 }
 
@@ -65,7 +68,9 @@ export function failuresOf(result, top) {
 export function passedIn(result, top, { suite, name }) {
   const file = (result?.testResults ?? []).find((t) => slash(path.relative(top, t.name)) === suite);
   if (!file) return false;
-  return name ? file.assertionResults.some((a) => a.fullName === name && a.status === 'passed') && !file.assertionResults.some((a) => a.fullName === name && a.status === 'failed') : file.status !== 'failed';
+  if (!name) return !failuresOf(result, top).some((f) => f.suite === suite && !f.name);
+  const statuses = file.assertionResults.filter((a) => a.fullName === name).map((a) => a.status);
+  return statuses.includes('passed') && !statuses.includes('failed');
 }
 
 /** A whole error message as two checkouts can compare it: no colours, no stack, the checkout's folder as ".". */

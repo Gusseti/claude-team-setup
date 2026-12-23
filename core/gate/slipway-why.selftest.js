@@ -38,6 +38,8 @@ function jest(cwd, args, out) {
       other: () => 'Error: one\ntwo\nthree\nfour ' + fs.readFileSync(src('other.txt'), 'utf8').trim() + at(name, 2),
       helper: () => 'Error: the helper says no' + at(src('helper.js'), 1),
       slow: () => 'thrown: "Exceeded timeout of 5000 ms for a test."' + at(name, 2),
+      // One helper assertion, called from the first or the second of two identical lines.
+      twice: () => 'Error: status 500' + at(src('helper.js'), 1) + at(name, fs.readFileSync(src('other.txt'), 'utf8').trim() === 'there' ? 2 : 3),
     }[kind] || (() => 'Error: expect(received).toBe(expected)\n\nExpected: ' + (kind.split(' ')[1] || 'calm') + '\nReceived: ' + value + at(name, 2));
     const bad = kind === 'flaky' ? fs.existsSync(process.env.STUB_FLAG) : kind === 'many' ? value !== '1' : kind.startsWith('expect') ? value !== kind.split(' ')[1] : true;
     const assertionResults = Array.from({ length: kind === 'many' ? 20 : 1 }, (_, i) => ({ status: bad ? 'failed' : 'passed', fullName: 'case ' + i, failureMessages: bad ? [said()] : [] }));
@@ -74,7 +76,7 @@ async function main() {
   put(`${repo}/src/other.txt`, 'there\n');
   put(`${repo}/src/helper.js`, 'check(1);\n');
   put(`${tests}/jest.config.js`, 'module.exports = {};\n');
-  for (const [file, kind] of [['a', 'expect 1'], ['flaky', 'flaky'], ['gone', 'expect 1'], ['many', 'many'], ['other', 'other'], ['helper', 'helper'], ['slow', 'slow']]) put(`${tests}/${file}.test.js`, `// ${kind}\nexpect(value).toBe(1);\n`);
+  for (const [file, kind] of [['a', 'expect 1'], ['flaky', 'flaky'], ['gone', 'expect 1'], ['many', 'many'], ['other', 'other'], ['helper', 'helper'], ['slow', 'slow'], ['twice', 'twice']]) put(`${tests}/${file}.test.js`, `// ${kind}\nexpect(value).toBe(1);\nexpect(value).toBe(1);\n`);
   put(`${copy}/jt.sh`, JT);
   put(`${root}/stub.js`, STUB);
   process.env.STUB = `${root}/stub.js`;
@@ -86,7 +88,7 @@ async function main() {
   process.chdir(tests);
 
   const command = await import(pathToFileURL(`${copy}/slipway-why.mjs`).href);
-  const { note, randomSeen, treeOf } = await import(pathToFileURL(`${copy}/why-note.mjs`).href);
+  const { failuresOf, note, passedIn, randomSeen, treeOf } = await import(pathToFileURL(`${copy}/why-note.mjs`).href);
   const why = (...args) => {
     const said = [];
     const log = console.log;
@@ -116,12 +118,21 @@ async function main() {
   const tscLine = "src/a.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.";
   assert.deepStrictEqual(why(output(`> tsc\n${'noise\n'.repeat(30)}${tscLine}\n`)), { rc: 1, out: `${tscLine}\nrepair: run the type check again\nRESULT: not a jest run, so nothing is compared\n` });
 
-  // This branch's own red: test, value and line; staging passes, in a locked, detached worktree of its own.
+  // An afterAll error stands only in the file's message, beside the failed test (the form jest writes).
+  const both = { testResults: [{ name: `${repo}/x.test.js`, status: 'failed', message: '  ● one\n\n    Expected: 2\n\n  ● Test suite failed to run\n\n    cleanup broke\n', assertionResults: [{ status: 'failed', fullName: 'one', failureMessages: ['Error: x'] }] }] };
+  assert.deepStrictEqual(failuresOf(both, repo).map((f) => [f.name, /cleanup broke/.test(f.message)]), [['one', false], ['', true]]);
+  assert.strictEqual(passedIn(both, repo, { suite: 'x.test.js', name: '' }), false);
+
+  // This branch's own red: test, value and line; staging passes, in a locked, detached worktree of its own. The branch lacks a
+  // commit of staging.
+  git('checkout', '-q', 'staging');
+  git('commit', '-q', '--allow-empty', '-m', 'one more');
+  git('checkout', '-q', 'feat');
   put(`${repo}/src/value.txt`, '2\n');
   run(['a.test.js'], { ticket: '77' });
   const own = why();
   assert.strictEqual(own.rc, 1, own.out);
-  assert.match(own.out, /^tests\/a\.test\.js > case 0\n {2}got: .*Expected: 1 \| Received: 2\n {2}at tests\/a\.test\.js:2 {2}expect\(value\)\.toBe\(1\);\nstaging \([0-9a-f]+\): 1 pass there\nRESULT: your branch causes 1 of 1 red\n$/);
+  assert.match(own.out, /^tests\/a\.test\.js > case 0\n {2}got: .*Expected: 1 \| Received: 2\n {2}at tests\/a\.test\.js:2 {2}expect\(value\)\.toBe\(1\);\ncompared with clean staging [0-9a-f]+\nyour branch lacks 1 commit of staging, which may hold the repair: take staging in and run again\nRESULT: 1 of 1 failed tests pass on clean staging\n$/);
   assert.match(git('worktree', 'list', '--porcelain'), /why-staging\nHEAD [0-9a-f]+\ndetached\nlocked /);
   assert.strictEqual(git('branch', '--list', 'slipway/*'), '');
   assert.match(jestRuns()[0], /^1 /, 'the run of why is marked, so jt.sh leaves it out of the memory');
@@ -134,9 +145,15 @@ async function main() {
   // A test this branch changed or added is not compared.
   put(`${tests}/a.test.js`, '// expect 4\nexpect(value).toBe(4);\n');
   put(`${tests}/new.test.js`, '// expect 9\n');
-  run(['a.test.js', 'new.test.js']);
-  assert.match(why().out, /staging: not compared: your branch changed or added its file\nRESULT: treat 2 of 2 red as yours/);
+  run(['a.test.js'], { ticket: '78' });
+  run(['new.test.js'], { ticket: '78' });
+  // Every red run of a ticket is taken.
+  assert.match(why('78').out, /staging: not compared: your branch changed or added its file\nRESULT: 2 of 2 failed tests not compared/);
   assert.strictEqual(jestRuns().length, before);
+  // Exit 0 only where nothing is red.
+  git('checkout', '-q', '--', '.');
+  const green = run(['a.test.js']);
+  for (const input of [green.dir, output(green.summary)]) assert.deepStrictEqual(why(input), { rc: 0, out: 'RESULT: nothing here is red\n' });
   git('checkout', '-q', '--', '.');
   fs.rmSync(`${tests}/new.test.js`);
 
@@ -148,37 +165,40 @@ async function main() {
   git('checkout', '-q', 'feat');
   put(`${repo}/src/value.txt`, '2\n');
   const same = run(['a.test.js']);
-  const acquitted = why(output(same.summary));
-  assert.strictEqual(acquitted.rc, 0, acquitted.out);
-  assert.match(acquitted.out, /1 fail there the same way\nRESULT: not your branch/);
+  const red = why(output(same.summary));
+  assert.strictEqual(red.rc, 1, red.out);
+  assert.match(red.out, /\nRESULT: 1 of 1 failed tests also fail on clean staging, the same way\n$/);
   before = jestRuns().length;
 
-  // Nothing else in the input may be red or unclear (1), and every other reason of jt.sh counts (6).
+  // Everything else in the input that is red or unclear is said: another tool, a run still going, a line of jt.sh.
   const tsc = why(output(`${tscLine}\n${same.summary}`));
   assert.ok(tsc.rc === 1 && tsc.out.includes(tscLine), tsc.out);
-  const growing = why(output(`${same.summary}jt: --maxWorkers=8\n`));
-  assert.ok(growing.rc === 1 && /no end line/.test(growing.out), growing.out);
+  assert.match(why(output(`${same.summary}jt: --maxWorkers=8\n`)).out, /no end line/);
+  assert.match(why(output(`jt: refused: no test file given\n${same.summary}`)).out, /\njt: refused: no test file given\n/);
   const plain = fs.readFileSync(`${same.dir}/summary.txt`, 'utf8');
   fs.writeFileSync(`${same.dir}/summary.txt`, `jt: the pattern "x" matched no test file, so the run counts as failed\n${plain}`);
-  const pattern = why(same.dir);
-  assert.ok(pattern.rc === 1 && /matched no test file/.test(pattern.out), pattern.out);
+  assert.match(why(same.dir).out, /matched no test file/);
   fs.writeFileSync(`${same.dir}/summary.txt`, plain);
-  // A fetch that fails leaves an older staging: said, and no acquittal (9).
+  // A fetch that fails leaves an older staging: and said.
   git('remote', 'set-url', 'origin', `${root}/nowhere`);
   const older = why(same.dir);
   assert.ok(older.rc === 1 && /fetch failed: an older one/.test(older.out), older.out);
   git('remote', 'set-url', 'origin', repo);
   assert.strictEqual(jestRuns().length, before);
+  // A meta.json that cannot be read is not written over.
+  fs.writeFileSync(`${same.dir}/meta.json`, '{');
+  why(same.dir);
+  assert.strictEqual(fs.readFileSync(`${same.dir}/meta.json`, 'utf8'), '{');
 
-  // The same way means the whole error and the assertion's line, never a timeout (2). Two runs in one input are both judged (1),
+  // The same way means the whole error and every frame in the repository, never a timeout. Two runs in one input are both taken,
   // and more than 20 red tests are still a short answer.
   put(`${repo}/src/other.txt`, 'here\n');
   put(`${repo}/src/helper.js`, 'check(2);\n');
-  const mixed = run(['many.test.js', 'other.test.js', 'helper.test.js', 'slow.test.js', 'gone.test.js']);
-  const both = why(output(`${same.summary}${mixed.summary}`));
-  assert.ok(both.rc === 1 && both.out.trim().split('\n').length <= 12, both.out);
-  assert.match(both.out, /\nand \d+ more \(25 red in 6 files\)\n/);
-  assert.match(both.out, /: 20 fail there the same way, 3 fail there differently or by time; not compared: its file is not on staging\nRESULT: treat 4 of 25 red as yours/);
+  const mixed = run(['many.test.js', 'other.test.js', 'helper.test.js', 'slow.test.js', 'twice.test.js', 'gone.test.js']);
+  const two = why(output(`${same.summary}${mixed.summary}`));
+  assert.ok(two.rc === 1 && two.out.trim().split('\n').length <= 12, two.out);
+  assert.match(two.out, /\nand \d+ more \(26 red in 7 files\)\n/);
+  assert.match(two.out, /not compared: its file is not on staging\nRESULT: 21 of 26 failed tests also fail on clean staging, the same way, 4 fail there differently or by time, 1 not compared\n$/);
   git('checkout', '-q', '--', '.');
 
   // The staging folder: held, left behind and not ours. None of these starts a run or changes a file there.
@@ -196,7 +216,7 @@ async function main() {
   fs.rmSync(`${lock}.run`);
   put(`${wt}/left.txt`, 'by a test\n');
   put(lock, dead);
-  refused(/holds files that a run left there/);
+  refused(/a run left left\.txt in \.claude\/worktrees\/why-staging: delete it there and ask again/);
   fs.rmSync(`${wt}/left.txt`);
   git('worktree', 'unlock', wt);
   fs.renameSync(wt, `${root}/moved`);
@@ -211,16 +231,16 @@ async function main() {
   refused(/could not be made \(exit 3\)/);
   fs.writeFileSync(`${copy}/new-worktree.sh`, real);
   assert.strictEqual(jestRuns().length, before);
-  // A change a test made to a tracked file is discarded (7), and a config of this checkout is the one of the staging folder (9).
+  // A change a test made to a tracked file is discarded, and a config of this checkout is the one of the staging folder.
   fs.writeFileSync(`${wt}/src/value.txt`, '9\n');
-  assert.strictEqual(why(next.dir).rc, 0);
+  assert.match(why(next.dir).out, /RESULT: 1 of 1 failed tests also fail on clean staging/);
   assert.strictEqual(fs.readFileSync(`${wt}/src/value.txt`, 'utf8').trim(), '2');
   assert.ok(jestRuns().pop().includes(`--config=${wt}/tests/jest.config.js`), jestRuns().pop());
   const outside = run(['a.test.js'], { args: [`--config=${root}/other.config.js`] });
   assert.match(why(outside.dir).out, /config outside this checkout/);
   git('checkout', '-q', '--', '.');
 
-  // Random (4): red and then green of the same files on the same code, by test and error.
+  // Random: red and then green of the same files on the same code, by test and error.
   fs.rmSync(`${tmp}/jt-red`, { recursive: true, force: true });
   const flaky = (red, files = ['flaky.test.js']) => { if (red) put(flag, ''); else fs.rmSync(flag, { force: true }); return run(files); };
   flaky(true);
@@ -241,14 +261,14 @@ async function main() {
   assert.match(randomLog()[0], /^\d+\ttests\/flaky\.test\.js\t[0-9a-f]{40}\t.*\/repo\t"case 0"\t[0-9a-f]{40}$/);
   assert.strictEqual(randomSeen(repo, Date.now() / 1000 + 15 * 86400).size, 0);
 
-  // A random test gets exactly one extra run and never acquits (3), whether that run is green or red.
+  // A random test gets exactly one extra run, and its outcome is said.
   for (const [again, word] of [[false, 'green'], [true, 'red again']]) {
     const red = flaky(true);
     if (!again) fs.rmSync(flag);
     before = jestRuns().length;
     const said = why(red.dir);
     assert.strictEqual(jestRuns().length - before, 2, 'staging once and one extra run');
-    assert.ok(said.rc === 1 && lastLine(said) === `RESULT: known as random: red, then ${word}; it is not proven that your branch is innocent`, said.out);
+    assert.ok(said.rc === 1 && lastLine(said).endsWith(`; known as random: red, then ${word}`), said.out);
     assert.deepStrictEqual(why(red.dir), said);
     assert.strictEqual(jestRuns().length - before, 2);
   }
