@@ -15,6 +15,8 @@ mod settings;
 pub(crate) mod theme;
 mod worktrees;
 
+pub(crate) use disk::{fmt_bytes, shown_path};
+
 use crate::config::Config;
 use crate::history::History;
 use crate::naming::Named;
@@ -312,7 +314,7 @@ fn processes(n: u32) -> String {
 }
 
 /// "780 MB", "1.4 GB".
-fn size(mb: f32) -> String {
+pub(crate) fn size(mb: f32) -> String {
     match mb {
         mb if mb < 1000.0 => format!("{mb:.0} MB"),
         mb => format!("{:.1} GB", mb / 1024.0),
@@ -658,11 +660,18 @@ mod tests {
         std::fs::write(dir.join("claude/gate/jt.sh"), "x").unwrap();
         std::fs::write(dir.join("claude/gate/testdeck-client.sh"), "x").unwrap();
         app.disk.temp = Some(dir.join("temp"));
+        app.hub.shared.lock().look.temp = dir.join("temp");
         app.settings.ai.dirs = Some(crate::scripts::Dirs {
             gate: dir.join("claude/gate"),
             claude: dir.join("claude"),
         });
         dir
+    }
+
+    /// The test folders are measured, and the look at the worktrees has ended.
+    fn looked(app: &TestdeckApp) -> bool {
+        let look = &app.hub.shared.lock().look;
+        app.disk.ready() && !look.busy && look.at.is_some()
     }
 
     /// Draws until `ready`: the background reads of a page have arrived.
@@ -703,7 +712,7 @@ mod tests {
         assert!(!shared.lock().config.kill_leftovers, "off by default");
         app.disk.show_list();
         for width in [1200.0, 420.0] {
-            let drawn = draw_when(&mut app, CLEANUP_PAGE, width, |a| a.disk.ready()).0;
+            let drawn = draw_when(&mut app, CLEANUP_PAGE, width, looked).0;
             has(
                 &drawn,
                 &[
@@ -753,7 +762,7 @@ mod tests {
         let dir = scratch(&mut app, "wake");
         let _scratch_dir = crate::mirror::Scratch(dir.clone());
         app.orphans.seed(Vec::new());
-        let delay = draw_when(&mut app, CLEANUP_PAGE, 1000.0, |a| a.disk.ready()).1;
+        let delay = draw_when(&mut app, CLEANUP_PAGE, 1000.0, looked).1;
         assert!(
             delay > Duration::from_secs(1) && delay <= Duration::from_secs(30),
             "{delay:?}"
@@ -1321,29 +1330,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A PC whose team-setup.env names the repository of a test.
-    struct Pc(std::path::PathBuf);
-    impl crate::lanes::Host for Pc {
-        fn gate(&self) -> Option<std::path::PathBuf> {
-            None
-        }
-        fn config_file(&self) -> Option<std::path::PathBuf> {
-            Some(self.0.clone())
-        }
-        fn probe(&self, _port: u16, _version: &str) -> crate::lanes::Port {
-            crate::lanes::Port::Closed
-        }
-        fn mysqld(&self, _port: u16) -> Option<crate::lanes::Mysqld> {
-            None
-        }
-        fn start(&self, _lock: &std::path::Path, _lane: usize) -> Result<i32, String> {
-            Err("no lanes".into())
-        }
-        fn stop_idle(&self) -> Result<i32, String> {
-            Err("no lanes".into())
-        }
-    }
-
     #[test]
     fn a_worktree_with_work_goes_only_after_the_second_question() {
         let yard = crate::worktrees::tests::Yard::new("ui");
@@ -1351,7 +1337,7 @@ mod tests {
         let finished = yard.idle("w8");
         std::fs::write(tree.join("new.js"), "x").unwrap();
         let (mut app, shared) = app_with(Deps {
-            lanes: Arc::new(Pc(yard.setup_file())),
+            lanes: Arc::new(yard.pc()),
             ..Deps::fake()
         });
         let dir = scratch(&mut app, "trees");
@@ -1363,7 +1349,6 @@ mod tests {
         shared.lock().removals.stopped = Some("jest is gone from the shared install".into());
         crate::leftovers::auto_remove(&shared, &dir.join("temp"), &[]);
         assert!(finished.exists() && shared.lock().removals.last.is_some());
-        let looked = |a: &TestdeckApp| a.disk.ready() && a.worktrees.note().is_some();
         let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, looked).0;
         has(
             &drawn,
@@ -1383,7 +1368,7 @@ mod tests {
         click(&mut app, &ctx, CLEANUP_PAGE, "Keep");
         click(&mut app, &ctx, CLEANUP_PAGE, "Remove");
         click(&mut app, &ctx, CLEANUP_PAGE, "Delete");
-        let done = |a: &TestdeckApp| a.worktrees.note().is_some_and(|n| !n.is_empty());
+        let done = |a: &TestdeckApp| looked(a) && !a.hub.shared.lock().look.note.is_empty();
         let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, done).0;
         has(
             &drawn,

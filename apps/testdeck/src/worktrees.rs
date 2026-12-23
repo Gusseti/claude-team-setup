@@ -1,7 +1,8 @@
 //! Finished git worktrees: which of them may go, why the others stay, and the removal itself.
 //!
-//! `Keeper::list` only reads, and is the one list of reasons: the window shows it, the automatic removal takes its
-//! `Goes`, and `examples/removals.rs` prints it. `Keeper::remove` judges the worktree again before it touches it.
+//! `Keeper::list` only reads, and is the one list of reasons: the window and `slipway clean` show it (`clean.rs`), the
+//! automatic removal takes its `Goes`, and `examples/removals.rs` prints it. `Keeper::remove` judges the worktree again
+//! before it touches it.
 //!
 //! The danger is `node_modules`: in a worktree it is a junction to the install every worktree shares, and a delete that
 //! follows it empties that install for everybody (`git worktree remove` does). So a removal knows every link before it
@@ -61,6 +62,8 @@ const GIT_TIME: Duration = Duration::from_secs(120);
 
 /// One removal at a time, whoever asks.
 static REMOVAL: Mutex<()> = Mutex::new(());
+/// One look through all worktrees at a time.
+static LIST: Mutex<()> = Mutex::new(());
 
 /// Where the worktrees are, from team-setup.env.
 #[derive(Clone, Debug)]
@@ -190,6 +193,8 @@ pub struct Tree {
     pub reason: String,
     /// Commits that are not in the integration branch.
     pub unmerged: u64,
+    /// Something in it may exist nowhere else: a file that is not committed, or a commit that is not merged.
+    pub work: bool,
     /// The links that may be taken away, below `path`.
     links: Vec<PathBuf>,
     /// The last write in the folder to the full precision of the disk: two edits can be in one second.
@@ -566,6 +571,7 @@ impl Keeper<'_> {
     /// Every worktree directly in the worktrees folder, with its verdict. Reads only. Blocking: git, GitHub and a walk
     /// through every folder.
     pub fn list(&self) -> Result<Vec<Tree>, String> {
+        let _one = LIST.lock().unwrap_or_else(|e| e.into_inner());
         self.shared()?;
         let live = (self.live)();
         let entries = self.repo.entries()?;
@@ -598,6 +604,7 @@ impl Keeper<'_> {
             verdict: Verdict::Never,
             reason: String::new(),
             unmerged: 0,
+            work: false,
             links: Vec::new(),
             last: None,
             state: String::new(),
@@ -730,6 +737,7 @@ impl Keeper<'_> {
                 n => format!("{n} files git ignores, the first is {first}"),
             });
         }
+        t.work = !why.is_empty();
         let quiet = self.now.saturating_sub(t.newest);
         let contained = t.unmerged == 0 || self.only_clean_merges(&t.head)?;
         if contained && quiet >= QUIET {
@@ -758,6 +766,7 @@ impl Keeper<'_> {
         if contained {
             why.push("no merged pull request, and used in the last 24 hours".into());
         } else {
+            t.work = true;
             let lost = count(&["rev-list", "--count", &t.head, "--not", "--remotes=origin"])?;
             let mut text = format!("{} not in {base}", plural(t.unmerged as usize, "commit"));
             if lost > 0 {
@@ -1096,6 +1105,29 @@ pub(crate) mod tests {
         _guard: crate::mirror::Scratch,
     }
 
+    /// A PC whose team-setup.env names the repository of a test.
+    pub(crate) struct Pc(PathBuf);
+    impl crate::lanes::Host for Pc {
+        fn gate(&self) -> Option<PathBuf> {
+            None
+        }
+        fn config_file(&self) -> Option<PathBuf> {
+            Some(self.0.clone())
+        }
+        fn probe(&self, _port: u16, _version: &str) -> crate::lanes::Port {
+            crate::lanes::Port::Closed
+        }
+        fn mysqld(&self, _port: u16) -> Option<crate::lanes::Mysqld> {
+            None
+        }
+        fn start(&self, _lock: &Path, _lane: usize) -> Result<i32, String> {
+            Err("no lanes".into())
+        }
+        fn stop_idle(&self) -> Result<i32, String> {
+            Err("no lanes".into())
+        }
+    }
+
     pub(crate) fn g(dir: &Path, args: &[&str]) -> String {
         let mut all = vec!["-c", "user.name=t", "-c", "user.email=t"];
         all.extend(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]);
@@ -1194,12 +1226,12 @@ pub(crate) mod tests {
         }
 
         /// The team-setup.env of a PC with this repository.
-        pub(crate) fn setup_file(&self) -> PathBuf {
+        pub(crate) fn pc(&self) -> Pc {
             let path = self.top.join("team-setup.env");
             let main = self.main().display();
             let text = format!("TEAM_REPO=\"{main}\"\nTEAM_SHARED_INSTALL_WORKTREE=\"wShared\"\nTEAM_GATE_WORKTREE=\"wGate\"\n");
             file(&path, &text);
-            path
+            Pc(path)
         }
 
         /// A commit in the worktree, pushed.
@@ -1356,6 +1388,8 @@ pub(crate) mod tests {
             Verdict::Stays,
             "used in the last hour",
         );
+        assert!(y.tree_of("w1", &[], HOUR + 60).work);
+        assert!(!y.tree_of("w1", &merged, 60).work, "its work is merged");
         is(
             y.verdict("w1", &merged, HOUR + 60),
             Verdict::Goes,

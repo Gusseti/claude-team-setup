@@ -349,6 +349,10 @@ impl JobSink for History {
         History::last_suite_total(self, command)
     }
 
+    fn job_paths(&self) -> Vec<crate::folders::JobPath> {
+        History::job_paths(self)
+    }
+
     fn record(&self, job: &FinishedJob) {
         if let Err(e) = self.insert(job) {
             eprintln!(

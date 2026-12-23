@@ -5,6 +5,7 @@ pub mod app;
 pub mod autostart;
 pub mod broker;
 pub mod cache;
+pub mod clean;
 pub mod config;
 pub mod folders;
 pub mod guard;

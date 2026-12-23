@@ -16,6 +16,10 @@ good, 2 wrong use, 5 the app does not answer.
 - `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
 - `slipway test [<files>]`: runs test files through `jt.sh`, from any folder; without files, those the worktree changes.
 - `slipway check [<pr>]`: the quick checks of `check-receipt.sh`; `--full` is the full check with receipt.
+- `slipway clean`: which finished worktrees and leftovers go by themselves, which worktrees stay and why (unsaved or unmerged
+  work first), and programs without a job (`clean.rs`). It only shows; "What it removes by itself" has the rules. It prints
+  the last look of the Cleanup page with its age. When that is over 10 minutes old it looks again first and waits 45 seconds for
+  it; exit 1 when there is no list to show. Test folders are not in it.
 - `slipway land <pr> --close <issue>`: full check, merge, deploy, close, without the agent. `slipway land --help` has the options.
   - `core/gate/land.sh` does the work and `core/hooks/merge-guard.js` keeps the rules; the app only gives the turn
     (`POST /landing`, `landing.rs`), so one landing at a time takes the integration branch in and merges. The full check and the
@@ -95,7 +99,8 @@ time, path, size and reason.
   browser profiles nobody wrote to for 24 hours (48 in a scratchpad).
 
 The Cleanup page shows every worktree with its size and the reason it stays. Its Remove button asks once more. To see
-what would go, without removing anything: `cargo run --release --example removals`.
+what would go, without removing anything: `slipway clean`, or, without the app and with every worktree,
+`cargo run --release --example removals`.
 
 ## The staging watch
 

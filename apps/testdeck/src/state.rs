@@ -308,6 +308,10 @@ pub trait JobSink: Send + Sync {
     fn last_suite_total(&self, _command: &str) -> Option<u32> {
         None
     }
+    /// Where the recorded jobs ran.
+    fn job_paths(&self) -> Vec<crate::folders::JobPath> {
+        Vec::new()
+    }
 }
 pub struct NullSink;
 impl JobSink for NullSink {
@@ -367,6 +371,8 @@ pub struct Core {
     pub jt_cleaned: Option<(u32, usize, u64)>,
     /// The automatic removal of worktrees and leftovers.
     pub removals: crate::removal::Removals,
+    /// The last look at the worktrees and leftovers.
+    pub look: crate::clean::Look,
     /// What the staging watch found wrong; None while it is good or off.
     pub staging: Option<String>,
     /// The tray toggle.
@@ -765,6 +771,7 @@ impl AppState {
             script_seen: None,
             jt_cleaned: None,
             removals: Default::default(),
+            look: Default::default(),
             staging: None,
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
