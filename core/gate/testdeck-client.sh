@@ -366,16 +366,6 @@ td_failed_first() {
 # td_flaky_list: the flaky_suites list, one path fragment per line.
 td_flaky_list() { _td_text /flaky; }
 
-# td_known_red: the known-red-on-staging list (known-red.txt in the data folder), one entry per line.
-td_known_red() { _td_text /known_red; }
-
-# td_known_red_add <suite...>: adds suites to the known-red list (the broker skips duplicates).
-td_known_red_add() {
-  local s e body=""
-  for s in "$@"; do _td_esc e "$s"; body+="${body:+,}\"$e\""; done
-  [ -n "$body" ] && _td_text /known_red "{\"suites\":[$body]}" >/dev/null
-}
-
 # td_in_list <suite> <list>: 0 when a non-empty, non-comment line of the list is a substring of the suite path
 # (backslashes compared as slashes).
 td_in_list() {

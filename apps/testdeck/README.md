@@ -14,6 +14,9 @@ need no change. Without Slipway they use the file queue.
 good, 2 wrong use, 5 the app does not answer.
 
 - `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
+- `slipway why [ticket | log | run folder]`: why a run is red, in a few lines, and whether clean staging fails the same
+  way (run in the locked worktree `why-staging`). A test file that was red and then green on the same code within 14 days
+  (`random.log` in the data folder, written by `why-note.mjs`) gets one extra run. It does not need the app.
 
 ## The old name
 
@@ -42,9 +45,9 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   waiting gate, Start with Windows (off by default) and Quit.
 - **Options of the exe:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
   uses another port (0 = any free one).
-- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`, `removed.log`). The environment
+- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `random.log`, `removed.log`). The environment
   variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
-- **First start:** copies the settings, history, cache and known-red list of the Testdeck add-on of Toolboks once from
+- **First start:** copies the settings, history and cache of the Testdeck add-on of Toolboks once from
   `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`. It only reads that folder and never overwrites a file the new
   folder already has. A config that still holds the old defaults (0.75 GB per worker, 8 workers per run) gets the new
   ones once.

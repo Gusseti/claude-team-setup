@@ -454,6 +454,16 @@ _jt_run() {
   return "$rc"
 }
 JT_STALLED=""
+# _jt_note <exit code>: what `slipway why` needs of a red run, and of a green one after a red in this folder (why-note.mjs).
+# Best effort: it never changes the exit code, and a green run without an earlier red starts nothing.
+_jt_note() {
+  local mark="${PWD//[^A-Za-z0-9]/_}"
+  [ ${#mark} -gt 180 ] && mark="${mark: -180}"
+  mark="${TMPDIR:-/tmp}/jt-red/$mark"
+  [ "$1" -ne 0 ] || [ -f "$mark" ] || return 0
+  node "$(dirname "${BASH_SOURCE[0]}")/why-note.mjs" "$1" "$DIR" "$mark" "${TD_TICKET:-}" "${_jt_orig[@]}" >/dev/null 2>&1
+  return 0
+}
 
 while :; do
 [ "$JT_REQUEUES" -gt 0 ] && rm -f "$JSON" "$DIR/proven.txt"
@@ -495,6 +505,7 @@ if [ ! -s "$JSON" ]; then
   echo "jt: full log $LOG"
   [ -d "${TEAM_TMP_DIR:-/tmp}/jt-proven" ] && { export TEAM_TMP_DIR; node "$JT_PROVEN" drop 2>/dev/null; }
   _jt_store
+  _jt_note "$CODE"
   exit "$CODE"
 fi
 
@@ -624,17 +635,6 @@ _jt_after() {
       [ ${#still[@]} -eq 0 ] && CODE=0
     fi
   fi
-  # 3. Known red: tag the failures that also fail on staging. A gate run on a clean origin/staging adds its failures.
-  if [ ${#still[@]} -gt 0 ]; then
-    local red head
-    if red=$(td_known_red) && [ -n "$red" ]; then
-      for s in "${still[@]}"; do td_in_list "$s" "$red" && _jt_tag "jt: known red on staging: $s"; done
-    fi
-    if [ -n "${GATE_EXCL_HELD:-}" ] && head=$(git rev-parse HEAD 2>/dev/null) \
-      && [ "$head" = "$(git rev-parse origin/staging 2>/dev/null)" ] && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
-      td_known_red_add "${still[@]}"
-    fi
-  fi
   # A run that left out proven files is not stored: the stored answer would outlive a store that was switched off since.
   if grep -q '^proven' "$DIR/proven.txt" 2>/dev/null; then _jt_store; else _jt_store "$CODE" "$DIR/summary.txt"; fi
   return 0
@@ -654,4 +654,5 @@ fi
 if [ -n "${JT_PROVEN_KEY:-}" ] && [ -z "$JT_HUNG$JT_STALLED$LATE$NOMATCH" ]; then
   node "$JT_PROVEN" store "$JT_PROVEN_KEY" "$JSONP" "${_jt_orig[@]}" 2>/dev/null
 fi
+_jt_note "$CODE"
 exit "$CODE"

@@ -37,11 +37,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/cache/wait", post(crate::cache::wait))
         .route("/cache/store", post(crate::cache::store))
         .route("/failed_first", post(crate::cache::failed_first))
-        .route("/flaky", get(crate::known_red::flaky))
-        .route(
-            "/known_red",
-            get(crate::known_red::get).post(crate::known_red::add),
-        )
+        .route("/flaky", get(crate::cache::flaky))
         .layer(middleware::from_fn_with_state(shared.clone(), seen))
         .layer(middleware::from_fn(loopback_only))
         .with_state(shared)

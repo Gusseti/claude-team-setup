@@ -16,8 +16,9 @@ What the output lines mean:
 - jt.sh prints one `FAIL <file> > <test>: <error>` line per failing test, then the jest `Tests:` and `Test Suites:`
   lines and the path of the full log. Read a single failure with `grep -n -A 30 "<test name>" <log path>`.
 - Lines starting with `jt: ` follow the summary: `jt: (cached <age> ago)` (a stored result for the same code),
-  `jt: (joined an identical run)`, `jt: flaky, passed on rerun: <suite>`, `jt: flaky, failed twice: <suite>`,
-  `jt: known red on staging: <suite>` (also fails on a clean staging, not caused by you).
+  `jt: (joined an identical run)`, `jt: flaky, passed on rerun: <suite>`, `jt: flaky, failed twice: <suite>`.
+- A red you do not understand: `slipway why` (or `slipway why <output file>`) gives the test, what it got, the code
+  line and whether clean staging fails the same way.
 
 How to wait:
 - Claude Code: a hook decides. When cores are free your command runs in the foreground with a 10-minute timeout;

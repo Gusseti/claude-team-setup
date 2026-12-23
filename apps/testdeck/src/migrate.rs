@@ -5,14 +5,13 @@ use std::path::{Path, PathBuf};
 /// The marker written when the copy is done, so it happens once and a file the user later deletes stays deleted.
 const DONE: &str = "migrated-from-toolboks.txt";
 
-/// The files that carry settings, history, cache and the known-red list. The history's `-shm` file is left out: it is
+/// The files that carry settings, history and cache. The history's `-shm` file is left out: it is
 /// rebuilt when the database opens, and a copy of a running process's one would be wrong.
-const FILES: [&str; 6] = [
+const FILES: [&str; 5] = [
     "history.db",
     "history.db-wal",
     "cache.db",
     "cache.db-wal",
-    "known-red.txt",
     // Last: its presence in the old folder is what makes the data worth copying.
     "config.toml",
 ];
@@ -98,7 +97,6 @@ mod tests {
             ("history.db-wal", "wal"),
             ("history.db-shm", "shm"),
             ("cache.db", "cache"),
-            ("known-red.txt", "a/b\n"),
         ] {
             std::fs::write(old.join(name), body).unwrap();
         }
@@ -130,13 +128,7 @@ mod tests {
             panic!("nothing was copied")
         };
         assert!(kept.is_empty());
-        for name in [
-            "config.toml",
-            "history.db",
-            "history.db-wal",
-            "cache.db",
-            "known-red.txt",
-        ] {
+        for name in ["config.toml", "history.db", "history.db-wal", "cache.db"] {
             assert!(copied.contains(&name.to_string()), "{name}");
             assert_eq!(
                 std::fs::read(new.join(name)).unwrap(),
@@ -153,9 +145,9 @@ mod tests {
             "the old folder is exactly as it was"
         );
         // A second start does nothing, also after the user deleted a copied file.
-        std::fs::remove_file(new.join("known-red.txt")).unwrap();
+        std::fs::remove_file(new.join("cache.db")).unwrap();
         assert_eq!(first_start(&old, &new).unwrap(), Outcome::AlreadyDone);
-        assert!(!new.join("known-red.txt").exists());
+        assert!(!new.join("cache.db").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -171,7 +163,7 @@ mod tests {
             panic!("nothing was copied")
         };
         assert_eq!(kept, ["history.db", "config.toml"]);
-        assert!(copied.contains(&"known-red.txt".to_string()));
+        assert!(copied.contains(&"history.db-wal".to_string()));
         assert_eq!(
             std::fs::read_to_string(new.join("config.toml")).unwrap(),
             "port = 4711\n"
