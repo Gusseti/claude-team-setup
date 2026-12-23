@@ -5,7 +5,7 @@
 # Slipway: when the Slipway broker answers on 127.0.0.1, slot_take and slot_excl ask it first; it mirrors its
 # grants into $SLOTDIR (1.0: up to $SLOTDIR/12). When it is down or dies mid-wait, the file queue below runs as before,
 # and it counts every live numbered dir, not only 1..SLOTS, so the jobs of a broker that died still count (T7).
-# TESTDECK_DISABLE=1 skips Slipway. A request cancelled in the Slipway window exits the caller with 3.
+# A request cancelled in the Slipway window exits the caller with 3.
 SLOTS="${JT_SLOTS:-2}"; SLOTDIR="${TMPDIR:-/tmp}/jt-slots"; mkdir -p "$SLOTDIR"
 # The installed copy next to this file, never the Slipway dev checkout. Missing: Slipway is skipped.
 TESTDECK_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
@@ -70,7 +70,7 @@ _slot_reap() { [ -d "$1" ] && ! _slot_live "$1" && [ -n "$(find "$1" -maxdepth 0
 # Ask Slipway: 0 granted (the EXIT trap releases), 1 not available (use the file queue); cancelled exits 3.
 # td_acquire reaps dead slot dirs with _slot_reap before every poll.
 _slot_td() {
-  [ -z "${TESTDECK_DISABLE:-}" ] && declare -F td_acquire >/dev/null || return 1
+  declare -F td_acquire >/dev/null || return 1
   local rc
   td_acquire "$@"; rc=$?
   [ $rc -eq 3 ] && exit 3

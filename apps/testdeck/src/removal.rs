@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-/// The end of the name of a folder that is being deleted. Only Testdeck gives it, after every check has passed; what a
+/// The end of the name of a folder that is being deleted. Only Slipway gives it, after every check has passed; what a
 /// crash or a program that opened a file in it leaves is deleted at the next cleanup.
 pub const REMOVED: &str = ".testdeck-removed";
 /// The log starts again at this size; the one before is kept as `removed.old.log`.
@@ -127,7 +127,7 @@ impl Look {
 pub struct Removals {
     /// Local minutes of the last run, and how many things and bytes it removed.
     pub last: Option<(u32, usize, u64)>,
-    /// Why no worktree is removed until Testdeck starts again: the shared install lost something.
+    /// Why no worktree is removed until Slipway starts again: the shared install lost something.
     pub stopped: Option<String>,
 }
 
@@ -253,7 +253,7 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
     std::fs::remove_dir_all(&gone)
 }
 
-/// Writes the log line of a removed thing beside config.toml. A Testdeck without a config file (tests) has no log.
+/// Writes the log line of a removed thing beside config.toml. A Slipway without a config file (tests) has no log.
 pub fn log(s: &AppState, path: &Path, bytes: u64, why: &str) {
     let Some(file) = log_file(s) else { return };
     let line = format!("{}\n", line(path, bytes, why));

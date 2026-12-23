@@ -1027,7 +1027,7 @@ TEAM_RDB_IDLE_MIN=20 # minutes
             requester: "wB472".into(),
             team: String::new(),
             priority: 0,
-            own_priority: false,
+            first: false,
             log_glob: None,
             shell_pid: None,
             win_pid: None,

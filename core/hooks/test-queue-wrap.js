@@ -115,7 +115,7 @@ async function hook(input) {
   const cmd = input?.tool_input?.command;
   const wrapped = typeof cmd === 'string' ? wrap(cmd) : null;
   const heavy = !!wrapped || (typeof cmd === 'string' && callsGate(cmd));
-  const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT) || 47123), input.tool_input, !!input.agent_id) : null;
+  const d = heavy ? decide(await status(Number(process.env.TESTDECK_PORT || 47123)), input.tool_input, !!input.agent_id) : null;
   const quiet = !wrapped && !d && typeof cmd === 'string' ? quietWait(cmd) : null;
   if (quiet) return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input.tool_input, command: quiet } } };
   if (!wrapped && !d) return null;
