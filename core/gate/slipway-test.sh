@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# slipway test [<files>] [<options of jt.sh>]: runs test files; without files, those this worktree adds or changes
+#
+# Works from any folder of a worktree. A path may start at the current folder, the top of the worktree or the folder with the jest
+# config; a folder means the test files in it. Which files need the real database it asks the project (TEAM_RELATED_TESTS_CMD, also
+# used by check-receipt.sh); --rdb forces it. Files of both kinds make two runs.
+# Every other option goes to jt.sh as it is (-t '<name>', --shard 1/2, --full). A list of the caller (--files-from <file>, its paths
+# from the jest folder) also stays as it is: --rdb is then yours to give.
+# Output and exit code are those of jt.sh; of two runs, the first that is not 0. 2: wrong use, nothing ran.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+stop() { echo "slipway: $*" >&2; exit 2; }
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+unix() { case "$1" in [A-Za-z]:[\\/]*) cygpath -u "$1" ;; *) printf '%s' "${1//\\//}" ;; esac; }
+abs() { (cd "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd; }); }   # one spelling of a folder, so that two can be compared
+named=(); opts=(); rdb=""; full=(); list=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 0 ;;
+    --rdb) rdb=1 ;;
+    --full) full=(--full) ;;
+    --files-from) list="${2:-}"; [ -n "$list" ] || stop "--files-from takes a file"; shift ;;
+    --files-from=*) list="${1#*=}" ;;
+    --selectProjects|--projects) opts+=("$1"); while [ $# -gt 1 ] && [[ $2 != -* ]]; do opts+=("$2"); shift; done ;;
+    # The options jt.sh reads with a value.
+    --config|-c|--rootDir|--maxWorkers|-w|--testTimeout|--reporters|-t|--testNamePattern|--cacheDirectory|--outputFile|--shard|--seed)
+      opts+=("$1"); [ $# = 1 ] || { opts+=("$2"); shift; } ;;
+    -*) opts+=("$1") ;;
+    *) named+=("$1") ;;
+  esac
+  shift
+done
+top="$(git rev-parse --show-toplevel 2>/dev/null)" && top="$(abs "$top")" || stop "not inside a git worktree"
+. "$here/config.sh"
+from="$(abs .)"
+if [ -n "$list" ]; then
+  list="$(unix "$list")"; [[ $list = /* ]] || list="$PWD/$list"
+  opts+=(--files-from "$(native "$list")")
+fi
+cd "$top" || exit 2
+# From here on a path starts at the top of the worktree.
+files_of() { git -c core.quotePath=false ls-files -co --exclude-standard -- "$@" | while IFS= read -r f; do [ ! -e "$f" ] || printf '%s\n' "$f"; done; }
+only_tests() { grep -E '\.(test|spec)\.[cm]?[jt]sx?$'; }
+mapfile -t jest < <(files_of '*jest.config.*' | sed 's|^[^/]*$|./&|; s|/[^/]*$||' | sort -u)
+[ "${#jest[@]}" -gt 0 ] || stop "no jest.config file in $top"
+# jest_of <folder>: the nearest folder upwards with a jest config.
+jest_of() {
+  local d="$1" j
+  while :; do
+    for j in "${jest[@]}"; do [ "$j" != "$d" ] || { printf '%s' "$j"; return 0; }; done
+    case "$d" in .) return 1 ;; */*) d="${d%/*}" ;; *) d=. ;; esac
+  done
+}
+sub="${from#"$top"}"; sub="${sub#/}"
+home="$(jest_of "${sub:-.}")" || home="$(jest_of "${TEAM_RELATED_RUN_DIR:-.}")" || { [ "${#jest[@]}" != 1 ] || home="${jest[0]}"; }
+
+files=()
+if [ "${#named[@]}" -gt 0 ]; then
+  for n in "${named[@]}"; do
+    p="$(unix "$n")"; found=""
+    for d in "$from" . ${home:+"$home"} "${jest[@]}"; do
+      f="$d/$p"; [[ $p != /* ]] || f="$p"
+      [ -e "$f" ] || continue
+      if [ -d "$f" ]; then f="$(abs "$f")/."; else f="$(abs "${f%/*}")/${f##*/}"; fi
+      [[ $f = "$top"/* ]] || continue
+      f="${f#"$top"/}"; [ "$f" = . ] || f="${f%/.}"
+      if [ -d "$f" ]; then mapfile -t found < <(files_of ":(literal)$f" | only_tests); else found=("$f"); fi
+      [ -z "${found[*]}" ] || break
+    done
+    [ -n "${found[*]}" ] || stop "no such test file: $n"
+    files+=("${found[@]}")
+  done
+elif [ -z "$list" ]; then
+  base="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)" || stop "no common commit with origin/$TEAM_INTEGRATION_BRANCH: name the test files"
+  mapfile -t files < <({ git -c core.quotePath=false diff --name-only --no-renames --diff-filter=AM "$base"; git -c core.quotePath=false ls-files -o --exclude-standard; } | only_tests | sort -u)
+  [ "${#files[@]}" -gt 0 ] || stop "this worktree adds or changes no test file: name the ones to run"
+  echo "slipway: no file named, so this runs the ${#files[@]} test file(s) this worktree adds or changes" >&2
+fi
+
+dir=""
+for f in "${files[@]}"; do
+  case "$f" in */*) d="${f%/*}" ;; *) d=. ;; esac
+  d="$(jest_of "$d")" || d="$home"
+  [ -z "$dir" ] || [ "$dir" = "$d" ] || stop "the files belong to two jest folders, $d and $dir: name those of one"
+  dir="$d"
+done
+dir="${dir:-$home}"
+[ -n "$dir" ] || stop "more than one folder has a jest config (${jest[*]}): start this in the right one"
+
+client=server/node_modules/.prisma/client/schema.prisma; schema=server/prisma/schema.prisma   # as in own-prisma-client.sh
+# jt <--rdb or nothing> <files>: one run. jt.sh reads --rdb only as the first argument and --full only behind it.
+jt() {
+  local first=() names=() f up="" text l; [ -z "$1" ] || first=("$1"); shift
+  [ "$dir" = . ] || up="$(printf '%s' "$dir" | sed 's|[^/]\{1,\}|..|g')/"
+  for f; do if [ "$dir" = . ]; then names+=("$f"); elif [[ $f = "$dir"/* ]]; then names+=("${f#"$dir"/}"); else names+=("$up$f"); fi; done
+  # Names are patterns for jest, and a command line has a limit: such names go in a list. Its name is its content, so jt.sh knows the run again.
+  text="${names[*]}"
+  if [ -z "$list" ] && [ $# -gt 0 ] && { [ ${#text} -gt 4000 ] || [[ $text = *[][\(\)+\$^{}*?\|]* ]]; }; then
+    text="$(printf '%s\n' "${names[@]}")"; l="$TEAM_TMP_DIR/slipway-test"; mkdir -p "$l"; l="$l/$(printf '%s' "$text" | sha1sum | cut -c1-16).txt"
+    printf '%s\n' "$text" > "$l"; names=(--files-from "$l")
+  fi
+  # The generated client of another schema makes false reds. Only a warning: the shared one may lag behind for a while.
+  if [ "${first[*]}" = --rdb ] && [ -r "$client" ] && [ -r "$schema" ] && ! cmp -s <(tr -d ' \t\r' < "$client") <(tr -d ' \t\r' < "$schema"); then
+    echo "slipway: the generated Prisma client is not from this worktree's schema.prisma; if this branch changes the schema, run slipway worktree --own-client" >&2
+  fi
+  (cd "$dir" && exec bash "$here/jt.sh" "${first[@]}" "${full[@]}" "${opts[@]}" "${names[@]}")
+}
+[ -z "$rdb" ] || { jt --rdb "${files[@]}"; exit $?; }
+[ "${#files[@]}" -gt 0 ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { jt "" "${files[@]}"; exit $?; }
+
+# The project's answer: first for these files, then, for a command that does not take test files, its list of this branch.
+# A file in neither runs with --rdb, where every test can run (the rule of check-receipt.sh).
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+plain=(); real=(); left=("${files[@]}"); run="${TEAM_RELATED_RUN_DIR:-.}/"; run="${run#./}"
+for ask in files branch; do
+  [ "${#left[@]}" -gt 0 ] || break
+  more=(); [ $ask = branch ] || more=(--files "${left[@]}")
+  rm -f "$tmp"/*.txt
+  bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$@\"" _ "$(native "$tmp")" "${more[@]}" >/dev/null 2>&1 && [ -f "$tmp/plain.txt" ] && [ -f "$tmp/rdb.txt" ] || continue
+  todo=("${left[@]}"); left=()
+  for f in "${todo[@]}"; do
+    if tr -d '\r' < "$tmp/rdb.txt" | grep -qxF -- "${f#"$run"}"; then real+=("$f")
+    elif tr -d '\r' < "$tmp/plain.txt" | grep -qxF -- "${f#"$run"}"; then plain+=("$f")
+    else left+=("$f"); fi
+  done
+done
+[ "${#left[@]}" = 0 ] || echo "slipway: the project does not say whether ${#left[@]} test file(s) need the real database, so they run with --rdb" >&2
+real+=("${left[@]}"); rc=0
+[ "${#plain[@]}" = 0 ] || jt "" "${plain[@]}" || rc=$?
+[ "${#real[@]}" = 0 ] || { jt --rdb "${real[@]}"; r=$?; [ $rc != 0 ] || rc=$r; }
+exit $rc

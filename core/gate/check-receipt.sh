@@ -180,6 +180,8 @@ kill_trees() { local p; for p in $(cat "$run/pids" 2>/dev/null); do [ -e "/proc/
 trap 'kill_trees; kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
 trap 'exit 130' INT TERM HUP
 ( while kill -0 $$ 2>/dev/null; do team_nap 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
+# jest_run <command>: a run of jt.sh, typed as itself or as slipway test.
+jest_run() { [[ $1 =~ jt\.sh|slipway(\.sh)?\ +test|slipway-test\.sh ]]; }
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
 no_totals() { ! sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -qE '^Tests:.* [1-9][0-9]* total'; }
 # stop_other <index>: a command failed; end the running commands of the call (fail fast).
@@ -201,7 +203,7 @@ stop_mark() { if [ "${phase[$1]:-}" = "$2" ]; then echo stopped; else echo stopp
 # belongs to the others: inside a place of 1 worker its 91 test files ran one by one for 9 to 12 minutes (owner 2026-12-19).
 start_command() {
   local kind=lint mb="" w=""
-  case "$1" in *jt.sh*|*heavy.sh*|*rdb-lock.sh*|*gate.sh*|*core-set.mjs*) bash -c "$1" > "$2" 2>&1 & return ;; esac
+  if jest_run "$1" || [[ $1 =~ (heavy|rdb-lock|gate)\.sh|core-set\.mjs ]]; then bash -c "$1" > "$2" 2>&1 & return; fi
   case "$1" in
     *"next build"*) kind=build ;;
     *tsc*|*typecheck*) kind=tsc ;;
@@ -229,8 +231,7 @@ run_one() {
   echo "$rc" > "$run/$1.rc"
   case "$rc:$2" in
     stopped*) ;;
-    0:*jt.sh*) no_totals "$run/$1.out" && red "$1" ;;
-    0:*) ;;
+    0:*) jest_run "$2" && no_totals "$run/$1.out" && red "$1" ;;
     *) red "$1" ;;
   esac
   # The watchdog removed the run folder (this call was stopped): give up instead of waiting for a lock that cannot be made.
@@ -251,7 +252,7 @@ lanes() {
   local -A hl=(); local k cdre=$'(^|[\x22\x27 (])cd[[:space:]]+([^\x22\x27[:space:]&;|)]+)'
   for i in "$@"; do
     k="#$i"
-    case "${cmds[$i]}" in *jt.sh*) ;; *) if [[ ${cmds[$i]} =~ $cdre ]]; then k="${BASH_REMATCH[2]%/}"; k="${k#./}"; fi ;; esac
+    if ! jest_run "${cmds[$i]}" && [[ ${cmds[$i]} =~ $cdre ]]; then k="${BASH_REMATCH[2]%/}"; k="${k#./}"; fi
     hl[$k]="${hl[$k]:-} $i"
   done
   for k in "${!hl[@]}"; do ( for i in ${hl[$k]}; do run_one "$i" "${cmds[$i]}"; done ) & lp+=($!); done
@@ -310,7 +311,7 @@ if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
   nrel="$(cat "$wl/rdb.txt" "$wl/plain.txt" | grep -c .)"; nown=0
   while IFS= read -r wf; do
     ! grep -qxF -- "$wf" "$wl/rdb.txt" "$wl/plain.txt" || continue
-    for wc in "${cmds[@]}"; do case " $wc " in *jt.sh*" ${wf%%/*}/ "*|*jt.sh*" $wdir/${wf%%/*}/ "*) continue 2 ;; esac; done
+    for wc in "${cmds[@]}"; do jest_run "$wc" || continue; case " $wc " in *" ${wf%%/*}/ "*|*" $wdir/${wf%%/*}/ "*) continue 2 ;; esac; done
     echo "$wf" >> "$wl/rdb.txt"; nown=$((nown + 1))
   done < <(cd "$wdir" 2>/dev/null && git diff --name-only --relative --no-renames --diff-filter=AM "$pbase" HEAD | grep -E '\.(test|spec)\.[cm]?[jt]sx?$')
   relinfo="- INFO: this check runs the $nrel related test file(s) the project lists and $nown more that the PR adds or changes"$'\n'
@@ -352,14 +353,14 @@ if [ "$quick_n" -gt 0 ]; then
   all="$was"; unset TD_FIRST; [ -d "$run" ] || exit 130
   bad=(); for i in "${fast[@]}"; do
     [ "$(cat "$run/$i.rc" 2>/dev/null)" = 0 ] || { bad+=("$i"); continue; }
-    case "${cmds[$i]}" in *jt.sh*) no_totals "$run/$i.out" && bad+=("$i") ;; esac
+    jest_run "${cmds[$i]}" && no_totals "$run/$i.out" && bad+=("$i")
   done
   if [ "${#bad[@]}" -gt 0 ]; then
     echo quick > "$run/failed"; echo "QUICK CHECKS: ${#bad[@]} of $quick_n red. Everything they found:"
     for i in "${bad[@]}"; do show_faults "$i"; done
   fi
 fi
-for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] && [ -z "${phase[$i]:-}" ] || continue; case "${cmds[$i]}" in *jt.sh*--rdb*) rdb+=("$i"); phase[$i]=rdb ;; *) cheap+=("$i"); phase[$i]=cheap ;; esac; done
+for i in "${!cmds[@]}"; do [ -z "${kept[$i]:-}" ] && [ -z "${phase[$i]:-}" ] || continue; if jest_run "${cmds[$i]}" && [[ ${cmds[$i]} = *--rdb* ]]; then rdb+=("$i"); phase[$i]=rdb; else cheap+=("$i"); phase[$i]=cheap; fi; done
 # Both phases at once (owner order 2026-12-07): decided once, before anything runs; the split below reuses the answer.
 par=""; quiet=""
 if [ -z "$serial" ] && [ "${#rdb[@]}" -gt 0 ] && [ "${#cheap[@]}" -gt 0 ] && [ "${TEAM_PARALLEL_PHASES:-1}" != 0 ]; then
@@ -439,11 +440,7 @@ for i in "${order[@]}"; do
   # The queue's own lines are no summary (a silent type check would otherwise show "queue: waiting ...").
   [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -vE '^[[:space:]]*$|^(queue|slipway|testdeck): ' | tail -1)"
   if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped-other ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, another command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
-  case "$c" in *jt.sh*)
-    if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then
-      res="FAIL (no jest totals, learn R169)"; failed=1
-    fi ;;
-  esac
+  if [ "$rc" = 0 ] && jest_run "$c" && no_totals "$run/$i.out"; then res="FAIL (no jest totals, learn R169)"; failed=1; fi
   lines="$lines- $res: \`${label[$i]:-$c}\`${note[$i]:-}: ${sum:0:160}"$'\n'
   # The state is keyed by the text the caller gave: the two shards of a split command share one key.
   kh="$(skey "${label[$i]:-$c}")"

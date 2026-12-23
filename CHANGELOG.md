@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`slipway test` and `slipway check`, owner 2026-12-23.** The first runs tests from any folder, without files those the worktree changes, and asks the project which ones need the real database; the second is the quick check of the branch's PR, with `--full` the full one. `jt.sh` and `check-receipt.sh` stay as they are and do the work.
 - **`slipway land <pr> --close <issue>` lands a PR to the end, 2026-12-23.** It takes the integration branch in, runs the full check, merges, waits for the deploy and closes the issues. When the integration branch moves on meanwhile, it merges it in and runs only the quick checks; before, the agent did that by hand and started again.
   - One landing at a time has the turn, given by the Slipway app. Without the app nothing lands (exit 5), also through `land.sh`.
   - It works from any folder, needs a clean worktree that holds the pushed head, and never pushes to main, a release branch, the integration branch or a fork.
