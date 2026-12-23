@@ -93,14 +93,14 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   // The PR's own files: a renamed one runs under its new name, a deleted one is gone, one that needs a switch must be typed.
   git('checkout', '-q', '-b', 'moved', 'staging'); git('mv', 'tests/old.test.ts', 'tests/new.test.ts'); git('rm', '-q', 'tests/gone.test.ts'); git('commit', '-q', '-m', 'moved');
   r = check({}, '5');
-  assert.deepStrictEqual([r.rc, r.ran], [0, ['rdb: new.test.ts']], r.out);
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: meta/', 'rdb: new.test.ts']], r.out);
   git('checkout', '-q', '-b', 'wide', 'staging'); write('repo/tests/db/wide-race.test.ts', '2\n'); git('add', '-A'); git('commit', '-q', '-m', 'wide');
   for (const args of [['5'], ['5', `cd tests && bash ${fwd('gate/jt.sh')} --rdb db/`]]) {
     r = check(wide, ...args);
     assert.strictEqual(r.rc, 2, r.out); assert.match(r.out, /refused: this PR adds or changes db\/wide-race\.test\.ts, which the jest config leaves out without a switch/); assert.deepStrictEqual(r.ran, []);
   }
-  r = check(wide, '5', switched);
-  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts', 'rdb: db/wide-race.test.ts', 'rdb: db/x.test.ts']], r.out);
+  r = check({ ...wide, F_plain: 'two.test.ts' }, '5', switched);
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: meta/', 'plain: two.test.ts', 'rdb: db/wide-race.test.ts', 'rdb: db/x.test.ts']], r.out);
 
   git('checkout', '-q', 'pr');
   for (const [why, more, args, say] of [
