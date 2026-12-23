@@ -89,7 +89,7 @@ merged() { grep -q '^gh api -X PUT' "$LOG"; }
 E=(A=1); L 5 --close 7 --note "All of it." -- 'run tests'
 [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9}; live on staging after 0 min; closed: #7" ]]; ok "land: check, merge, deploy, close in one call" $?
 grep -q '^receipt --all 5 run tests$' "$LOG" && grep -q "sha=$own" "$LOG" && grep -q 'issue close 7 .*Merged in #5 .*All of it' "$LOG"; ok "land: the check gets the commands, the merge names the head, the issue gets its comment" $?
-[ "$(grep -n '^receipt\|^gh api -X\|^railway\|issue close' "$LOG" | cut -d: -f2 | cut -c1-9 | uniq | tr '\n' ,)" = "receipt -,gh api -X,railway d,gh issue ," ]; ok "land: the steps run in order" $?
+[ "$(grep -n '^receipt\|^gh api -X\|^railway\|^gh issue close' "$LOG" | cut -d: -f2 | cut -c1-9 | uniq | tr '\n' ,)" = "receipt -,gh api -X,railway d,gh issue ," ]; ok "land: the steps run in order" $?
 for b in main master Production release/1.2 other; do E=(F_BASE=$b TEAM_INTEGRATION_BRANCH=$([ $b = other ] && echo staging || echo $b)); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at base:"* ]] && ! merged && ! grep -q ^receipt "$LOG"; ok "land: base $b is refused before the check" $?; done
 E=(F_STATE=MERGED); L 5 -- t; [ $rc = 1 ] && ! merged; ok "land: a merged PR is refused" $?
 E=(F_DRAFT=true); L 5 -- t; [ $rc = 1 ] && ! merged; ok "land: a draft is refused" $?
@@ -175,7 +175,7 @@ new; E=("F_DURING=moves 15 x" F_QUICK_FAILS=1); S 5; [ $rc = 1 ] && [[ "$last" =
 S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at check: the quick check"* ]] && ! merged && ! grep -q '^receipt --all' "$LOG"; ok "slipway land: started again, it does not merge over the red quick check" $?
 E=(A=1); S 5; [ $rc = 0 ] && [ "$(steps)" = "back quick turn merge back railway " ]; ok "slipway land: with the repair it lands without a second full check" $?
 new; E=('F_TURN=[ $n != 1 ] || moves 15 x' F_QUICK_FAILS=1); S 5; [ $rc = 1 ] && ! merged && [ "$(steps)" = "back all turn quick back " ]; ok "slipway land: a red inside the turn gives the turn back" $?
-new; E=(A=1); moves 5 five; S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge guard:"*"No-review of ${own:0:9} does not count"* ]] && ! merged && ! grep -q ^receipt "$LOG"; ok "slipway land: a merge that changes the PR's own diff needs a new review" $?
+new; E=(A=1); moves 5 five; S 5; [ $rc = 0 ] && grep -q "sha=$(tip)" "$LOG" && [ "$(tip)" != "$own" ]; ok "slipway land: staging made one of the PR's changes itself: a clean merge, so the review stays good" $?
 
 new; E=(F_FORK=true); moves 15 x; git -C "$ORIGIN" config receive.denyCurrentBranch ignore
 S 5; [ $rc = 1 ] && [[ "$last" == *"never pushes to the branch pr of a fork"* ]] && as_found; ok "slipway land: nothing is pushed for a fork" $?
