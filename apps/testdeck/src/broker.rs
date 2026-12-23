@@ -23,6 +23,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/health", get(health))
         .route("/status", get(status))
         .route("/summary", get(crate::summary::get))
+        .route("/landing", post(crate::landing::post))
         .route("/acquire", post(acquire))
         .route("/started", post(started))
         .route("/heartbeat", post(heartbeat))

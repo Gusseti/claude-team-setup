@@ -44,6 +44,7 @@ fn text(s: &AppState) -> String {
             crate::hold::sentence(&c)
         );
     }
+    out += &crate::landing::text(now);
     out += &match crate::hold::room(&c) {
         Ok(()) => "Room for another team: yes\n".to_string(),
         Err(why) => format!("Room for another team: no. {why}\n"),

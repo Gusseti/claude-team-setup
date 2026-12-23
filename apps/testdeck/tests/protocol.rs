@@ -159,6 +159,52 @@ fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// The turn to merge: one has it, the next is told who has it, a process that is gone holds nothing.
+#[test]
+fn one_landing_at_a_time_has_the_turn() {
+    let data = scratch("landing");
+    let run = spawn(&data, 0, None);
+    let port = listening_port(&run);
+    let ask = |pr: u32, pid: u32, more: &str| {
+        let body = format!(r#"{{"pr":{pr},"win_pid":{pid}{more}}}"#);
+        json(&http(port, "POST", "/landing", Some(("application/json", &body))).1)
+    };
+    let mut first = Command::new(EXE)
+        .args(["--headless", "--port", "0"])
+        .env("TESTDECK_DATA_DIR", data.join("other"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let me = std::process::id();
+    let r = ask(11, first.id(), "");
+    assert_eq!(r["status"], "yours", "{r}");
+    assert_eq!(ask(11, first.id(), "")["turn"], r["turn"]);
+    let r = ask(12, me, "");
+    assert_eq!(
+        (&r["status"], &r["position"], &r["holder"]),
+        (&"waiting".into(), &1.into(), &11.into()),
+        "{r}"
+    );
+    let (_, said) = http(port, "GET", "/summary", None);
+    assert!(said.contains("Landing: #11 for "), "{said}");
+    assert!(said.contains(", 1 waiting\n"), "{said}");
+    // The first one is killed while the second waits for its turn.
+    let killer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        first.kill().unwrap();
+        first.wait().unwrap();
+    });
+    assert_eq!(ask(12, me, r#","wait":true"#)["status"], "yours");
+    killer.join().unwrap();
+    assert_eq!(ask(12, me, r#","done":true"#)["status"], "ok");
+    let (_, said) = http(port, "GET", "/summary", None);
+    assert!(!said.contains("Landing"), "{said}");
+    drop(run);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 /// E4: a taken port stops Slipway in plain words and starts no second queue.
 #[test]
 fn e4_a_taken_port_is_explained_and_no_second_queue_starts() {
