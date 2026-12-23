@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -385,18 +385,22 @@ pub fn look(repo: &Repo, now_unix: f64, busy: &dyn Fn(&str) -> bool) -> Result<V
     Ok(trees)
 }
 
-/// The files a worktree changes, and whether one of them is more than a new file nobody added: those lie about in
+/// The files a worktree changes against the integration branch, and whether one of them is more than a new file nobody added: those lie about in
 /// finished worktrees too.
 fn changed(path: &Path, base: &str) -> Result<(Vec<String>, bool), String> {
     let ask = |args: &[&str]| match git(path, args)? {
         (0, out) => Ok(out),
         (code, _) => Err(format!("git ended with {code}")),
     };
-    let range = format!("origin/{base}...HEAD");
+    let base = format!("origin/{base}");
+    let range = format!("{base}...HEAD");
     let committed = ask(&["diff", "--name-only", "-z", &range])?;
+    // A branch that took in another one, landed since, still names its files there: only what differs today counts.
+    let differs = ask(&["diff", "--name-only", "-z", &base, "HEAD"])?;
+    let differs: HashSet<&str> = differs.split('\0').collect();
     let open = ask(&["status", "--porcelain", "-z", "--no-renames"])?;
     let mut files: Vec<String> = committed.split('\0').map(String::from).collect();
-    files.retain(|f| !f.is_empty());
+    files.retain(|f| !f.is_empty() && differs.contains(&**f));
     let mut left = !files.is_empty();
     for line in open.split('\0').filter(|l| l.len() > 3) {
         left |= !line.starts_with("??");
@@ -694,9 +698,11 @@ mod tests {
         assert!((now - t.edited).abs() < 120.0, "{t:?}");
         run(&work, &["commit", "-qam", "two"]);
         assert_eq!(one(now).unwrap().files, 2);
-        // Merged: the new file nobody added keeps no finished worktree on the page.
+        // Landed as another commit; the new file nobody added keeps no finished worktree on the page.
+        std::fs::write(main.join("a.txt"), "b").unwrap();
+        run(&main, &["commit", "-qam", "landed"]);
         run(
-            &work,
+            &main,
             &["update-ref", "refs/remotes/origin/staging", "HEAD"],
         );
         assert!(one(now).unwrap().finished);
