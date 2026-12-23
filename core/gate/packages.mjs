@@ -303,14 +303,40 @@ foreach ($p in Get-CimInstance Win32_Process -ErrorAction Stop) { $c = "$($p.Exe
 /** Ctrl+C must not land between two renames: with a handler Node goes on to the end of the step. */
 const noSignals = () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => {}); };
 
-/** Puts the old install back, however long that takes: the queue is held as long as this runs, and no job may start on half an install. */
+/** Everybody who waits in the queue sees in the Slipway window why nothing starts (hold.rs knows this phase). */
+function tellQueue() {
+  const post = 'fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/json" }, body: process.argv[2], signal: AbortSignal.timeout(3000) }).catch(() => {})';
+  if (env.TD_TICKET) spawnSync(process.execPath, ['-e', post, `http://127.0.0.1:${env.TESTDECK_PORT || 47123}/started`, JSON.stringify({ ticket: Number(env.TD_TICKET), phase: 'packages-stuck' })], { windowsHide: true });
+}
+/** The programs that may keep a folder open; one that only stands in a folder cannot be found this way. */
+function suspects() {
+  let found = [];
+  try { found = users(fs.readdirSync(old).filter((p) => isFolder(path.join(old, p))), worktrees()); } catch { /* the question is only a help */ }
+  return found.length ? `These use the install: ${found.join(', ')}` : 'No program names the install in its command: look for a terminal or an editor that is open in that folder';
+}
+
+/** Puts the old install back, however long that takes: the queue is held as long as this runs, and no job may start on half an install.
+    The queue is held by the shell that started this. When that is gone, jobs may run, so nothing moves any more. */
 function undo(why) {
   noSignals();
-  for (let said; exists(old);) try { putBack(); } catch (e) {
-    if (e.message !== said) say(`BROKEN: ${why ? `${why.message}; ` : ''}the old install cannot go back yet: ${e.message}. End that program. The queue stays held until then, and this goes on by itself.`);
-    said = e.message;
-    sleep(1000);
+  for (let said; exists(old);) {
+    if (!alive(Number(env.PACKAGES_OWNER))) throw new Stop(`${why ? `${why.message}; ` : ''}the command that held the queue was ended before the old install was back`);
+    try { putBack(); } catch (e) {
+      if (e.message !== said) {
+        tellQueue();
+        say(`BROKEN: ${why ? `${why.message}; ` : ''}the old install cannot go back yet: ${e.message}. End that program. The queue stays held until then, and this goes on by itself.`);
+        say(suspects());
+      }
+      said = e.message;
+      sleep(1000);
+    }
   }
+}
+/** `undo ended`: after a swap that somebody ended, which could not say so itself. */
+function undoStep() {
+  if (!exists(old)) return;
+  undo();
+  if (arg === 'ended') say('NOT renewed: somebody ended the swap in the middle. The old install is in use.');
 }
 
 function swap() {
@@ -380,10 +406,10 @@ if (mode === 'native') {
   for (const f of fs.readFileSync(0, 'utf8').split('\n').filter(Boolean)) try { process.dlopen({ exports: {} }, f); fs.writeSync(1, `${f}\n`); } catch { /* not printed: it does not load */ }
   process.exit(0);
 }
-const steps = { state, begin, build, swap, finish, undo: () => undo(), command, drop: () => { if (plan()?.owner === env.PACKAGES_OWNER) remove(next); } };
+const steps = { state, begin, build, swap, finish, undo: undoStep, command, drop: () => { if (plan()?.owner === env.PACKAGES_OWNER) remove(next); } };
 if (!steps[mode]) { say(`there is no step ${mode}`); process.exit(2); }
 try { process.exitCode = steps[mode]() ?? 0; } catch (e) {
   if (!(e instanceof Stop)) console.error(e.stack);
-  say(mode === 'state' ? `cannot say: ${e.message}` : mode === 'drop' || mode === 'finish' ? `cannot delete all leftovers: ${e.message}; the next renewal does it` : exists(old) ? `BROKEN: ${e.message}. Run: slipway packages --renew` : `NOT renewed: ${e.message}. The old install is in use.`);
+  say(mode === 'state' ? `cannot say: ${e.message}` : mode === 'drop' || mode === 'finish' ? `cannot delete all leftovers: ${e.message}; the next renewal does it` : other() ? `NOT renewed: ${e.message}.` : exists(old) ? `BROKEN: ${e.message}. Run: slipway packages --renew` : `NOT renewed: ${e.message}. The old install is in use.`);
   process.exitCode = 1;
 }

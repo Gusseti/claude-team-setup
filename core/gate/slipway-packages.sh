@@ -77,7 +77,7 @@ if [ $rc -ne 0 ]; then
   exit 1
 fi
 hold; tool swap; rc=$?
-[ $rc -eq 0 ] || tool undo   # nothing to do, unless somebody ended the swap itself
+[ $rc -eq 0 ] || tool undo ended   # nothing to do, unless somebody ended the swap itself
 secs=$((SECONDS - held_at)); let_go $rc
 if [ $rc -ne 0 ]; then tool drop; exit 1; fi
 tool finish "$secs"

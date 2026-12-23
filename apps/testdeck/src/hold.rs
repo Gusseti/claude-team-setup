@@ -2,7 +2,7 @@
 //! and `hold` in `/status`), and whether the PC has room for another agent team (`room_for_team`).
 use crate::guard::IDLE_SECS;
 use crate::others::Part;
-use crate::scheduler::{Kind, Secs};
+use crate::scheduler::{Kind, Running, Secs};
 use crate::state::Core;
 
 /// Memory another agent team needs: its own programs (about 1 GB, measured 2026-12-22) and one job. Free RAM is the
@@ -70,6 +70,11 @@ pub fn sentence(c: &Core) -> String {
     };
     if c.sched.paused {
         return "The queue is paused.".into();
+    }
+    // `slipway packages --renew` (packages.mjs) says this when the old install cannot go back.
+    let stuck = |r: &Running| r.phase.as_deref() == Some("packages-stuck");
+    if c.sched.running.iter().any(stuck) {
+        return "The shared packages are half renewed: a program holds a folder of them open. No job starts until that program ends.".into();
     }
     if c.sched.running.iter().any(|r| r.req.kind == Kind::Gate) && c.config.gate_exclusive {
         return "A release gate runs, and it has the whole PC for itself.".into();
@@ -219,6 +224,23 @@ mod tests {
         assert!(sentence(&s.lock()).contains(near));
         s.lock().sched.paused = true;
         assert_eq!(sentence(&s.lock()), "The queue is paused.");
+    }
+
+    #[test]
+    fn the_sentence_says_that_the_shared_packages_are_half_renewed() {
+        let s = state();
+        wait(&s, "b1", 1, "");
+        {
+            let mut c = s.lock();
+            let (config, env) = (c.config.clone(), c.env(0.0));
+            assert_eq!(c.sched.admit(&config, &env).len(), 1);
+            c.sched.running[0].req.kind = Kind::Gate;
+        }
+        wait(&s, "b2", 1, "x");
+        assert!(sentence(&s.lock()).starts_with("A release gate runs"));
+        let t = s.lock().sched.running[0].ticket;
+        assert!(s.started(t, None, None, Some("packages-stuck"), None));
+        assert!(sentence(&s.lock()).starts_with("The shared packages are half renewed"));
     }
 
     #[test]

@@ -17,8 +17,8 @@ good, 2 wrong use, 5 the app does not answer.
 - `slipway packages`: is the shared install (`TEAM_SHARED_INSTALL_WORKTREE`) what the lock files of the integration branch say.
   `slipway packages --renew`, for the lead after a merged lock file change, builds a new one beside it, checks it, swaps it in
   when no job runs and checks it again; a red puts the old one back. It waits at most 30 minutes for its turn.
-  Start it in the background with `timeout: 7200000`. When a program keeps the old install from going back, it names the folder,
-  keeps the queue held and goes on trying: end that program.
+  Start it in the background with `timeout: 7200000`. When a program keeps the old install from going back, it names the folder
+  and the programs it finds, keeps the queue held (the window says why) and goes on trying: end that program.
   After a crash in the swap, `slipway packages` says BROKEN and the next `--renew` first puts every old folder back; after a
   crash before it the old install is in use, after it the new one. What a crash leaves (`<shared install>.next`, `.old`,
   `.trash-<time>`) the next renewal deletes itself.
