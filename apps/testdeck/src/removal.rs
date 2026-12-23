@@ -292,6 +292,7 @@ pub fn sha1(text: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::io::BufRead;
 
     pub(crate) fn scratch(tag: &str) -> (PathBuf, crate::mirror::Scratch) {
         let d = std::env::temp_dir().join(format!("testdeck-rm-{tag}-{}", std::process::id()));
@@ -346,22 +347,29 @@ pub(crate) mod tests {
     }
 
     /// A program whose working folder is `dir`, ended when dropped.
-    pub(crate) struct Sleeper(std::process::Child);
+    pub(crate) struct Sleeper {
+        child: std::process::Child,
+        /// Kept open: ping ends when nobody can read it.
+        _out: std::io::BufReader<std::process::ChildStdout>,
+    }
     impl Sleeper {
         pub(crate) fn within(dir: &Path) -> Self {
-            let child = std::process::Command::new("ping")
+            let mut child = std::process::Command::new("ping")
                 .args(["-n", "60", "127.0.0.1"])
                 .current_dir(dir)
-                .stdout(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            Self(child)
+            // It holds its folder only once it runs: wait for its first words.
+            let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+            while out.fill_buf().unwrap().is_empty() {}
+            Self { child, _out: out }
         }
     }
     impl Drop for Sleeper {
         fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 

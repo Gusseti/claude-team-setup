@@ -418,6 +418,33 @@ fn mtime(p: &Path) -> u64 {
         .map_or(0, unix)
 }
 
+/// When the last commit or branch change in a worktree happened, from the last line of its log. Not the time of that
+/// file: `git gc` writes the logs of all worktrees again.
+fn last_move(git_dir: &Path) -> u64 {
+    let log = std::fs::read(git_dir.join("logs").join("HEAD")).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
+    // `<old> <new> <name> <<mail>> <seconds> <zone>\t<message>`
+    let line = log.lines().last().unwrap_or_default();
+    let who = line.split('\t').next().unwrap_or_default();
+    who.rsplit(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Renames a folder nobody works in. A virus scanner or the search index can hold a file in it for a moment.
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last = removal::rename(from, to);
+    for _ in 0..20 {
+        if last.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        last = removal::rename(from, to);
+    }
+    last
+}
+
 fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
@@ -642,9 +669,8 @@ impl Keeper<'_> {
             git: git_dir,
             files: &t.path,
         };
-        for f in ["logs/HEAD", "HEAD"] {
-            t.newest = t.newest.max(mtime(&git_dir.join(f)));
-        }
+        t.newest = t.newest.max(mtime(&git_dir.join("HEAD")));
+        t.newest = t.newest.max(last_move(git_dir));
         let State {
             text,
             status,
@@ -788,7 +814,8 @@ impl Keeper<'_> {
             Verdict::Stays if by_owner => {}
             _ => return Err(kept(&tree.reason)),
         }
-        if tree.state != shown.state {
+        // A second edit of a changed file leaves `git status` as it was, so the time counts too.
+        if tree.state != shown.state || tree.newest != shown.newest {
             return Err(kept("It changed since you looked. Look again"));
         }
         let end = |name: &str| self.repo.root.join(format!("{}{name}", tree.name));
@@ -805,7 +832,7 @@ impl Keeper<'_> {
             .empty_of_links(&tree, &git_dir, &moved)
             .map_err(kept)
             .and_then(|()| self.shared_whole(&shared))
-            .and_then(|()| removal::rename(&moved, &gone).map_err(kept));
+            .and_then(|()| rename_patiently(&moved, &gone).map_err(kept));
         if let Err(why) = ready {
             return Err(self.put_back(&moved, &tree.path, why));
         }
@@ -816,7 +843,7 @@ impl Keeper<'_> {
         if let Err(e) = &whole {
             notes.push(format!("a part is deleted later ({e})"));
         }
-        if let Err(e) = self.main(&["worktree", "prune"]) {
+        if let Err(e) = self.prune() {
             notes.push(format!("git still lists it ({e})"));
         }
         notes.push(self.drop_branch(&tree));
@@ -845,7 +872,11 @@ impl Keeper<'_> {
         if at.state()?.text != tree.state {
             return Err("It changed at the last moment".into());
         }
-        let links = survey(moved).map_err(|e| e.to_string())?.links;
+        let found = survey(moved).map_err(|e| e.to_string())?;
+        if found.newest > tree.newest {
+            return Err("Something was written in it at the last moment".into());
+        }
+        let links = found.links;
         let rel = |l: &PathBuf| l.strip_prefix(moved).map(Path::to_path_buf).ok();
         if links
             .iter()
@@ -903,11 +934,8 @@ impl Keeper<'_> {
     }
 
     fn put_back(&self, moved: &Path, path: &Path, why: Fail) -> Fail {
-        for _ in 0..20 {
-            if removal::rename(moved, path).is_ok() {
-                return why;
-            }
-            std::thread::sleep(Duration::from_millis(250));
+        if rename_patiently(moved, path).is_ok() {
+            return why;
         }
         let text = format!(
             "{}. The folder is now called {} and gets its name back later",
@@ -920,28 +948,45 @@ impl Keeper<'_> {
         }
     }
 
+    /// Lets git forget the worktrees whose folder is gone. Not while one waits for its name: git would forget that one
+    /// too, with its index and the only reference to a commit without a branch.
+    fn prune(&self) -> Result<(), String> {
+        let waits = std::fs::read_dir(&self.repo.root)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(REMOVING));
+        if waits {
+            return Err("another folder waits for its name".into());
+        }
+        self.main(&["worktree", "prune"]).map(drop)
+    }
+
     /// What a crash or a held file left: a folder whose checks had not ended gets its name back, one that was already
     /// removed is deleted.
     fn finish_earlier(&self, log: &dyn Fn(&Path, u64, &str)) {
-        for e in std::fs::read_dir(&self.repo.root)
+        let all: Vec<(PathBuf, String)> = std::fs::read_dir(&self.repo.root)
             .into_iter()
             .flatten()
             .flatten()
-        {
-            let name = e.file_name().to_string_lossy().into_owned();
+            .map(|e| (e.path(), e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        for (from, name) in &all {
             if let Some(first) = name.strip_suffix(REMOVING) {
                 let path = self.repo.root.join(first);
                 if !path.exists() {
-                    let _ = removal::rename(&e.path(), &path);
+                    let _ = removal::rename(from, &path);
                 }
-            } else if name.ends_with(REMOVED) {
+            }
+        }
+        for (path, name) in &all {
+            if name.ends_with(REMOVED) {
                 // A link in it was never there when the name was given: then it is not ours to delete.
-                let Ok(found) = survey(&e.path()) else {
+                let Ok(found) = survey(path) else {
                     continue;
                 };
-                if found.links.is_empty() && delete(&e.path()).is_ok() {
-                    log(&e.path(), found.size, "the rest of a removed worktree");
-                    let _ = self.main(&["worktree", "prune"]);
+                if found.links.is_empty() && delete(path).is_ok() {
+                    log(path, found.size, "the rest of a removed worktree");
+                    let _ = self.prune();
                 }
             }
         }
@@ -1120,6 +1165,21 @@ pub(crate) mod tests {
             for dir in ["server", "tests"] {
                 junction(&w.join(dir).join("node_modules"), &self.install(dir));
             }
+            w
+        }
+
+        /// A worktree nobody touched for five days.
+        pub(crate) fn idle(&self, name: &str) -> PathBuf {
+            let w = self.tree(name);
+            let git_dir = self.main().join(".git").join("worktrees").join(name);
+            let log = git_dir.join("logs").join("HEAD");
+            let text = std::fs::read_to_string(&log).unwrap();
+            let (now, made) = (unix(std::time::SystemTime::now()), last_move(&git_dir));
+            assert!(made + HOUR > now && made <= now, "{text}");
+            let old = (now - 5 * DAY).to_string();
+            std::fs::write(&log, text.replace(&made.to_string(), &old)).unwrap();
+            age(&w, 5 * DAY);
+            age(&git_dir, 5 * DAY);
             w
         }
 
@@ -1487,6 +1547,135 @@ pub(crate) mod tests {
         drop(open);
         assert!(y.remove("w1", &[], 2 * DAY, false).0.is_ok());
         y.intact();
+    }
+
+    /// A scanner that finds `file` as soon as it is there and holds it for `ms`.
+    fn hold(file: PathBuf, ms: u64) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(20) {
+                if let Ok(open) = std::fs::File::open(&file) {
+                    std::thread::sleep(Duration::from_millis(ms));
+                    drop(open);
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
+    #[test]
+    fn git_gc_is_no_use_of_a_worktree() {
+        let y = Yard::new("gc");
+        let w = y.idle("w1");
+        let log = y.main().join(".git/worktrees/w1/logs/HEAD");
+        let now = unix(std::time::SystemTime::now());
+        g(y.main(), &["reflog", "expire", "--expire=never", "--all"]);
+        assert!(mtime(&log) + HOUR > now, "git wrote the log again");
+        is(y.verdict("w1", &[], 0), Verdict::Goes, "for 120 hours");
+        // A commit or a branch change is one.
+        g(&w, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        assert!(y.tree_of("w1", &[], 0).newest + HOUR > now);
+    }
+
+    #[test]
+    fn an_edit_after_the_owner_looked_makes_the_click_void() {
+        let y = Yard::new("late");
+        let w = y.tree("w1");
+        file(&w.join("server/a.js"), "2\n");
+        age(&w, HOUR);
+        let shown = y.tree_of("w1", &[], 0);
+        file(&w.join("server/a.js"), "newer work\n");
+        let out = y.keeper(&[], 0, |k| k.remove(&shown, true, &|_, _, _| ()));
+        assert!(out.unwrap_err().text().contains("changed since you looked"));
+        let text = std::fs::read_to_string(w.join("server/a.js")).unwrap();
+        assert_eq!(text, "newer work\n");
+    }
+
+    #[test]
+    fn a_scanner_that_holds_a_file_for_a_moment_does_not_stop_the_removal() {
+        let y = Yard::new("scanner");
+        let w = y.tree("w1");
+        let held = hold(y.root().join("w1.testdeck-removing/server/a.js"), 1500);
+        let (out, log) = y.remove("w1", &[], 2 * DAY, false);
+        assert!(held.join().unwrap(), "the test held nothing");
+        assert!(out.is_ok() && log.len() == 1 && !w.exists(), "{out:?}");
+        y.intact();
+    }
+
+    #[test]
+    fn a_folder_that_waits_for_its_name_stays_known_to_git() {
+        let y = Yard::new("waits");
+        let w = y.tree("w1");
+        y.tree("w2");
+        let waits = y.root().join("w1.testdeck-removing");
+        std::fs::rename(&w, &waits).unwrap();
+        // Held for longer than the removal of the other one takes.
+        let open = std::fs::File::open(waits.join("server/a.js")).unwrap();
+        let (out, _) = y.remove("w2", &[], 2 * DAY, false);
+        assert!(out.unwrap().contains("another folder waits for its name"));
+        drop(open);
+        y.keeper(&[], 0, |k| k.auto(&|_, _, _| ())).unwrap();
+        assert!(w.exists() && y.listed(&w));
+        assert!(g(&w, &["status", "--porcelain"]).is_empty());
+        y.intact();
+    }
+
+    #[test]
+    fn a_job_in_a_worktree_keeps_it() {
+        let y = Yard::new("job");
+        let w = y.tree("w1");
+        let config = crate::config::Config {
+            mirror_dir: y.top.join("mirror").to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let s = AppState::new(config, None, crate::state::Deps::fake());
+        s.set_paused(true);
+        let request = serde_json::json!({
+            "kind": "jest", "cwd": w.join("tests"), "command": "bash jt.sh a", "requester": "",
+            "priority": 0
+        });
+        s.acquire(serde_json::from_value(request).unwrap());
+        let keeper = Keeper {
+            repo: y.repo.clone(),
+            live: &|| Live::now(&s),
+            merged: &|_| Ok(Vec::new()),
+            now: unix(std::time::SystemTime::now()) + 2 * DAY,
+        };
+        let all = keeper.list().unwrap();
+        let t = all.iter().find(|t| t.name == "w1").unwrap();
+        is(
+            (t.verdict, t.reason.clone()),
+            Verdict::Never,
+            "A program or a job uses it",
+        );
+        is(y.verdict("w1", &[], 2 * DAY), Verdict::Goes, "");
+    }
+
+    #[test]
+    fn a_loss_in_the_shared_install_ends_the_run() {
+        let y = Yard::new("loss");
+        let (w1, w2) = (y.tree("w1"), y.tree("w2"));
+        let calls = std::cell::Cell::new(0);
+        // The second look is the one inside the removal: the install was counted right before it.
+        let live = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                std::fs::remove_dir_all(y.install("tests").join("jest")).unwrap();
+            }
+            Live::processes()
+        };
+        let keeper = Keeper {
+            repo: y.repo.clone(),
+            live: &live,
+            merged: &|_| Ok(Vec::new()),
+            now: unix(std::time::SystemTime::now()) + 2 * DAY,
+        };
+        match keeper.auto(&|_, _, _| panic!("removed something")) {
+            Err(Fail::Shared(why)) => assert!(why.contains("jest"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(w1.join("server/a.js").exists() && w2.join("server/a.js").exists());
     }
 
     #[test]

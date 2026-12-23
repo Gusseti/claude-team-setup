@@ -1350,6 +1350,7 @@ mod tests {
     fn a_worktree_with_work_goes_only_after_the_second_question() {
         let yard = crate::worktrees::tests::Yard::new("ui");
         let tree = yard.tree("w7");
+        let finished = yard.idle("w8");
         std::fs::write(tree.join("new.js"), "x").unwrap();
         let (mut app, shared) = app_with(Deps {
             lanes: Arc::new(Pc(yard.setup_file())),
@@ -1359,6 +1360,11 @@ mod tests {
         let _scratch_dir = crate::mirror::Scratch(dir.clone());
         app.orphans.seed(Vec::new());
         shared.lock().config_path = Some(dir.join("config.toml"));
+        // The shared install lost something: the automatic run leaves every worktree.
+        shared.lock().config.auto_remove = true;
+        shared.lock().removals.stopped = Some("jest is gone from the shared install".into());
+        crate::leftovers::auto_remove(&shared, &dir.join("temp"), &[]);
+        assert!(finished.exists() && shared.lock().removals.last.is_some());
         let looked = |a: &TestdeckApp| a.disk.ready() && a.worktrees.note().is_some();
         let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, looked).0;
         has(
@@ -1368,7 +1374,9 @@ mod tests {
                 "1 file git does not know",
                 "Remove",
                 "wShared",
-                "3 worktrees",
+                "4 worktrees",
+                "jest is gone from the shared install",
+                "Goes at the next cleanup",
             ],
         );
         let ctx = egui::Context::default();
@@ -1381,12 +1389,21 @@ mod tests {
         let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, done).0;
         has(
             &drawn,
-            &["Removed w7: branch batch/w7 deleted", "2 worktrees"],
+            &["Removed w7: branch batch/w7 deleted", "3 worktrees"],
         );
         assert!(!tree.exists());
         let log = std::fs::read_to_string(dir.join("removed.log")).unwrap();
         assert!(
             log.contains("w7") && log.contains("removed by you"),
+            "{log}"
+        );
+        // Nothing wrong: the automatic run takes the finished one.
+        shared.lock().removals.stopped = None;
+        crate::leftovers::auto_remove(&shared, &dir.join("temp"), &[]);
+        assert!(!finished.exists());
+        let log = std::fs::read_to_string(dir.join("removed.log")).unwrap();
+        assert!(
+            log.contains("w8") && log.contains("worktree: All its commits"),
             "{log}"
         );
     }
