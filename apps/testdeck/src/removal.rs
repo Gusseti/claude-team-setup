@@ -145,17 +145,23 @@ pub struct Survey {
     pub size: u64,
     pub files: u64,
     /// The newest write of a file or folder.
-    pub newest: u64,
+    pub last: Option<SystemTime>,
     pub links: Vec<PathBuf>,
     /// Folders below the first one that are git repositories or worktrees of their own.
     pub repos: Vec<PathBuf>,
+}
+
+impl Survey {
+    pub fn newest(&self) -> u64 {
+        self.last.map_or(0, unix)
+    }
 }
 
 /// Reads the whole tree. A folder that cannot be read is an error: nobody knows what is in it.
 pub fn survey(root: &Path) -> std::io::Result<Survey> {
     let first = std::fs::symlink_metadata(root)?;
     let mut s = Survey {
-        newest: first.modified().map_or(0, unix),
+        last: first.modified().ok(),
         ..Survey::default()
     };
     if is_link(&first) {
@@ -178,7 +184,7 @@ pub fn survey(root: &Path) -> std::io::Result<Survey> {
                 s.links.push(e.path());
                 continue;
             }
-            s.newest = s.newest.max(md.modified().map_or(0, unix));
+            s.last = s.last.max(md.modified().ok());
             if md.is_dir() {
                 stack.push(e.path());
             } else {
