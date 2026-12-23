@@ -75,12 +75,18 @@ function find(arg) {
 
 // --- what failed ---
 
-function got(message) {
+export function got(message) {
   // The bracket that opens a list or an object says nothing.
   const lines = told(message).filter((l) => !/Test suite failed to run|^(Array \[|Object \{)$/.test(l));
   // A matcher that puts the value on the line under "Expected ...:" takes that line along.
   const values = lines.flatMap((l, i) => (/^(Expected|Received)\b.*:/.test(l) ? [l.endsWith(':') ? `${l} ${lines[i + 1] ?? ''}` : l] : []));
-  return (values.length ? [lines[0], ...values] : lines).slice(0, 3).join(' | ');
+  if (values.length) return [lines[0], ...values].slice(0, 3).join(' | ');
+  // Of a diff with both sides, the first line of each.
+  const side = (sign) => bare(message).split('\n').map((l) => l.trim()).find((l) => l.startsWith(`${sign} `) && /\w/.test(l) && !/^[-+] (Expected|Received)\b/.test(l))?.slice(2).trim();
+  if (side('-') && side('+')) return `expected ${side('-')} | received ${side('+')}`;
+  // The output of a program that failed inside the test: its own error says more than the lines before it.
+  const inner = lines.slice(1).find((l) => /^\w*Error: /.test(l));
+  return (inner ? [lines[0], inner] : lines).slice(0, 3).join(' | ');
 }
 
 /** The stack lines in the repository itself, each with the source line it names. */
@@ -157,7 +163,7 @@ function ours(wt, repo) {
 /** The staging worktree at `ref`, made when it is missing. Returns why not, else ''. */
 function stagingAt(wt, repo, ref, shared) {
   // A separate clone has no shared install: a worktree made there could not run a test.
-  if (!shared || !exists(`${repo}/.claude/worktrees/${shared}`)) return 'this checkout has no shared install to run staging with';
+  if (!shared || !exists(`${repo}/.claude/worktrees/${shared}`)) return 'this is a separate clone, or it has no shared install to run staging with';
   let branch = '';
   if (!exists(wt)) {
     branch = `slipway/${STAGING}-${process.pid}-${Date.now()}`;
