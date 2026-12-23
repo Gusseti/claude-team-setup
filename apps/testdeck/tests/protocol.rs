@@ -33,6 +33,9 @@ fn spawn(data: &Path, port: u16, migrate_from: Option<&Path>) -> Run {
     let mut cmd = Command::new(EXE);
     cmd.args(["--headless", "--port", &port.to_string()])
         .env("TESTDECK_DATA_DIR", data)
+        // The look at leftovers reads the temp folder.
+        .env("TEMP", data)
+        .env("TMP", data)
         .env_remove("TESTDECK_MIGRATE_FROM")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -145,6 +148,13 @@ fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
     assert!(said.starts_with("Slipway: 1 running, 0 waiting"), "{said}");
     assert!(said.contains("Runs: t, "), "{said}");
     assert!(said.contains("Room for another team: "), "{said}");
+    // What `slipway clean` prints; a scratch run knows no repository.
+    let (code, said) = http(port, "GET", "/clean", None);
+    assert_eq!(code, 503);
+    assert!(
+        said.contains("no list of worktrees: no team-setup.env"),
+        "{said}"
+    );
     let done = format!(r#"{{"ticket":{ticket},"exit_code":0}}"#);
     assert_eq!(
         http(port, "POST", "/release", Some(("application/json", &done))).0,

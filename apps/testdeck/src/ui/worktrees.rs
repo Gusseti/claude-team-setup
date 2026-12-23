@@ -1,105 +1,51 @@
-//! "Worktrees" on Cleanup: every git worktree with its size and why it goes or stays (`worktrees::Keeper::list`). The
+//! "Worktrees" on Cleanup: every git worktree with its size and why it goes or stays (`clean.rs`). The
 //! automatic removal takes the finished ones; one that holds work goes only with the button here, which asks once more.
 use super::disk::{ago, fmt_bytes};
 use super::theme::{self, Button, Look};
+use crate::clean::{self, FRESH};
 use crate::state::Shared;
 use crate::worktrees::{self, Fail, Tree, Verdict};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime};
-
-/// Git, GitHub and a walk through every worktree: not more often than this while the page is open.
-const RESCAN: Duration = Duration::from_secs(600);
-
-#[derive(Default)]
-struct Inner {
-    rows: Arc<Vec<Tree>>,
-    /// Why there is no list.
-    error: Option<String>,
-    scanned: Option<Instant>,
-    busy: bool,
-    note: String,
-}
+use std::time::SystemTime;
 
 #[derive(Default)]
 pub(crate) struct State {
-    inner: Arc<Mutex<Inner>>,
     /// The worktree the second question is about, as the owner saw it.
     ask: Option<Tree>,
 }
 
-impl State {
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// What the last removal said, once no look is under way.
-    #[cfg(test)]
-    pub(super) fn note(&self) -> Option<String> {
-        let i = self.lock();
-        (!i.busy && i.scanned.is_some()).then(|| i.note.clone())
-    }
-
-    /// Removes `tree` (when given) and looks again, on a background thread; ignored while one runs.
-    fn spawn(&self, shared: &Shared, tree: Option<Tree>) {
-        {
-            let mut i = self.lock();
-            if i.busy {
-                return;
+/// Removes the worktree the owner clicked, and says what happened.
+fn remove(shared: &Shared, t: &Tree) -> String {
+    let log = |path: &std::path::Path, size: u64, why: &str| {
+        crate::removal::log(shared, path, size, why);
+    };
+    match worktrees::with_keeper(shared, |k| k.remove(t, true, &log)) {
+        Ok(Ok(said)) => said,
+        Ok(Err(fail)) => {
+            if let Fail::Shared(why) = &fail {
+                worktrees::stop(shared, why);
             }
-            i.busy = true;
+            format!("{} stays: {}.", t.name, fail.text())
         }
-        let (inner, shared) = (Arc::clone(&self.inner), shared.clone());
-        std::thread::spawn(move || {
-            let note = tree.map(|t| {
-                let log = |path: &std::path::Path, size: u64, why: &str| {
-                    crate::removal::log(&shared, path, size, why);
-                };
-                match worktrees::with_keeper(&shared, |k| k.remove(&t, true, &log)) {
-                    Ok(Ok(said)) => said,
-                    Ok(Err(fail)) => {
-                        if let Fail::Shared(why) = &fail {
-                            worktrees::stop(&shared, why);
-                        }
-                        format!("{} stays: {}.", t.name, fail.text())
-                    }
-                    Err(e) => format!("{} stays: {e}.", t.name),
-                }
-            });
-            let found = worktrees::with_keeper(&shared, |k| k.list()).and_then(|l| l);
-            let mut i = inner.lock().unwrap_or_else(|e| e.into_inner());
-            match found {
-                Ok(mut rows) => {
-                    // The big ones that need the owner first; those nobody may remove last.
-                    let rank = |t: &Tree| (t.verdict == Verdict::Never, std::cmp::Reverse(t.size));
-                    rows.sort_by_key(rank);
-                    (i.rows, i.error) = (Arc::new(rows), None);
-                }
-                Err(e) => (i.rows, i.error) = (Arc::default(), Some(e)),
-            }
-            (i.scanned, i.busy) = (Some(Instant::now()), false);
-            if let Some(n) = note {
-                i.note = n;
-            }
-        });
+        Err(e) => format!("{} stays: {e}.", t.name),
     }
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: bool) {
     let due = {
-        let i = st.lock();
-        !i.busy && i.scanned.is_none_or(|t| t.elapsed() >= RESCAN)
+        let look = &shared.lock().look;
+        !look.busy && look.at.is_none_or(|t| t.elapsed() >= FRESH)
     };
     if due && st.ask.is_none() {
-        st.spawn(shared, None);
+        clean::start(shared, |_| None);
     }
-    let (rows, error, busy, scanned, note) = {
-        let i = st.lock();
-        let (rows, error) = (i.rows.clone(), i.error.clone());
-        (rows, error, i.busy, i.scanned, i.note.clone())
+    let (rows, error, busy, scanned, note, stopped) = {
+        let c = shared.lock();
+        let l = &c.look;
+        let (rows, error, note) = (l.trees.clone(), l.error.clone(), l.note.clone());
+        (rows, error, l.busy, l.at, note, c.removals.stopped.clone())
     };
-    super::wake_for_scan(ui, busy, scanned, RESCAN);
-    let stopped = shared.lock().removals.stopped.clone();
-    let mut remove = false;
+    super::wake_for_scan(ui, busy, scanned, FRESH);
+    let mut yes = false;
     theme::group(ui, "Worktrees", "", |ui| {
         if let Some(why) = stopped {
             let color = theme::palette(ui).late;
@@ -107,7 +53,7 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
             theme::row_colored(ui, name, (&why, color), 0.0, |_, _| {});
         }
         for t in rows.iter() {
-            row(ui, t, busy, auto, &mut st.ask, &mut remove);
+            row(ui, t, busy, auto, &mut st.ask, &mut yes);
         }
         let total: u64 = rows.iter().map(|t| t.size).sum();
         let found = match (&error, scanned) {
@@ -124,14 +70,13 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
         theme::row(ui, &found, help.trim(), 112.0, |ui, _| {
             let again = Button::new("Look again").enabled(!busy);
             if again.clicked(ui, "worktree-scan") {
-                st.spawn(shared, None);
+                clean::start(shared, |_| None);
                 ui.ctx().request_repaint();
             }
         });
     });
-    if remove {
-        let tree = st.ask.take();
-        st.spawn(shared, tree);
+    if let Some(tree) = st.ask.take_if(|_| yes) {
+        clean::start(shared, move |s| Some(remove(s, &tree)));
         // A key press gives no frame of its own to see it start.
         ui.ctx().request_repaint();
     }
@@ -144,7 +89,7 @@ fn row(
     busy: bool,
     auto: bool,
     ask: &mut Option<Tree>,
-    remove: &mut bool,
+    yes: &mut bool,
 ) {
     if ask.as_ref().is_some_and(|a| a.path == t.path) {
         let mut help = format!("{}. The folder cannot be brought back.", t.reason);
@@ -153,9 +98,9 @@ fn row(
         }
         let name = format!("Delete {}, {}?", t.name, fmt_bytes(t.size));
         theme::row(ui, &name, &help, 160.0, |ui, _| {
-            let yes = Button::new("Delete").look(Look::Red).enabled(!busy);
-            if yes.clicked(ui, ("worktree-yes", &t.name)) {
-                *remove = true;
+            let delete = Button::new("Delete").look(Look::Red).enabled(!busy);
+            if delete.clicked(ui, ("worktree-yes", &t.name)) {
+                *yes = true;
             }
             if Button::new("Keep").clicked(ui, ("worktree-no", &t.name)) {
                 *ask = None;

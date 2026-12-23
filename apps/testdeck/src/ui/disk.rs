@@ -110,7 +110,7 @@ pub(super) fn ago(newest: u64, now: u64) -> String {
     }
 }
 
-fn shown_path(path: &Path, temp: &Path) -> String {
+pub(crate) fn shown_path(path: &Path, temp: &Path) -> String {
     match path.strip_prefix(temp) {
         Ok(rest) => format!("%TEMP%\\{}", rest.display()),
         Err(_) => path.display().to_string(),
