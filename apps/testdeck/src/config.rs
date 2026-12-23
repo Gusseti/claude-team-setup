@@ -87,6 +87,8 @@ pub struct Config {
     /// Keep the jest caches under `disk_cache_cap_gb` by deleting the oldest unused cache folder first.
     pub disk_cache_cap_enabled: bool,
     pub disk_cache_cap_gb: f32,
+    /// Remove finished git worktrees, browser profiles and caches of deleted worktrees every 30 minutes.
+    pub auto_remove: bool,
     /// Light, dark, or what Windows uses.
     pub look: Look,
 }
@@ -124,6 +126,7 @@ impl Default for Config {
             disk_auto_clean_jt: true,
             disk_cache_cap_enabled: false,
             disk_cache_cap_gb: 10.0,
+            auto_remove: false,
             look: Look::Windows,
         };
         c.set_limits(32, 32.0);

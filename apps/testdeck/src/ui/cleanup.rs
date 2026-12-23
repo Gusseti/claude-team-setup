@@ -1,8 +1,8 @@
 //! Cleanup: what tests left behind. Processes of a finished job (exact, from the job objects), processes without a job
-//! (found by name) and the test folders. Nothing is removed without a click, except by the automatic rules the page
+//! (found by name), the git worktrees and the test folders. Nothing is removed without a click, except by the automatic rules the page
 //! names.
 use super::theme::{self, Button, Look};
-use super::{disk, orphans, processes, size, Snapshot};
+use super::{disk, orphans, processes, size, worktrees, Snapshot};
 use crate::history::History;
 use crate::scheduler::EndReason;
 use crate::state::{Leftover, Shared};
@@ -14,6 +14,7 @@ pub(crate) fn show(
     ui: &mut Ui,
     orphan_state: &mut orphans::State,
     disk_state: &mut disk::State,
+    tree_state: &mut worktrees::State,
     snap: &Snapshot,
     shared: &Shared,
     history: &Arc<History>,
@@ -26,6 +27,7 @@ pub(crate) fn show(
         disk::confirm(ui, disk_state, shared, history);
         leftovers(ui, snap, shared);
         orphans::show(ui, orphan_state, shared);
+        worktrees::show(ui, tree_state, shared, snap.config.auto_remove);
         settings = disk::show(ui, disk_state, snap);
     });
     settings

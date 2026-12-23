@@ -98,7 +98,7 @@ pub(crate) fn fmt_bytes(b: u64) -> String {
 }
 
 /// "Now", "12 min ago", "3 h ago", "6 days ago".
-fn ago(newest: u64, now: u64) -> String {
+pub(super) fn ago(newest: u64, now: u64) -> String {
     let s = now.saturating_sub(newest);
     match s {
         _ if newest == 0 => "-".into(),
@@ -219,9 +219,8 @@ fn spawn(st: &State, shared: &Shared, history: &Arc<History>, todo: Option<Vec<F
     std::thread::spawn(move || {
         let jobs = history.job_paths();
         let note = todo.map(|todo| {
-            let out = folders::with_ctx(&shared, &temp, &jobs, |_, ctx| {
-                folders::clean(&todo.iter().collect::<Vec<_>>(), ctx)
-            });
+            let todo: Vec<_> = todo.iter().map(|f| (f, "you clicked Clean up")).collect();
+            let out = folders::clean_now(&shared, &temp, &jobs, &todo);
             let kept = out.failed.first().map_or(String::new(), |(_, why)| {
                 format!("; {} kept or failed ({why})", out.failed.len())
             });
@@ -370,7 +369,7 @@ fn total(ui: &mut egui::Ui, view: &View, limit_gb: f32) {
     });
 }
 
-/// The two automatic rules. True when the owner asked for Settings.
+/// The automatic rules. True when the owner asked for Settings.
 fn rules(ui: &mut egui::Ui, snap: &Snapshot) -> bool {
     let cfg = &snap.config;
     let state = |on: bool| if on { "On" } else { "Off" };
@@ -392,6 +391,20 @@ fn rules(ui: &mut egui::Ui, snap: &Snapshot) -> bool {
         let name = format!("Test caches above {:.0} GB", cfg.disk_cache_cap_gb);
         let on = state(cfg.disk_cache_cap_enabled);
         theme::value_row(ui, &name, "The oldest unused one first.", on);
+        let last = match snap.removed {
+            Some((m, n, bytes)) if cfg.auto_remove => format!(
+                " The last time at {}: {}, {}.",
+                super::hhmm(m),
+                plural(n, "removal"),
+                fmt_bytes(bytes)
+            ),
+            _ => String::new(),
+        };
+        let help = format!(
+            "And browser profiles and caches nothing uses. removed.log lists each one.{last}"
+        );
+        let on = state(cfg.auto_remove);
+        theme::value_row(ui, "Finished worktrees", &help, on);
         theme::row(ui, "These rules", "", 168.0, |ui, _| {
             settings = Button::new("Change in Settings").clicked(ui, "rules");
         });

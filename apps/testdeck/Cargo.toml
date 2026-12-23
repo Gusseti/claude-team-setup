@@ -3,7 +3,7 @@
 
 [package]
 name = "testdeck"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 license = "MIT"
 description = "Testdeck: a local queue that decides which heavy test and build jobs run now, and shows them"
@@ -32,6 +32,8 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",

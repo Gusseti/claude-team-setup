@@ -13,6 +13,7 @@ mod machine;
 mod orphans;
 mod settings;
 pub(crate) mod theme;
+mod worktrees;
 
 use crate::config::Config;
 use crate::history::History;
@@ -100,6 +101,8 @@ pub(crate) struct Snapshot {
     pub script_seen: Option<u32>,
     /// The last automatic `jt-*` cleanup: (local minutes, folders, bytes).
     pub jt_cleaned: Option<(u32, usize, u64)>,
+    /// The last automatic removal of worktrees and leftovers, the same way.
+    pub removed: Option<(u32, usize, u64)>,
     /// What holds the queue back (`hold::sentence`).
     pub hold: String,
     /// The gate waiting for Allow / Later, with its requester.
@@ -185,6 +188,7 @@ impl Hub {
             config: c.config.clone(),
             script_seen: c.script_seen,
             jt_cleaned: c.jt_cleaned,
+            removed: c.removals.last,
             hold: crate::hold::sentence(&c),
             gate_asking,
         }
@@ -199,6 +203,7 @@ pub struct TestdeckApp {
     settings: settings::State,
     orphans: orphans::State,
     disk: disk::State,
+    worktrees: worktrees::State,
     lanes: lanes::State,
 }
 
@@ -211,6 +216,7 @@ impl TestdeckApp {
             settings: settings::State::default(),
             orphans: orphans::State::default(),
             disk: disk::State::default(),
+            worktrees: worktrees::State::default(),
             lanes: lanes::State::default(),
         }
     }
@@ -264,6 +270,7 @@ impl TestdeckApp {
                     ui,
                     &mut self.orphans,
                     &mut self.disk,
+                    &mut self.worktrees,
                     &snap,
                     shared,
                     &hub.history,
@@ -717,6 +724,10 @@ mod tests {
                     "1 program found",
                     "Looked at 15:41.",
                     "Look again",
+                    "Worktrees",
+                    "No list",
+                    "no team-setup.env",
+                    "Finished worktrees",
                     "Test folders",
                     "Run folders older than a day",
                     "Test caches no job uses",
@@ -1298,7 +1309,9 @@ mod tests {
         assert!(cache.exists(), "nothing is deleted before the question");
         click(&mut app, &ctx, CLEANUP_PAGE, "Delete");
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while cache.exists() {
+        // It is renamed before it is deleted.
+        let rest = crate::removal::removed_name(&cache);
+        while cache.exists() || rest.exists() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "Delete did not delete"
@@ -1308,6 +1321,74 @@ mod tests {
         let left = std::fs::read_dir(dir.join("temp")).unwrap().count();
         assert_eq!(left, 1, "the young run folder stays");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PC whose team-setup.env names the repository of a test.
+    struct Pc(std::path::PathBuf);
+    impl crate::lanes::Host for Pc {
+        fn gate(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn config_file(&self) -> Option<std::path::PathBuf> {
+            Some(self.0.clone())
+        }
+        fn probe(&self, _port: u16, _version: &str) -> crate::lanes::Port {
+            crate::lanes::Port::Closed
+        }
+        fn mysqld(&self, _port: u16) -> Option<crate::lanes::Mysqld> {
+            None
+        }
+        fn start(&self, _lock: &std::path::Path, _lane: usize) -> Result<i32, String> {
+            Err("no lanes".into())
+        }
+        fn stop_idle(&self) -> Result<i32, String> {
+            Err("no lanes".into())
+        }
+    }
+
+    #[test]
+    fn a_worktree_with_work_goes_only_after_the_second_question() {
+        let yard = crate::worktrees::tests::Yard::new("ui");
+        let tree = yard.tree("w7");
+        std::fs::write(tree.join("new.js"), "x").unwrap();
+        let (mut app, shared) = app_with(Deps {
+            lanes: Arc::new(Pc(yard.setup_file())),
+            ..Deps::fake()
+        });
+        let dir = scratch(&mut app, "trees");
+        let _scratch_dir = crate::mirror::Scratch(dir.clone());
+        app.orphans.seed(Vec::new());
+        shared.lock().config_path = Some(dir.join("config.toml"));
+        let looked = |a: &TestdeckApp| a.disk.ready() && a.worktrees.note().is_some();
+        let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, looked).0;
+        has(
+            &drawn,
+            &[
+                "w7",
+                "1 file git does not know",
+                "Remove",
+                "wShared",
+                "3 worktrees",
+            ],
+        );
+        let ctx = egui::Context::default();
+        click(&mut app, &ctx, CLEANUP_PAGE, "Remove");
+        assert!(tree.exists(), "nothing is deleted before the question");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Keep");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Remove");
+        click(&mut app, &ctx, CLEANUP_PAGE, "Delete");
+        let done = |a: &TestdeckApp| a.worktrees.note().is_some_and(|n| !n.is_empty());
+        let drawn = draw_when(&mut app, CLEANUP_PAGE, 1200.0, done).0;
+        has(
+            &drawn,
+            &["Removed w7: branch batch/w7 deleted", "2 worktrees"],
+        );
+        assert!(!tree.exists());
+        let log = std::fs::read_to_string(dir.join("removed.log")).unwrap();
+        assert!(
+            log.contains("w7") && log.contains("removed by you"),
+            "{log}"
+        );
     }
 
     #[test]

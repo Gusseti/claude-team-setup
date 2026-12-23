@@ -20,14 +20,15 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 - **Pages:** Jobs (one sentence that says how it goes, the cores and the memory coloured by what uses them, the running
   jobs under Tests, Checks, Builds and Browser checks, the waiting list in its real order with the reason each job
   waits, what just finished, and the details of the job you click), Databases (the local database lanes that
-  real-database jest runs use), Cleanup (leftover processes, orphans, jest folders) and Settings.
+  real-database jest runs use), Cleanup (leftover processes, orphans, git worktrees, jest
+  folders) and Settings.
 - **Look:** light or dark as Windows has it, or as you pick in Settings. The font is Onest, packed in the exe
   (`assets/README.md`); a character it lacks comes from the Windows font.
 - **Tray:** closing the window hides it; the tray icon opens it again and has Pause queue, User mode, the answers to a
   waiting gate, Start with Windows (off by default) and Quit.
 - **Command line:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
   uses another port (0 = any free one).
-- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`). The environment
+- **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`, `removed.log`). The environment
   variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
 - **First start:** copies the settings, history, cache and known-red list of the Testdeck add-on of Toolboks once from
   `%LOCALAPPDATA%\Toolboks\addon-data\toolboks.testdeck`. It only reads that folder and never overwrites a file the new
@@ -35,6 +36,28 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   ones once.
 - **One queue per PC:** when the port is taken (the Toolboks add-on, another copy, another program) the window says what
   holds it and what to turn off, and Testdeck starts no second queue.
+
+## What it removes by itself
+
+Every 30 minutes, each rule with its switch in Settings. `removed.log` in the data folder gets one line for each thing:
+time, path, size and reason.
+
+- **Test folders** (`folders.rs`): run folders older than a day, and the oldest jest caches above the size limit. While
+  tests run, only the caches of the checkouts with a running or waiting job stay.
+- **Finished worktrees** (`worktrees.rs`), off until the switch "Remove finished worktrees and leftovers" is on. The
+  repository, the shared install and the gate worktree come from `team-setup.env`. A worktree goes when its work is safe:
+  a merged pull request with exactly its last commit and an hour without a change, or every commit in the integration
+  branch and a day without a change. It stays when a program or a job uses it, when it holds changed or unknown files,
+  a commit of its own, another repository, or a link of an unknown kind. The shared install, the gate and locked
+  worktrees are never touched: `git worktree lock <path>` keeps one. The folder is renamed first, which fails while
+  anything in it is open; then the links are taken away without entering them, reports are copied to the main checkout,
+  and the shared install is checked before and after. When it lost something, no worktree is removed until Testdeck starts
+  again, and the window says so.
+- **Leftovers** (`leftovers.rs`), with the same switch: caches of worktrees that are gone, old file maps of jest, and
+  browser profiles nobody wrote to for 24 hours (48 in a scratchpad).
+
+The Cleanup page shows every worktree with its size and the reason it stays. Its Remove button asks once more. To see
+what would go, without removing anything: `cargo run --release --example removals`.
 
 ## How a job is admitted
 

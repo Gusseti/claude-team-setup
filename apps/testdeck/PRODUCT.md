@@ -27,12 +27,13 @@ It schedules by the real load of one PC across many agents' worktrees, and it kn
 
 ## Capabilities and Constraints
 
-- Four pages: Jobs, Databases, Cleanup (leftovers, orphans, jest folders), Settings (with AI setup). History and Agents were not used and are gone.
+- Four pages: Jobs, Databases, Cleanup (leftovers, orphans, git worktrees, jest folders), Settings (with AI setup). History and Agents were not used and are gone.
 - The scripts agents run belong to the claude-team-setup repository. Testdeck writes nothing under `~/.claude`.
 - Keep a thin ribbon of recently finished jobs; drop the slot timeline.
 - Leftover processes after a job: shown, killed only on request; automatic kill is an opt-in setting.
 - Keep the result cache and show its hit rate.
 - `jt-*` run folders older than one day are cleaned automatically.
+- Finished git worktrees, old browser profiles and caches of deleted worktrees go automatically when the owner's switch is on. Work that is not merged or not saved goes only by a button that asks once more. Everything removed has a line in `removed.log`.
 - Lanes start on demand and are pre-warmed when a real-database job is queued.
 - Repaint only on change; no spinners or animation that redraws every frame (Testdeck's own CPU must stay under 2% of one core).
 

@@ -2,11 +2,11 @@
 //! delete. Sources: `%TEMP%` (`jt-<pid>-<time>` run folders, `jest*` caches) and, from the job history, the
 //! `--cacheDirectory` values, `node_modules/.cache/jest*` and `.jest` under each requester cwd. Nothing here
 //! follows a junction or symlink, and a delete never leaves the discovered roots or touches a running or queued job.
+use crate::removal::{self, is_link, norm, under, unix, Live, REMOVED};
 use crate::state::AppState;
 use std::collections::HashSet;
-use std::fs::Metadata;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const GB: u64 = 1 << 30;
 /// A `jt-*` run folder must be this old (by its newest file and its name's time) before a cleanup removes it.
@@ -67,6 +67,50 @@ pub struct Busy {
     /// A jest or gate job is running or queued: it may use a default cache in `%TEMP%` (`jest_<hash>`), which
     /// the job's own cwd does not tell.
     pub jest_any: bool,
+    /// The caches `jt.sh` gives the checkouts the jobs run in, by folder name.
+    pub cache_names: HashSet<String>,
+    /// A jest or gate job runs in no checkout this PC can find: any cache of `jt.sh` may be its own.
+    pub no_checkout: bool,
+    /// A gate is running or queued; it has a cache of its own.
+    pub gate: bool,
+    /// What the live programs and the jobs name.
+    pub live: Live,
+}
+
+/// The cache of the full check, in the temp folder.
+const GATE_CACHE: &str = "jest-cache-gate";
+
+/// A cache `jt.sh` made for one checkout: `jest-cache-jt-<12 hex digits of the checkout's path>`.
+pub fn jt_cache(name: &str) -> bool {
+    name.strip_prefix("jest-cache-jt-")
+        .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The git checkout a folder lies in.
+pub fn checkout(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The names `jt.sh` can give the cache of the checkout `top`. It hashes the path as git prints it; the drive letter
+/// and the spelling depend on how the shell got there, so every form counts.
+pub fn cache_names(top: &Path) -> Vec<String> {
+    let real = std::fs::canonicalize(top).ok();
+    let mut forms = HashSet::new();
+    for p in [Some(top.to_path_buf()), real].into_iter().flatten() {
+        let text = p.to_string_lossy().replace('\\', "/");
+        let text = text.trim_start_matches("//?/").trim_end_matches('/');
+        forms.insert(text.to_string());
+        if let Some((drive, rest)) = text.split_once(":/").filter(|(d, _)| d.len() == 1) {
+            let (low, up) = (drive.to_lowercase(), drive.to_uppercase());
+            forms.insert(format!("{low}:/{rest}"));
+            forms.insert(format!("{up}:/{rest}"));
+            forms.insert(format!("/{low}/{rest}"));
+        }
+    }
+    let name = |f: &String| format!("jest-cache-jt-{}", &removal::sha1(f)[..12]);
+    forms.iter().map(name).collect()
 }
 
 pub struct Ctx<'a> {
@@ -80,13 +124,8 @@ pub struct Ctx<'a> {
     pub alive: &'a dyn Fn(u32) -> bool,
 }
 
-/// Lowercase, backslash form for comparing paths (Windows paths ignore case).
-fn norm(p: &Path) -> PathBuf {
-    PathBuf::from(p.to_string_lossy().to_lowercase().replace('/', "\\"))
-}
-
 /// `/c/Users/x` (a bash path in a job's cwd or command) as `C:\Users\x`.
-fn from_msys(s: &str) -> PathBuf {
+pub fn from_msys(s: &str) -> PathBuf {
     let b = s.as_bytes();
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
         PathBuf::from(format!(
@@ -118,7 +157,7 @@ fn log_in(log: &Path, name: &str) -> bool {
 }
 
 fn jest_name(name: &str) -> bool {
-    name.to_lowercase().starts_with("jest")
+    name.to_lowercase().starts_with("jest") && !name.ends_with(REMOVED)
 }
 
 /// The `--cacheDirectory` value in a command line, if any.
@@ -134,21 +173,6 @@ pub fn cache_dir_arg(cmd: &str) -> Option<PathBuf> {
         .unwrap_or(body.len());
     let p = from_msys(&body[..end]);
     (p.is_absolute() && p.components().count() >= 3).then_some(p)
-}
-
-fn is_link(md: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if md.file_attributes() & 0x400 != 0 {
-            return true; // FILE_ATTRIBUTE_REPARSE_POINT: junction, symlink, mount point
-        }
-    }
-    md.file_type().is_symlink()
-}
-
-fn unix(t: SystemTime) -> u64 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// A project folder and its two parents (the jest config may sit above the cwd the job ran in).
@@ -313,10 +337,6 @@ pub fn measure_all(folders: &mut [Folder], budget: Duration) {
     }
 }
 
-fn under(p: &Path, root: &Path) -> bool {
-    norm(p).starts_with(norm(root))
-}
-
 /// Hard rules, for a user-ticked folder as well as an automatic one: inside a discovered root, shaped like what the
 /// finder lists, and not used by a running or queued job. `Err` is the reason it must stay.
 pub fn guard(f: &Folder, ctx: &Ctx) -> Result<(), &'static str> {
@@ -345,6 +365,9 @@ pub fn guard(f: &Folder, ctx: &Ctx) -> Result<(), &'static str> {
                 || (rel.starts_with("node_modules\\.cache\\jest") && rel.matches('\\').count() == 2)
         }
     });
+    if ctx.busy.live.uses(p) {
+        return Err("a running program or a job uses this folder");
+    }
     match f.kind {
         Kind::Slot => {
             let (pid, _) = parse_slot(&name)
@@ -366,6 +389,14 @@ pub fn guard(f: &Folder, ctx: &Ctx) -> Result<(), &'static str> {
                     .any(|b| under(p, b) || under(b, p));
                 if busy_dir {
                     return Err("a running or queued job uses this cache folder");
+                }
+            } else if in_temp && jt_cache(&name) {
+                if ctx.busy.no_checkout || ctx.busy.cache_names.contains(&name) {
+                    return Err("a running or queued job runs in the checkout of this cache");
+                }
+            } else if in_temp && name == GATE_CACHE {
+                if ctx.busy.gate {
+                    return Err("a full check is running or queued");
                 }
             } else if in_temp && jest_name(&name) {
                 if ctx.busy.jest_any {
@@ -458,16 +489,6 @@ pub struct Outcome {
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Deletes one folder. A link is removed itself, never entered; `remove_dir_all` does not follow links either.
-fn remove(path: &Path) -> std::io::Result<()> {
-    let md = std::fs::symlink_metadata(path)?;
-    if is_link(&md) {
-        std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path))
-    } else {
-        std::fs::remove_dir_all(path)
-    }
-}
-
 /// Deletes `todo`, re-checking `guard` against `ctx` (taken just now) first. Freed bytes are the measured sizes.
 pub fn clean(todo: &[&Folder], ctx: &Ctx) -> Outcome {
     let mut out = Outcome::default();
@@ -476,7 +497,7 @@ pub fn clean(todo: &[&Folder], ctx: &Ctx) -> Outcome {
             out.failed.push((f.path.clone(), why.to_string()));
             continue;
         }
-        match remove(&f.path) {
+        match removal::remove(&f.path) {
             Ok(()) => {
                 out.freed += f.size;
                 out.removed.push(f.path.clone());
@@ -487,8 +508,48 @@ pub fn clean(todo: &[&Folder], ctx: &Ctx) -> Outcome {
     out
 }
 
-/// What the running and queued jobs use. Locks the scheduler briefly.
-pub fn busy_now(s: &AppState) -> Busy {
+/// Deletes `todo` one by one, each after a fresh look at the jobs and programs: a job can start while a big cache is
+/// being deleted. Every removed folder gets its line in the log, with `why`.
+pub fn clean_now(s: &AppState, temp: &Path, jobs: &[JobPath], todo: &[(&Folder, &str)]) -> Outcome {
+    let mut out = Outcome::default();
+    let mut look = removal::Look::default();
+    let src = Sources {
+        temp: temp.to_path_buf(),
+        jobs: jobs.to_vec(),
+    };
+    let alive = |p: u32| s.proc_ctl.is_alive(p);
+    let mut ctx = src.ctx(Busy::default(), &alive);
+    for (f, why) in todo {
+        ctx.busy = busy_now(s, look.programs());
+        let one = clean(&[f], &ctx);
+        for path in &one.removed {
+            removal::log(s, path, f.size, why);
+        }
+        out.freed += one.freed;
+        out.removed.extend(one.removed);
+        out.failed.extend(one.failed);
+    }
+    out
+}
+
+/// What the running and queued jobs use, and the `programs` of this PC. Locks the scheduler briefly.
+pub fn busy_now(s: &AppState, programs: Live) -> Busy {
+    let (mut b, folders) = busy_jobs(s);
+    b.live = programs;
+    b.live.add_jobs(s);
+    // The disk is asked after the lock is free.
+    for (cwd, jest) in folders {
+        match checkout(&cwd) {
+            Some(top) => b.cache_names.extend(cache_names(&top)),
+            None => b.no_checkout |= jest,
+        }
+    }
+    b
+}
+
+/// What the jobs say themselves, and the folder of each with whether it is a jest or gate job.
+fn busy_jobs(s: &AppState) -> (Busy, Vec<(PathBuf, bool)>) {
+    let mut folders = Vec::new();
     let g = s.lock();
     let reqs = g
         .sched
@@ -503,12 +564,13 @@ pub fn busy_now(s: &AppState) -> Busy {
         b.cwds.push(from_msys(&r.cwd));
         b.cache_dirs.extend(cache_dir_arg(&r.command));
         b.logs.extend(r.log_glob.as_deref().map(from_msys));
-        b.jest_any |= matches!(
-            r.kind,
-            crate::scheduler::Kind::Jest | crate::scheduler::Kind::Gate
-        );
+        let gate = r.kind == crate::scheduler::Kind::Gate;
+        let jest = gate || r.kind == crate::scheduler::Kind::Jest;
+        b.gate |= gate;
+        b.jest_any |= jest;
+        folders.push((from_msys(&r.cwd), jest));
     }
-    b
+    (b, folders)
 }
 
 /// Runs `f` with the rules context for `jobs` under the temp folder `temp` and what the jobs use right now.
@@ -523,7 +585,7 @@ pub fn with_ctx<R>(
         jobs: jobs.to_vec(),
     };
     let alive = |p: u32| s.proc_ctl.is_alive(p);
-    let ctx = src.ctx(busy_now(s), &alive);
+    let ctx = src.ctx(busy_now(s, Live::processes()), &alive);
     f(&src, &ctx)
 }
 
@@ -539,28 +601,28 @@ pub fn scan(s: &AppState, temp: &Path, jobs: &[JobPath]) -> Vec<Folder> {
 
 /// The automatic cleanup the config asks for: old `jt-*` folders, and the oldest caches until they fit the cap.
 /// Returns what it freed, or None when both are off.
-pub fn auto_clean(s: &AppState, temp: &Path, jobs: Vec<JobPath>) -> Option<Outcome> {
+pub fn auto_clean(s: &AppState, temp: &Path, jobs: &[JobPath]) -> Option<Outcome> {
     let cfg = s.lock().config.clone();
     if !cfg.disk_auto_clean_jt && !cfg.disk_cache_cap_enabled {
         return None;
     }
-    let folders = scan(s, temp, &jobs);
-    // The context is taken after the slow scan, so the busy check is as fresh as the delete.
-    let outcome = with_ctx(s, temp, &jobs, |_, ctx| {
-        let mut todo: Vec<&Folder> = Vec::new();
+    let folders = scan(s, temp, jobs);
+    let cap = format!("oldest test cache above {} GB", cfg.disk_cache_cap_gb);
+    let todo = with_ctx(s, temp, jobs, |_, ctx| {
+        let mut todo: Vec<(&Folder, &str)> = Vec::new();
         if cfg.disk_auto_clean_jt {
-            todo.extend(
-                folders
-                    .iter()
-                    .filter(|f| f.kind == Kind::Slot && auto_safe(f, ctx)),
-            );
+            let old = |f: &&Folder| f.kind == Kind::Slot && auto_safe(f, ctx);
+            let runs = folders.iter().filter(old);
+            todo.extend(runs.map(|f| (f, "test run folder older than a day")));
         }
         if cfg.disk_cache_cap_enabled {
-            let cap = (f64::from(cfg.disk_cache_cap_gb.max(0.0)) * GB as f64) as u64;
-            todo.extend(cap_victims(&folders, ctx, cap));
+            let bytes = (f64::from(cfg.disk_cache_cap_gb.max(0.0)) * GB as f64) as u64;
+            let over = cap_victims(&folders, ctx, bytes);
+            todo.extend(over.into_iter().map(|f| (f, cap.as_str())));
         }
-        clean(&todo, ctx)
+        todo
     });
+    let outcome = clean_now(s, temp, jobs, &todo);
     if cfg.disk_auto_clean_jt {
         let runs: Vec<&Folder> = folders
             .iter()
@@ -649,7 +711,7 @@ mod tests {
             assert_eq!((c.sched.running.len(), c.sched.queue.len()), (1, 1));
         }
 
-        let out = auto_clean(&s, &temp, Vec::new()).unwrap();
+        let out = auto_clean(&s, &temp, &[]).unwrap();
         assert_eq!(
             out.removed,
             std::slice::from_ref(&finished),
@@ -1011,6 +1073,63 @@ mod tests {
             "a running jest job keeps the default caches"
         );
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// 24 GB of caches lay there because some test always ran: only the caches of the jobs' own checkouts stay.
+    #[test]
+    fn the_cap_works_while_tests_run() {
+        let (t, _guard) = crate::removal::tests::scratch("cap-busy");
+        let temp = t.join("temp");
+        let tree = |name: &str| {
+            let top = t.join("trees").join(name);
+            file(&top.join(".git"), 1);
+            std::fs::create_dir_all(top.join("tests")).unwrap();
+            top
+        };
+        // git prints the path with slashes and jt.sh hashes that: the name of the real cache.
+        let cache = |top: &Path| {
+            let shown = top.to_string_lossy().replace('\\', "/");
+            let dir = temp.join(format!("jest-cache-jt-{}", &removal::sha1(&shown)[..12]));
+            file(&dir.join("a"), 100);
+            dir
+        };
+        let trees = [tree("running"), tree("waiting"), tree("idle")];
+        let caches = trees.each_ref().map(|top| cache(top));
+        for n in [GATE_CACHE, "jest_dx"] {
+            file(&temp.join(n).join("a"), 100);
+        }
+        let config = crate::config::Config {
+            mirror_dir: t.join("mirror").to_string_lossy().into_owned(),
+            disk_cache_cap_enabled: true,
+            disk_cache_cap_gb: 0.0,
+            ..Default::default()
+        };
+        let s = crate::state::AppState::new(config, None, crate::state::Deps::fake());
+        let request = |cwd: &Path| -> crate::scheduler::Request {
+            // The bash client sends its own spelling of the folder.
+            let cwd = cwd.to_string_lossy().replace('\\', "/");
+            let cwd = format!("/{}{}", cwd[..1].to_lowercase(), &cwd[2..]);
+            serde_json::from_value(serde_json::json!({
+                "kind": "jest", "cwd": cwd, "command": "bash jt.sh a", "requester": "",
+                "priority": 0
+            }))
+            .unwrap()
+        };
+        s.acquire(request(&trees[0].join("tests")));
+        s.set_paused(true);
+        s.acquire(request(&trees[1].join("tests")));
+        let out = auto_clean(&s, &temp, &[]).unwrap();
+        let mut gone = out.removed.clone();
+        gone.sort();
+        let mut want = [caches[2].clone(), temp.join(GATE_CACHE)];
+        want.sort();
+        assert_eq!(gone, want, "{:?}", out.failed);
+        assert!(caches[0].exists() && caches[1].exists() && temp.join("jest_dx").exists());
+        // A jest job in no known checkout may use any of them.
+        s.acquire(request(&t.join("nowhere")));
+        assert!(auto_clean(&s, &temp, &[]).unwrap().removed.is_empty());
+        file(&caches[2].join("a"), 100);
+        assert!(auto_clean(&s, &temp, &[]).unwrap().removed.is_empty());
     }
 
     #[test]

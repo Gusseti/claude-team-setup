@@ -222,27 +222,31 @@ pub struct Setup {
     pub mysqladmin: bool,
 }
 
-/// Reads the `KEY=value` lines (`export` and quotes allowed, `$HOME` expanded); the file is never run.
-pub fn parse_setup(text: &str) -> Result<Setup, String> {
+/// The value of `key` in the `KEY=value` lines of team-setup.env (`export` and quotes allowed, `$HOME` expanded); the
+/// file is never run.
+pub fn setup_value(text: &str, key: &str) -> Option<String> {
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
-    let get = |key: &str| {
-        text.lines().rev().find_map(|line| {
-            let line = line.trim();
-            let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
-            let v = line.strip_prefix(key)?.strip_prefix('=')?;
-            let v = match v.chars().next() {
-                Some(q @ ('"' | '\'')) => v[1..].split(q).next(),
-                _ => v.split([' ', '\t', '#']).next(),
-            }?;
-            let mut v = v.to_string();
-            for name in ["${HOME}", "$HOME", "${USERPROFILE}", "$USERPROFILE"] {
-                v = v.replace(name, &home);
-            }
-            Some(v)
-        })
-    };
+    text.lines().rev().find_map(|line| {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+        let v = line.strip_prefix(key)?.strip_prefix('=')?;
+        let v = match v.chars().next() {
+            Some(q @ ('"' | '\'')) => v[1..].split(q).next(),
+            _ => v.split([' ', '\t', '#']).next(),
+        }?;
+        let mut v = v.to_string();
+        for name in ["${HOME}", "$HOME", "${USERPROFILE}", "$USERPROFILE"] {
+            v = v.replace(name, &home);
+        }
+        Some(v)
+    })
+}
+
+/// The lanes of team-setup.env.
+pub fn parse_setup(text: &str) -> Result<Setup, String> {
+    let get = |key: &str| setup_value(text, key);
     let lanes = get("TEAM_RDB_LANES").unwrap_or_default();
     let mut ports = Vec::new();
     for pair in lanes.split_whitespace() {
@@ -280,7 +284,7 @@ pub fn parse_setup(text: &str) -> Result<Setup, String> {
 }
 
 /// "/d/x/start.sh" (Git Bash) as a Windows path.
-fn windows_path(p: &str) -> PathBuf {
+pub fn windows_path(p: &str) -> PathBuf {
     let b = p.as_bytes();
     if b.len() > 3 && b[0] == b'/' && b[2] == b'/' && b[1].is_ascii_alphabetic() {
         let drive = (b[1] as char).to_ascii_uppercase();
@@ -623,6 +627,11 @@ impl Lanes {
             host,
             inner: Mutex::default(),
         })
+    }
+
+    /// The team-setup.env of this PC; None in tests and scratch runs.
+    pub fn config_file(&self) -> Option<PathBuf> {
+        self.host.config_file()
     }
 
     /// Never held while a file, a socket or a process is touched.

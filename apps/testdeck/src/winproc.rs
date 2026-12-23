@@ -378,6 +378,15 @@ pub fn local_minutes() -> u32 {
     u32::from(t.wHour) * 60 + u32::from(t.wMinute)
 }
 
+/// Local date and time, "2026-12-23 14:05:09".
+pub fn local_time() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
 /// A process of the Git Bash client (or its console host), as opposed to the native work of a job: by exe name, or
 /// any exe under a `usr\bin` dir.
 fn is_shell(path: &str) -> bool {

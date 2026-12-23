@@ -13,6 +13,7 @@ pub mod hold;
 pub mod instance;
 pub mod known_red;
 pub mod lanes;
+pub mod leftovers;
 pub mod migrate;
 pub mod mirror;
 pub mod naming;
@@ -22,6 +23,7 @@ pub mod others;
 pub mod portcheck;
 pub mod priority;
 pub mod progress;
+pub mod removal;
 pub mod scheduler;
 pub mod scripts;
 pub mod state;
@@ -30,6 +32,7 @@ pub mod sysmon;
 pub mod tray;
 pub mod ui;
 pub mod winproc;
+pub mod worktrees;
 
 use config::Config;
 use history::History;
@@ -159,11 +162,13 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
             c.push_done(state::Done::of(Arc::new(job), shared.to_unix(0.0)));
         }
     }
-    // Every 30 minutes: the automatic jest folder cleanup (old run folders on by default, the cache cap off).
+    // Every 30 minutes: the automatic jest folder cleanup (old run folders on by default, the cache cap off), then the
+    // finished worktrees and other leftovers.
     let (s, h) = (shared.clone(), history.clone());
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(30 * 60));
-        if let Some(o) = folders::auto_clean(&s, &std::env::temp_dir(), h.job_paths()) {
+        let (temp, jobs) = (std::env::temp_dir(), h.job_paths());
+        if let Some(o) = folders::auto_clean(&s, &temp, &jobs) {
             if !o.removed.is_empty() || !o.failed.is_empty() {
                 eprintln!(
                     "testdeck: disk cleanup freed {} MB in {} folders, {} kept or failed",
@@ -173,6 +178,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
                 );
             }
         }
+        leftovers::auto_remove(&s, &temp, &jobs);
     });
     lanes::spawn_poller(shared.clone());
     let broker_error = Arc::new(Mutex::new(None));
