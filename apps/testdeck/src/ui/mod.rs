@@ -682,7 +682,8 @@ mod tests {
         ready: fn(&TestdeckApp) -> bool,
     ) -> (String, Duration) {
         let ctx = egui::Context::default();
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        // Long: the looks at the worktrees of all tests take turns.
+        let deadline = std::time::Instant::now() + Duration::from_secs(180);
         loop {
             let drawn = draw(app, &ctx, page, width);
             if ready(app) {

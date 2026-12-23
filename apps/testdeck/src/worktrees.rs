@@ -1605,7 +1605,8 @@ pub(crate) mod tests {
     fn hold(file: PathBuf, ms: u64) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
-            while start.elapsed() < Duration::from_secs(20) {
+            // Long: the removals of all tests take turns.
+            while start.elapsed() < Duration::from_secs(180) {
                 if let Ok(open) = std::fs::File::open(&file) {
                     std::thread::sleep(Duration::from_millis(ms));
                     drop(open);
