@@ -96,6 +96,12 @@ impl Line {
     }
 }
 
+/// The PR whose landing has the turn, for the Jobs page.
+pub fn holder() -> Option<u32> {
+    let line = line();
+    line.0.first().filter(|l| l.turn.is_some()).map(|l| l.pr)
+}
+
 /// The line for `slipway status`; nothing when no landing has the turn.
 pub fn text(now: Secs) -> String {
     line().text(now)

@@ -131,7 +131,13 @@ fn user_name(user: User) -> &'static str {
 }
 
 /// The box. `filter` changes when a name is pressed.
-pub(crate) fn show(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: &mut Filter) {
+pub(crate) fn show(
+    ui: &mut Ui,
+    snap: &Snapshot,
+    use_: &Usage,
+    filter: &mut Filter,
+    team: &mut Option<String>,
+) {
     let narrow = ui.available_width() < theme::NARROW - 32.0;
     let total = snap.cores_usable + snap.cores_owner;
     let counts = squares(&use_.cores, total);
@@ -149,7 +155,7 @@ pub(crate) fn show(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: &mut Filt
             caption(ui, snap, counts.iter().sum(), total, narrow);
             cores(ui, snap, use_, &counts, *filter, narrow);
             memory(ui, snap, use_, *filter);
-            key(ui, snap, &counts, filter, narrow);
+            key(ui, snap, &counts, filter, team, narrow);
         });
     });
 }
@@ -281,7 +287,14 @@ fn memory(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: Filter) {
 }
 
 /// The names with their colours; pressing one shows only its jobs.
-fn key(ui: &mut Ui, snap: &Snapshot, counts: &PerUser<u32>, filter: &mut Filter, narrow: bool) {
+fn key(
+    ui: &mut Ui,
+    snap: &Snapshot,
+    counts: &PerUser<u32>,
+    filter: &mut Filter,
+    team: &mut Option<String>,
+    narrow: bool,
+) {
     let jobs = snap.running.len() + snap.queue.len();
     let jobs = super::plural(jobs, "job");
     let cores = |n: u32| super::plural(n as usize, "core");
@@ -307,6 +320,10 @@ fn key(ui: &mut Ui, snap: &Snapshot, counts: &PerUser<u32>, filter: &mut Filter,
         for (value, name, user, count) in chips {
             if chip(ui, name, user, &count, *filter == value) {
                 *filter = value;
+                // All shows every team again too.
+                if value == Filter::All {
+                    *team = None;
+                }
                 ui.ctx().request_repaint();
             }
         }

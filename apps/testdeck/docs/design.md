@@ -31,9 +31,14 @@ holds real commands of the history.
 Jobs, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`, with the Test load choice at its right).
 Each page starts with a sentence (`theme::head`), one muted line and its controls.
 
-- Jobs: notes (stalled job, stopped lane, leftovers, broker), the machine box, the running rows by category, Waiting, Just
-  finished, Other programs, Last 30 minutes. From `theme::NARROW` up the details stand in a column of 356 px beside the list; under it
-  they take the place of the list, with Back.
+- Jobs: the machine box, Landings, notes (stalled job, stopped lane, leftovers, broker), the running rows by category,
+  Waiting, Just finished, Other programs, Last 30 minutes. From `theme::NARROW` up a column of 356 px beside the list holds
+  Teams, or the details of the picked job with Back; under it Teams comes after Landings, and the details take the place of
+  the list, with Back. Nothing is picked by itself.
+- Landings (`steps.rs`, `ui/landings.rs`): only when there is one, stopped first, then by age. The row says in plain words
+  where it is; the script's own words are in the hover text.
+- Teams: each team with a job or a landing, what runs and waits by category. A press shows only that team, a second press
+  or All shows all again, and a line says which team is shown.
 - The line under the title says what holds the queue back (`hold.rs`), for a person who is no programmer.
 - Machine box: one square per whole core, rounded so that squares and numbers agree; outlined squares are the cores kept
   for the owner. The memory bar has the same colours. The names below are the key and the filter.
@@ -50,6 +55,9 @@ Each page starts with a sentence (`theme::head`), one muted line and its control
   is no fill and no "left".
 - Waiting row: the real order of the queue and the reason in plain words (`jobs::plain_why`); the broker's own sentence is
   in the details.
+- Landing row: number and title with the team, the sentence, the four steps Check, Turn, Merge, Live as bars with their
+  word (done green, now blue, stopped red, the word of the last two bold), the time so far or how long ago it stopped.
+  In a row under 640 px the steps stand below.
 - Setting: name, muted help line, control at the right edge, labelled by the name.
 - A figure that was not measured is left out or shows `-`, never zero.
 - Clocks read `0:05`, `12:00`, `1:12:40`. Time left reads "about 4 min" or "under a minute".
@@ -58,7 +66,7 @@ Each page starts with a sentence (`theme::head`), one muted line and its control
 
 ## Repaint
 
-A frame is asked for on a state change and after a click, once a second while a job runs or waits, a lane starts or a
-background read is pending, every 5 s (the lane poll) on an idle Jobs or Databases page, and on an idle Cleanup
+A frame is asked for on a state change and after a click, once a second while a job runs or waits, a landing is listed, a
+lane starts or a background read is pending, every 5 s (the lane poll) on an idle Jobs or Databases page, and on an idle Cleanup
 page when its next scan is due. A draw call reads only bounded lists: no database query, no file scan and no work that
 grows with history. Scans and sums run on their own thread; the page draws the finished result.

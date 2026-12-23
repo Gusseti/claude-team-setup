@@ -1,10 +1,8 @@
 //! The details of the picked job: how far it is, its numbers, its failed tests and its command, with the buttons that
 //! stop, move or cancel it at the bottom.
-use super::jobs::{far, finished, key, plain_why, result, tint, Key, State};
-use super::machine::Filter;
+use super::jobs::{far, key, plain_why, result, tint, Key, State};
 use super::theme::{self, put, wrapped, Button, Icon, Look, Weight};
 use super::{clock, QueueRow, RunRow, Snapshot};
-use crate::naming::Cat;
 use crate::scheduler::Ticket;
 use crate::state::{Done, FinishedJob, Outcome, Shared};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, UiBuilder};
@@ -16,24 +14,9 @@ enum Job<'a> {
     Finished(&'a Done, &'a FinishedJob),
 }
 
-/// The picked job, else the first one the list shows.
+/// The picked job, while it is there.
 fn job<'a>(st: &State, snap: &'a Snapshot) -> Option<Job<'a>> {
-    if let Some(found) = st.picked.and_then(|key| by_key(snap, key)) {
-        return Some(found);
-    }
-    let here = |cat: Cat| st.filter == Filter::All || st.filter == Filter::Only(cat);
-    let running = || {
-        let mut cats = Cat::ALL.into_iter().filter(|c| here(*c));
-        cats.find_map(|c| snap.running.iter().find(|r| r.named.cat == c))
-    };
-    let waiting = || {
-        let mut queue = snap.queue.iter().enumerate();
-        queue.find(|(_, q)| here(q.named.cat))
-    };
-    let ended = || finished(snap, st.filter).into_iter().next();
-    None.or_else(|| running().map(Job::Running))
-        .or_else(|| waiting().map(|(i, q)| Job::Waiting(i, q)))
-        .or_else(|| ended().map(|(d, j)| Job::Finished(d, j)))
+    st.picked.and_then(|key| by_key(snap, key))
 }
 
 impl Job<'_> {
@@ -65,7 +48,7 @@ fn by_key(snap: &Snapshot, picked: Key) -> Option<Job<'_>> {
     })
 }
 
-/// Draws the details in `area`. `alone`: in place of the list, with a way back.
+/// Draws the details in `area`, with a way back. `alone`: in place of the list.
 pub(super) fn show(
     ui: &mut Ui,
     area: Rect,
@@ -85,13 +68,12 @@ pub(super) fn show(
     let mut ui = ui.new_child(UiBuilder::new().id_salt("detail").max_rect(inner));
     let ui = &mut ui;
     ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-    if alone {
-        if Button::new("All jobs").icon(Icon::Back).clicked(ui, "back") {
-            st.opened = false;
-            ui.ctx().request_repaint();
-        }
-        ui.add_space(12.0);
+    let back = if alone { "All jobs" } else { "Back" };
+    if Button::new(back).icon(Icon::Back).clicked(ui, "back") {
+        (st.picked, st.opened, st.asking) = (None, false, None);
+        ui.ctx().request_repaint();
     }
+    ui.add_space(12.0);
     let Some(job) = job(st, snap) else {
         let width = inner.width();
         let title = wrapped(ui, "No job to show", 18.0, Weight::Bold, p.ink, width);

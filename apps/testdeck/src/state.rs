@@ -375,6 +375,8 @@ pub struct Core {
     pub look: crate::clean::Look,
     /// What the staging watch found wrong; None while it is good or off.
     pub staging: Option<String>,
+    /// Where each landing is, as `land.sh` reports it (`steps.rs`).
+    pub landings: crate::steps::Landings,
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
@@ -773,6 +775,7 @@ impl AppState {
             removals: Default::default(),
             look: Default::default(),
             staging: None,
+            landings: Default::default(),
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,
@@ -1099,6 +1102,10 @@ impl AppState {
     /// Once a second: sample load, idle and the jobs, reap stale tickets, admit, keep the job limits and leftovers.
     pub fn tick(&self) {
         let now = self.now();
+        let ctl = &self.proc_ctl;
+        self.lock()
+            .landings
+            .sweep(now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));
         let (mut load, jobs, ended) = {
             let c = self.lock();
             let jobs: Vec<(Ticket, Option<u32>)> = c

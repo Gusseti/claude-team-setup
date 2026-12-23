@@ -3,7 +3,7 @@
 //! place in a narrow window.
 use super::machine::{self, Filter, Usage};
 use super::theme::{self, cat_colors, line, mix, put, Button, Icon, Look, Palette, Weight};
-use super::{clock, detail, plural, processes, QueueRow, RunRow, Snapshot};
+use super::{clock, detail, landings, plural, processes, QueueRow, RunRow, Snapshot};
 use crate::naming::Cat;
 use crate::others::{Group, Part};
 use crate::progress::JobProgress;
@@ -24,8 +24,10 @@ pub(super) fn key(d: &Done, job: &FinishedJob) -> Key {
 #[derive(Default)]
 pub(crate) struct State {
     pub filter: Filter,
-    /// The picked job; while nothing is picked (or it is gone) the details show the first one of the list.
+    /// The picked job, whose details stand beside the list; without one the teams stand there.
     pub picked: Option<Key>,
+    /// The only team whose landings and jobs are shown.
+    pub team: Option<String>,
     /// Narrow window: the details stand in place of the list.
     pub opened: bool,
     /// The job whose Stop waits for a second press.
@@ -71,10 +73,16 @@ fn content(
         return None;
     }
     let usage = Usage::of(snap);
+    let teams = landings::teams(&snap.running, &snap.queue, &snap.landings);
+    // A team with nothing to show any more would leave an empty page.
+    st.team = st
+        .team
+        .take()
+        .filter(|t| teams.iter().any(|x| x.name == *t));
     header(ui, snap, shared);
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.add_space(GAP);
-    machine::show(ui, snap, &usage, &mut st.filter);
+    machine::show(ui, snap, &usage, &mut st.filter, &mut st.team);
     ui.add_space(14.0);
 
     let size = vec2(width, height.unwrap_or(ui.available_height()).max(120.0));
@@ -85,7 +93,10 @@ fn content(
         list_area.max.x -= SIDE + GAP;
         let mut side = area;
         side.min.x = list_area.max.x + GAP;
-        detail::show(ui, side, st, snap, shared, false);
+        match detail::shown(st, snap) {
+            Some(_) => detail::show(ui, side, st, snap, shared, false),
+            None => team_column(ui, side, st, &teams),
+        }
     }
     let mut go = None;
     let mut ui = ui.new_child(UiBuilder::new().id_salt("list").max_rect(list_area));
@@ -95,10 +106,29 @@ fn content(
         .show(&mut ui, |ui| {
             ui.set_width(list_area.width());
             ui.spacing_mut().item_spacing.y = 0.0;
-            go = list(ui, st, snap, &usage, !narrow);
+            go = list(ui, st, snap, &usage, &teams, narrow);
             ui.add_space(24.0);
         });
     go
+}
+
+/// The teams beside the list, while no job is picked.
+fn team_column(ui: &mut Ui, area: Rect, st: &mut State, teams: &[landings::Team]) {
+    let mut ui = ui.new_child(UiBuilder::new().id_salt("teams").max_rect(area));
+    egui::ScrollArea::vertical()
+        .id_salt("teams")
+        .auto_shrink([false, false])
+        .show(&mut ui, |ui| {
+            ui.set_width(area.width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if teams.is_empty() {
+                theme::title(ui, "Teams", "");
+                let about = "A team with a job or a landing shows here.";
+                theme::empty(ui, "No team at work", about);
+                return;
+            }
+            landings::show_teams(ui, teams, &mut st.team);
+        });
 }
 
 fn header(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
@@ -154,8 +184,16 @@ fn using(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
     );
 }
 
-/// The sentence of the page and the line under it.
+/// The sentence of the page and the line under it, which starts with the landings.
 fn headline(snap: &Snapshot) -> (String, String) {
+    let (title, about) = queue_headline(snap);
+    match landings::sentence(&snap.landings) {
+        Some(landing) => (title, format!("{landing} {about}")),
+        None => (title, about),
+    }
+}
+
+fn queue_headline(snap: &Snapshot) -> (String, String) {
     let (running, waiting) = (snap.running.len(), snap.queue.len());
     if let Some((_, who)) = &snap.gate_asking {
         let about = match running {
@@ -340,11 +378,19 @@ fn thousands(n: u32) -> String {
 }
 
 /// The finished jobs the list shows: the newest, and the newest failed ones also when many ended since.
-pub(super) fn finished(snap: &Snapshot, filter: Filter) -> Vec<(&Done, &FinishedJob)> {
+fn finished<'a>(
+    snap: &'a Snapshot,
+    filter: Filter,
+    team: Option<&str>,
+) -> Vec<(&'a Done, &'a FinishedJob)> {
     let mut failed = 0;
     let newest = snap.ribbon.iter().rev();
     newest
         .filter_map(|d| Some((d, d.job.as_deref()?)))
+        .filter(|(_, job)| {
+            let of = || crate::naming::team_name(&job.requester, &job.cwd, &job.command);
+            team.is_none_or(|t| of() == t)
+        })
         .filter(|(_, job)| match filter {
             Filter::All => true,
             Filter::Other => false,
@@ -360,20 +406,42 @@ pub(super) fn finished(snap: &Snapshot, filter: Filter) -> Vec<(&Done, &Finished
         .collect()
 }
 
-/// `marked`: the job of the details beside the list has an outline.
+/// In a wide window the job of the details beside the list has an outline; in a narrow one the teams stand in the list.
 fn list(
     ui: &mut Ui,
     st: &mut State,
     snap: &Snapshot,
     usage: &Usage,
-    marked: bool,
+    teams: &[landings::Team],
+    narrow: bool,
 ) -> Option<usize> {
     if st.filter == Filter::Other {
         others(ui, snap);
         return None;
     }
     let all = st.filter == Filter::All;
-    let shown_job = marked.then(|| detail::shown(st, snap)).flatten();
+    let shown_job = (!narrow).then(|| detail::shown(st, snap)).flatten();
+    let team = st.team.clone();
+    let of = |name: &str| team.as_deref().is_none_or(|t| t == name);
+    if let Some(t) = &team {
+        let p = theme::palette(ui);
+        let words = format!("Only {t} is shown. Press the team again, or All, to see all.");
+        let width = ui.available_width() - 4.0;
+        let words = theme::wrapped(ui, &words, 15.0, Weight::Semi, p.ink, width);
+        let size = vec2(width, words.size().y);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        put(ui, rect.min + vec2(2.0, 0.0), Align2::LEFT_TOP, words);
+        ui.add_space(10.0);
+    }
+    let landing = snap.landings.iter().filter(|l| of(&l.team));
+    let landing: Vec<_> = landing.cloned().collect();
+    if !landing.is_empty() {
+        let (running, queue) = (&snap.running, &snap.queue);
+        landings::show(ui, &landing, snap.turn, snap.now, running, queue);
+    }
+    if narrow && !teams.is_empty() {
+        landings::show_teams(ui, teams, &mut st.team);
+    }
     let mut go = None;
     if all {
         go = notes(ui, st, snap, usage);
@@ -384,7 +452,7 @@ fn list(
             continue;
         }
         let of_cat = snap.running.iter().filter(|r| r.named.cat == cat);
-        let jobs: Vec<&RunRow> = of_cat.collect();
+        let jobs: Vec<&RunRow> = of_cat.filter(|r| of(&r.team)).collect();
         if jobs.is_empty() {
             continue;
         }
@@ -405,6 +473,7 @@ fn list(
         .iter()
         .enumerate()
         .filter(|(_, q)| all || st.filter == Filter::Only(q.named.cat))
+        .filter(|(_, q)| of(&q.team))
         .collect();
     if !waiting.is_empty() {
         shown += waiting.len();
@@ -420,6 +489,10 @@ fn list(
     }
     if shown == 0 {
         let (title, about) = match st.filter {
+            _ if team.is_some() => (
+                format!("{} has no job here", team.as_deref().unwrap_or_default()),
+                "Press the team again, or All, to see all.",
+            ),
             Filter::Only(cat) => nothing(cat),
             _ if snap.paused => (
                 "The queue is empty".into(),
@@ -433,7 +506,7 @@ fn list(
         theme::empty(ui, &title, about);
         ui.add_space(20.0);
     }
-    let done = finished(snap, st.filter);
+    let done = finished(snap, st.filter, team.as_deref());
     if !done.is_empty() {
         section(ui, "Just finished", "", |ui| {
             let keys: Vec<Key> = done.iter().map(|(d, j)| key(d, j)).collect();

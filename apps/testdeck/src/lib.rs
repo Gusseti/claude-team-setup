@@ -30,6 +30,7 @@ pub mod scheduler;
 pub mod scripts;
 pub mod staging;
 pub mod state;
+pub mod steps;
 pub mod style;
 pub mod summary;
 pub mod sysmon;

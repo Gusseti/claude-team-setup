@@ -114,9 +114,12 @@ fn registered(claude: &Path) -> bool {
                 e["matcher"].as_str().is_some_and(|m| m.contains("Bash"))
                     && e["hooks"].as_array().is_some_and(|hs| {
                         hs.iter().any(|h| {
-                            h["command"]
-                                .as_str()
-                                .is_some_and(|c| c.contains("test-queue-wrap.js"))
+                            // A hook started through a runner names the script in its arguments.
+                            let args = h["args"].as_array().into_iter().flatten();
+                            std::iter::once(&h["command"])
+                                .chain(args)
+                                .filter_map(Value::as_str)
+                                .any(|text| text.contains("test-queue-wrap.js"))
                         })
                     })
             })
@@ -188,5 +191,30 @@ mod tests {
         assert!(matches!(of("hooks/test-queue-wrap.js"), Status::Older(_)));
         assert_eq!(std::fs::read_dir(&dirs.gate).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&claude);
+    }
+
+    /// The installed settings start the hooks through a runner, so the script stands in `args`.
+    #[test]
+    fn a_hook_counts_by_its_command_or_by_its_arguments() {
+        let claude = std::env::temp_dir().join(format!("testdeck-hook-{}", std::process::id()));
+        let _scratch = crate::mirror::Scratch(claude.clone());
+        std::fs::create_dir_all(&claude).unwrap();
+        let with = |matcher: &str, hook: &str| {
+            let text = format!(
+                r#"{{"hooks":{{"PreToolUse":[{{"matcher":"{matcher}","hooks":[{hook}]}}]}}}}"#
+            );
+            std::fs::write(claude.join("settings.json"), text).unwrap();
+            registered(&claude)
+        };
+        let plain = r#"{"command":"node test-queue-wrap.js"}"#;
+        let runner =
+            r#"{"command":"node","args":["h/run-checks.js","guard.js","test-queue-wrap.js"]}"#;
+        assert!(with("Bash", plain));
+        assert!(with("Bash|PowerShell", runner));
+        assert!(!with("Edit", runner), "not on Bash");
+        assert!(!with(
+            "Bash",
+            r#"{"command":"node","args":["h/run-checks.js","guard.js"]}"#
+        ));
     }
 }

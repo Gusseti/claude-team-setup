@@ -220,13 +220,18 @@ pub fn team(sent: &str, requester: &str, cwd: &str, command: &str) -> String {
 
 /// What a team is called on the page: its batch, else the checkout.
 pub fn who(req: &Request) -> String {
-    match [&req.requester, &req.cwd, &req.command]
-        .into_iter()
-        .find_map(|text| batch(text))
-    {
-        Some(n) => format!("B{n}"),
-        None => req.requester.clone(),
-    }
+    team_name(&req.requester, &req.cwd, &req.command)
+}
+
+/// `who` of a job from its parts.
+pub fn team_name(requester: &str, cwd: &str, command: &str) -> String {
+    batch_name(&[requester, cwd, command]).unwrap_or_else(|| requester.to_string())
+}
+
+/// The first batch these texts name, as the page writes it.
+pub fn batch_name(texts: &[&str]) -> Option<String> {
+    let found = texts.iter().find_map(|text| batch(text));
+    found.map(|n| format!("B{n}"))
 }
 
 /// Whether each ESLint call of a command names its files, or a list made by `$(...)`, and nothing else heavy runs beside

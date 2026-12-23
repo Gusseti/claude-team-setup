@@ -28,8 +28,8 @@ case "$1 $2" in
     [ ! -e "$DONE" ] || F_STATE=MERGED
     case "$*" in *"--json baseRefName") F_BASE="${F_LAST_BASE:-staging}" ;; esac   # the last look before the merge
     at="${F_HEAD:-$(git -C "$ORIGIN" rev-parse "${F_BRANCH:-pr}")}"; git -C "$ORIGIN" update-ref refs/pull/5/head "$at"
-    printf '{"number":5,"url":"https://github.com/o/r/pull/5","author":{"login":"o"},"reviews":[],"comments":[%s],"state":"%s","isDraft":%s,"baseRefName":"%s","headRefName":"%s","isCrossRepository":%s,"headRefOid":"%s","body":"%s","mergeCommit":{"oid":"%s"}}' \
-      "$(paste -sd, "$COMMENTS")" "${F_STATE:-OPEN}" "${F_DRAFT:-false}" "${F_BASE:-staging}" "${F_BRANCH:-pr}" "${F_FORK:-false}" "$at" "${F_BODY:-Refs #7, #81\nReview path: S}" "$F_MERGE" ;;
+    printf '{"number":5,"url":"https://github.com/o/r/pull/5","author":{"login":"o"},"reviews":[],"comments":[%s],"state":"%s","isDraft":%s,"baseRefName":"%s","headRefName":"%s","isCrossRepository":%s,"headRefOid":"%s","title":"%s","body":"%s","mergeCommit":{"oid":"%s"}}' \
+      "$(paste -sd, "$COMMENTS")" "${F_STATE:-OPEN}" "${F_DRAFT:-false}" "${F_BASE:-staging}" "${F_BRANCH:-pr}" "${F_FORK:-false}" "$at" "${F_TITLE:-Invite a colleague}" "${F_BODY:-Refs #7, #81\nReview path: S}" "$F_MERGE" ;;
   "api --paginate") printf '%s\n' ${F_FILES:-a.ts b.md} ;;
   "api -X") [ -z "${F_ARRIVES:-}" ] || touch "$DONE"; [ -z "${F_HANGS:-}" ] || exec sleep 20
     [ -z "${F_502:-}" ] || { (sleep 1; touch "$DONE") > /dev/null 2>&1 & echo "gh: Bad Gateway (HTTP 502)"; exit 1; }
@@ -54,6 +54,9 @@ cat > "$T/bin/curl" <<'X'
 echo "curl $*" >> "$LOG"
 case "$*" in
   *'"done":true'*/landing) [ -e "$DOWN" ] || echo '{"status":"ok"}' ;;
+  */landing/step)
+    # F_STEP: an app from before this route (old), one that says nothing (silent), none at all (gone).
+    case "${F_STEP:-}" in old) echo 'Not Found' ;; silent) ;; gone) exit 7 ;; *) [ -e "$DOWN" ] || echo '{"status":"ok"}' ;; esac ;;
   */landing)
     # F_TURN: what else happens at the n-th question for the turn; it may set answer.
     n="$(grep -c 'pid":[0-9]*\(,"wait":true\)\?}' "$LOG")"; answer='{"status":"yours","turn":1}'; eval "${F_TURN:-}"; [ -e "$DOWN" ] || echo "$answer" ;;
@@ -104,18 +107,36 @@ E=(A=1); L 5 --close 8 -- t; [ $rc = 1 ] && [[ "$last" == *"does not name #8"* ]
 E=("F_HANGS=api -X" F_ARRIVES=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: the merge call hangs but GitHub did merge: it says so and goes on" $?
 E=(F_502=1 TEAM_LAND_POLL_SECS=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: GitHub answers 502 and merges a second later: it looks again and goes on" $?
 E=(F_WARNS=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: a warning beside the merge commit is no failure" $?
-E=("F_HANGS=api -X"); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge: GitHub did not answer the merge call"* ]] && ! grep -q 'issue close' "$LOG"; ok "land: the merge call hangs and GitHub did not merge: it stops and says so" $?
+E=("F_HANGS=api -X"); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge: GitHub did not answer the merge call"* ]] && ! grep -q '^gh issue close' "$LOG"; ok "land: the merge call hangs and GitHub did not merge: it stops and says so" $?
 [ "$(grep -c '^timeout 0 never 1 60: ' "$LOG")" -ge 6 ] && [ "$(grep -c '^gh ' "$LOG")" = "$(grep -c '^timeout .* gh ' "$LOG")" ]; ok "land: every gh call has a time limit, and git waits neither for a password nor for a dead connection" $?
 E=(F_HANGS=guard.js); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge guard: it did not answer"* ]] && ! merged; ok "land: a merge guard that hangs stops it" $?
-E=(F_MERGE_FAILS=1); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge: Head branch was modified" ]] && ! grep -q 'issue close' "$LOG"; ok "land: a moved head stops the merge" $?
-E=(F_LIVE="$before"); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == "LAND: MERGED, NOT LIVE:"*"api shows"* ]] && ! grep -q 'issue close' "$LOG"; ok "land: an old deployment is not live and closes nothing" $?
-E=(F_DEP=FAILED); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == *"api is FAILED"* ]] && ! grep -q 'issue close' "$LOG"; ok "land: a failed deployment closes nothing" $?
+E=(F_MERGE_FAILS=1); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge: Head branch was modified" ]] && ! grep -q '^gh issue close' "$LOG"; ok "land: a moved head stops the merge" $?
+E=(F_LIVE="$before"); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == "LAND: MERGED, NOT LIVE:"*"api shows"* ]] && ! grep -q '^gh issue close' "$LOG"; ok "land: an old deployment is not live and closes nothing" $?
+E=(F_DEP=FAILED); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == *"api is FAILED"* ]] && ! grep -q '^gh issue close' "$LOG"; ok "land: a failed deployment closes nothing" $?
 E=(F_VERSION="$before"); L 5 --close 7 -- t; [ $rc = 3 ] && [[ "$last" == *"version address shows"* ]]; ok "land: an old version address is not live" $?
 bash "$T/gate/freeze.sh" on 5 test >/dev/null; E=(A=1); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at freeze:"* ]] && ! merged; ok "land: a release freeze stops it" $?; bash "$T/gate/freeze.sh" off >/dev/null
 E=(F_STALE=1); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge guard:"*"stale"* ]] && ! merged; ok "land: a stale head is refused" $?
 E=(F_CRASH=1); L 5 -- t; [ $rc = 1 ] && ! merged; ok "land: a guard that crashes without a REFUSE line never passes" $?
 E=(A=1); L 5 --with-related -- t; [ $rc = 2 ] && [[ "$last" == *"--with-related is gone"* ]] && ! merged; ok "land: the removed option stops with a clear line" $?
 E=(A=1); L 5 --dry-run -- t; [ $rc = 0 ] && ! merged && ! grep -q ^receipt "$LOG"; ok "land: --dry-run runs no check and merges nothing" $?
+
+# ---- where the landing is, told to the app for its Jobs page: for show only
+# reported: the steps told, in their order
+reported() { grep '/landing/step$' "$LOG" | sed 's/.*"step":"\([a-z]*\)".*/\1/' | tr '\n' ' '; }
+E=(A=1); L 5 --close 7 -- t; plain="$out"; [ $rc = 0 ] && [ "$(reported)" = "check turn merge live done " ]; ok "report: every step, in order" $?
+body="$(grep -m1 '/landing/step$' "$LOG")"; [[ "$body" == *'--max-time 2 '* ]] && [[ "$body" == *'{"pr":5,"win_pid":'[0-9]*',"step":"check","title":"Invite a colleague","team":"'*'","folder":"repo"'* ]]; ok "report: the PR, its title, the team and the worktree folder, with a short time limit" $?
+E=(A=1); L 5 --no-wait -- t; [ $rc = 0 ] && [ "$(reported)" = "check turn merge done " ]; ok "report: without the wait there is no live step" $?
+E=(F_CHECK_FAILS=1); L 5 -- t; [ "$(reported)" = "check stopped " ] && grep -q '"step":"stopped".*"place":"check","message":"the combined check of .* did not pass' "$LOG"; ok "report: a stop, with its place and message" $?
+E=(F_DRAFT=true); L 5 -- t; [ "$(reported)" = "stopped " ] && grep -q '"title":"Invite a colleague".*"place":"state","message":"PR #5 is a draft"' "$LOG"; ok "report: a stop before the check" $?
+E=(F_DEP=FAILED); L 5 -- t; [ $rc = 3 ] && [ "$(reported)" = "check turn merge live stopped " ] && grep -q '"place":"live","message":"PR #5 merged as ' "$LOG"; ok "report: merged and not live" $?
+E=(A=1); L 5 --dry-run -- t; [ $rc = 0 ] && [ -z "$(reported)" ]; ok "report: a dry run tells nothing" $?
+E=(F_DRAFT=true); L 5 --dry-run -- t; [ $rc = 1 ] && [ -z "$(reported)" ]; ok "report: a stopped dry run tells nothing" $?
+E=(A=1); L 5 --with-related -- t; [ $rc = 2 ] && [ -z "$(reported)" ]; ok "report: wrong use tells nothing" $?
+E=('F_TITLE=Say \"hi\"'); L 5 -- t; [ $rc = 0 ] && grep -qF '"title":"Say \"hi\""' "$LOG"; ok "report: quotes in a title stay JSON" $?
+for how in old silent gone; do
+  E=(F_STEP=$how); L 5 --close 7 -- t; [ $rc = 0 ] && [ "$out" = "$plain" ]; ok "report: with an app that is $how for the steps the landing ends as before" $?
+  E=(F_STEP=$how F_CHECK_FAILS=1); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at check: the combined check"* ]]; ok "report: and a stop is the same ($how)" $?
+done
 
 # ---- the integration branch moves on, and the turn: with the real merge guard and real merges
 # The guard runs in node, which on Windows starts gh.exe and not the stand-in, so the preload sends it there.
@@ -213,7 +234,7 @@ new; moves 15 x; E=("F_HEAD=$own"); S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STO
 new; E=("F_FILES=a.txt web/package-lock.json"); S 5; [ $rc = 0 ] && [ "$(tail -2 <<< "$out" | head -1)" = "packages changed: run slipway packages --renew" ]; ok "slipway land: changed packages are named at the end" $?
 new; E=(A=1); say "Check: PASS (head $own)"; S 5 --check t; [ $rc = 0 ] && ! grep -q '^receipt --all' "$LOG" && grep -q '^no full check: .*the given check commands do not run' <<< "$out"; ok "slipway land: a receipt of this head is enough, and it says so" $?
 new; E=(TEAM_MERGE_GUARD_CHECK=warn); S 5; [ $rc = 0 ] && grep -q '^receipt --all' "$LOG"; ok "slipway land: the full check runs also where a missing receipt only warns" $?
-E=(F_VERSION="$before"); new; S 5 --close 7; [ $rc = 3 ] && ! grep -q 'issue close' "$LOG"; ok "slipway land: merged and not live is exit 3" $?
+E=(F_VERSION="$before"); new; S 5 --close 7; [ $rc = 3 ] && ! grep -q '^gh issue close' "$LOG"; ok "slipway land: merged and not live is exit 3" $?
 E=(A=1); for a in "" "5 --nothing" "5 --check" "5 --close x" "5 -- t" "99 --close 7 5"; do S $a; [ $rc = 2 ] && ! merged && ! grep -q '^gh' "$LOG"; ok "slipway land: wrong use: '$a'" $?; done
 S --help; [ $rc = 0 ] && grep -q '3 merged but not live' <<< "$out"; ok "slipway land: --help" $?
 unset NODE_OPTIONS

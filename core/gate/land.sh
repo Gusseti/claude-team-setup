@@ -26,6 +26,8 @@
 # a release branch, the integration branch or a fork, nor a commit of yours that is not pushed yet.
 # One landing at a time: the Slipway app gives the turn (POST /landing). The full check and the wait for the deploy are
 # outside it. No app, no landing.
+# It also tells the app at each step where it is (POST /landing/step), for the Jobs page only: that report gives no turn, and
+# an app that does not know it or says nothing changes nothing here. A dry run tells nothing.
 # A start after a red full check of the same head takes that branch in only at the end, so what passed on this head is kept.
 # After every stop the worktree is as it was, except for such a merge that was already pushed; the last line then says so.
 # Deploy wait, machine keys (none set: no wait, the summary says so):
@@ -46,8 +48,21 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60
 gh() { timeout -k 10 120 gh "$@"; }
 taken=""   # said in the last line once the integration branch was merged in and pushed
-stop() { echo "LAND: STOPPED at $1: ${2//$'\n'/ }${taken:+ ($taken)}"; exit "${3:-1}"; }
 pr=""; closes=(); note=""; wait_deploy=1; dry=0; full=0; cmds=()
+winpid="$(cat "/proc/$$/winpid" 2>/dev/null || echo $$)"; turn=""; title=""; folder=""
+team="${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"
+# report <step> [<place> <message>]: tells the app where this landing is. Short time limit, and every failure is ignored.
+report() {
+  [ "$dry" = 0 ] && [ -n "$pr" ] || return 0
+  local t w f p m
+  _td_esc t "$title"; _td_esc w "$team"; _td_esc f "$folder"; _td_esc p "${2:-}"; _td_esc m "${3:-}"
+  _td_post /landing/step "{\"pr\":$pr,\"win_pid\":$winpid,\"step\":\"$1\",\"title\":\"$t\",\"team\":\"$w\",\"folder\":\"$f\",\"place\":\"$p\",\"message\":\"$m\"}" 2 >/dev/null 2>&1 || true
+}
+# Wrong use (2) is no landing, so it is not reported.
+stop() {
+  [ "${3:-1}" = 2 ] || report stopped "$1" "$2${taken:+ ($taken)}"
+  echo "LAND: STOPPED at $1: ${2//$'\n'/ }${taken:+ ($taken)}"; exit "${3:-1}"
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --close) shift; case "${1:-}" in ""|*[!0-9]*) stop arguments "--close takes an issue number" 2 ;; esac; closes+=("$1") ;;
@@ -70,7 +85,6 @@ guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 [ -r "$guard" ] || stop config "hooks/merge-guard.js is missing"
 
 # ---- the turn --------------------------------------------------------------------------------------------------------------
-winpid="$(cat "/proc/$$/winpid" 2>/dev/null || echo $$)"; turn=""
 # landing <more JSON>: what the app answers
 landing() { _td_post /landing "{\"pr\":$pr,\"win_pid\":$winpid$1}" 30; }
 give_back() { [ -z "$turn" ] || landing ',"done":true' >/dev/null; turn=""; }
@@ -92,9 +106,9 @@ take_turn() {
 case "$(landing ',"done":true')" in *'"status":"ok"'*) ;; *) stop slipway "$no_app" 5 ;; esac
 
 # ---- questions before the check ---------------------------------------------------------------------------------------
-info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
-{ read -r state; read -r draft; read -r base; read -r head; read -r branch; read -r fork; body="$(cat)"; } < <(printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));
-  for (const k of ["state","isDraft","baseRefName","headRefOid","headRefName","isCrossRepository","body"]) console.log(String(j[k]??""))')
+info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,title,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
+{ read -r state; read -r draft; read -r base; read -r head; read -r branch; read -r fork; read -r title; body="$(cat)"; } < <(printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));
+  for (const k of ["state","isDraft","baseRefName","headRefOid","headRefName","isCrossRepository","title","body"]) console.log(String(j[k]??""))')
 [ "$state" = OPEN ] || stop state "PR #$pr is $state"
 [ "$draft" = false ] || stop state "PR #$pr is a draft"
 case "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" in main|master|prod|production|release|release/*) stop base "PR #$pr goes to $base; a release is never landed by this script" ;; esac
@@ -111,6 +125,7 @@ if frozen; then stop freeze "a release freeze is on"; fi
 # The worktree of the PR branch: the check and the merge of $base happen there, wherever this was started.
 wt="$(git -C "${TEAM_REPO:-.}" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0==b{print w}')"
 [ -n "$wt" ] && cd "$wt" || stop worktree "no worktree has the branch $branch of PR #$pr"
+folder="${wt##*/}"; report check
 # clean_worktree: it holds the head of the PR and nothing else, so nobody's open work is merged or pushed.
 clean_worktree() {
   local at; at="$(git rev-parse HEAD)"
@@ -217,7 +232,9 @@ if [ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ]; then
 fi
 settle   # before the turn too, so the turn is short
 while :; do
+  report turn
   take_turn; mine="$turn"
+  report merge
   settle
   if frozen; then stop freeze "a release freeze is on"; fi
   # The merge names the head, not the base, so somebody could have pointed the PR at another branch meanwhile.
@@ -272,11 +289,17 @@ services_live() {
     esac
   done
 }
+# not_live <why>: merged, but the deploy failed or did not show in time; no issue is closed
+not_live() {
+  local said="PR #$pr merged as ${merge:0:9}; $1. No issue closed."
+  report stopped live "$said"; ends "LAND: MERGED, NOT LIVE: $said"; exit 3
+}
 live="not waited for the deploy"; t0=$SECONDS; pending=""; bad=""
 if [ "$wait_deploy" = 1 ] && [ -n "${TEAM_VERSION_URL:-}${TEAM_LAND_RAILWAY:-}" ]; then
+  report live
   until services_live && version_live; do
-    [ -z "$bad" ] || { ends "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; $bad. No issue closed."; exit 3; }
-    [ $((SECONDS - t0)) -lt $(( ${TEAM_LAND_WAIT_MIN:-30} * 60 )) ] || { ends "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; after ${TEAM_LAND_WAIT_MIN:-30} minutes $pending. No issue closed."; exit 3; }
+    [ -z "$bad" ] || not_live "$bad"
+    [ $((SECONDS - t0)) -lt $(( ${TEAM_LAND_WAIT_MIN:-30} * 60 )) ] || not_live "after ${TEAM_LAND_WAIT_MIN:-30} minutes $pending"
     sleep "${TEAM_LAND_POLL_SECS:-20}"
   done
   live="live on $base after $(( (SECONDS - t0) / 60 )) min"
@@ -289,4 +312,5 @@ for n in "${closes[@]}"; do
     done_="$done_ #$n"
   else left="$left #$n"; fi
 done
+report done
 ends "LAND: DONE PR #$pr merged as ${merge:0:9}; $live; closed:${done_:- none}${left:+; could not close:$left}"

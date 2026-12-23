@@ -7,6 +7,7 @@ mod cleanup;
 mod detail;
 mod disk;
 mod jobs;
+mod landings;
 mod lanes;
 mod lists;
 mod machine;
@@ -41,6 +42,8 @@ pub(crate) struct RunRow {
     /// Its category and plain name.
     pub named: Named,
     pub requester: String,
+    /// What the team is called on the page (`naming::who`).
+    pub team: String,
     pub command: String,
     pub workers: u32,
     pub elapsed: f64,
@@ -62,6 +65,7 @@ pub(crate) struct QueueRow {
     pub ticket: Ticket,
     pub named: Named,
     pub requester: String,
+    pub team: String,
     pub command: String,
     pub rdb: bool,
     pub waited: f64,
@@ -76,6 +80,9 @@ pub(crate) struct Snapshot {
     pub now_unix: f64,
     pub running: Vec<RunRow>,
     pub queue: Vec<QueueRow>,
+    /// Where each landing is, stopped first, and the PR that has the turn to merge.
+    pub landings: Vec<crate::steps::Landing>,
+    pub turn: Option<u32>,
     /// Suite progress of the running jest jobs.
     pub progress: HashMap<Ticket, JobProgress>,
     pub leftovers: Vec<Leftover>,
@@ -134,6 +141,7 @@ impl Hub {
                     ticket: r.ticket,
                     named: crate::naming::name(&(&r.req).into()),
                     requester: r.req.requester.clone(),
+                    team: crate::naming::who(&r.req),
                     command: r.req.command.clone(),
                     workers: r.workers,
                     elapsed: (now - r.granted_at).max(0.0),
@@ -156,6 +164,7 @@ impl Hub {
                 ticket: q.ticket,
                 named: crate::naming::name(&(&q.req).into()),
                 requester: q.req.requester.clone(),
+                team: crate::naming::who(&q.req),
                 command: q.req.command.clone(),
                 rdb: crate::history::is_rdb(q.req.rdb, &q.req.command),
                 waited: (now - q.enqueued_at).max(0.0),
@@ -169,6 +178,8 @@ impl Hub {
             now_unix: shared.to_unix(now),
             running,
             queue,
+            landings: c.landings.list(),
+            turn: crate::landing::holder(),
             progress: c.progress.clone(),
             leftovers: c.leftovers().cloned().collect(),
             paused: c.sched.paused,
@@ -248,6 +259,7 @@ impl TestdeckApp {
         let starting = |l: &crate::lanes::Lane| l.status == crate::lanes::Status::Starting;
         if !snap.running.is_empty()
             || !snap.queue.is_empty()
+            || !snap.landings.is_empty()
             || (live && snap.lanes.lanes.iter().any(starting))
         {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -637,6 +649,138 @@ mod tests {
         }
     }
 
+    /// Reports a landing as `land.sh` does.
+    fn landing(shared: &Shared, pr: u32, folder: &str, step: &str, place: &str) {
+        let body = serde_json::json!({"pr": pr, "win_pid": pr, "title": format!("Change {pr}"),
+            "folder": folder, "step": step, "place": place, "message": "the script said so"});
+        let body = serde_json::from_value(body).unwrap();
+        let now = shared.now();
+        let mut c = shared.lock();
+        c.landings.report(body, now, &|_| None, &|_| true);
+    }
+
+    #[test]
+    fn the_jobs_page_shows_the_landings_and_the_teams() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        let ctx = egui::Context::default();
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        assert!(!drawn.contains("Landings"), "no landing, no group");
+        let teams = [
+            "Teams  2 at work",
+            "B470",
+            "1 build waits",
+            "B471",
+            "1 test runs",
+        ];
+        has(&drawn, &teams);
+        landing(&shared, 5724, "wB471", "check", "");
+        landing(&shared, 5744, "wb480-receiving", "live", "");
+        landing(&shared, 5748, "wB470", "stopped", "check");
+        for width in [1200.0, 800.0, 600.0, 420.0] {
+            let drawn = draw(&mut app, &ctx, JOBS_PAGE, width).0;
+            has(
+                &drawn,
+                &[
+                    "2 changes are landing, 1 stopped. ",
+                    "Landings  2 on the way, 1 stopped",
+                    "#5724 Change 5724",
+                    "Its check runs: rule tests",
+                    "Merged. Waits until it is live",
+                    "Stopped: its check is red",
+                    "Check\n",
+                    "Turn\n",
+                    "Merge\n",
+                    "Live\n",
+                    "so far",
+                    "ago",
+                    "Teams  3 at work",
+                    "1 landing",
+                    "landing stopped",
+                ],
+            );
+            let at = |words: &str| drawn.find(words).unwrap();
+            assert!(at("#5748") < at("#5724"), "the stopped one first");
+            assert!(at("#5724") < at("#5744"), "then by age");
+            if width < 700.0 {
+                assert!(at("Landings  ") < at("Teams  "));
+                assert!(at("Teams  ") < at("Tests  1 running"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_landing_alone_is_in_the_sentence_and_redraws_each_second() {
+        let (mut app, shared) = app();
+        landing(&shared, 7, "wb70-x", "turn", "");
+        let (drawn, delay) = draw(&mut app, &egui::Context::default(), JOBS_PAGE, 1200.0);
+        let words = [
+            "Nothing is running",
+            "1 change is landing. New jobs",
+            "Waits for its turn",
+        ];
+        has(&drawn, &words);
+        assert!(delay <= Duration::from_secs(1), "{delay:?}");
+    }
+
+    #[test]
+    fn the_details_show_only_a_picked_job_and_back_returns_to_the_teams() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        let ctx = egui::Context::default();
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&drawn, &["Teams  "]);
+        assert!(!drawn.contains("Stop job"), "nothing is picked:\n{drawn}");
+        click(&mut app, &ctx, JOBS_PAGE, "wB471");
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&drawn, &["Stop job", "Back"]);
+        assert!(!drawn.contains("Teams  "));
+        click(&mut app, &ctx, JOBS_PAGE, "Back");
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&drawn, &["Teams  "]);
+        assert!(!drawn.contains("Stop job"));
+    }
+
+    #[test]
+    fn a_press_on_a_team_shows_only_its_landings_and_jobs() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        landing(&shared, 5724, "wB471", "check", "");
+        landing(&shared, 5750, "wb490-x", "check", "");
+        let ctx = egui::Context::default();
+        let mut press = |words: &str| {
+            draw(&mut app, &ctx, JOBS_PAGE, 1200.0);
+            click(&mut app, &ctx, JOBS_PAGE, words);
+            draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0
+        };
+        let all = [
+            "#5724",
+            "#5750",
+            "Tests  1 running",
+            "Waiting  in this order",
+        ];
+        let drawn = press("B470");
+        has(&drawn, &["Only B470 is shown.", "Waiting  in this order"]);
+        for gone in ["#5724", "#5750", "Tests  1 running", "Just finished"] {
+            assert!(!drawn.contains(gone), "{gone:?} is drawn:\n{drawn}");
+        }
+        let drawn = press("B470");
+        has(&drawn, &all);
+        assert!(!drawn.contains("is shown."));
+        let drawn = press("B471");
+        has(
+            &drawn,
+            &["Only B471 is shown.", "#5724", "Tests  1 running"],
+        );
+        assert!(!drawn.contains("#5750") && !drawn.contains("Waiting  in this order"));
+        // Beside the category filter: no build of this team.
+        let drawn = press("Builds");
+        has(&drawn, &["Only B471 is shown.", "B471 has no job here"]);
+        let drawn = press("All");
+        has(&drawn, &all);
+        assert!(!drawn.contains("is shown."));
+    }
+
     #[test]
     fn the_four_pages_are_the_bar() {
         let pages = ["Jobs", "Databases", "Cleanup", "Settings"];
@@ -897,6 +1041,7 @@ mod tests {
             assert!(!drawn.contains("Browser checks"), "no empty category");
             assert!(!drawn.contains("Release gate"), "only when one runs");
         }
+        app.jobs.picked = Some((873, None));
         let wide = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(
             &wide,
@@ -925,7 +1070,7 @@ mod tests {
                 "Nothing is running",
                 "New jobs start by themselves.",
                 "The queue is empty",
-                "No job to show",
+                "No team at work",
             ],
         );
         busy(&shared);
@@ -971,6 +1116,7 @@ mod tests {
         );
         assert!(!checks.contains("Just finished"));
         click(&mut app, &ctx, JOBS_PAGE, "Builds");
+        click(&mut app, &ctx, JOBS_PAGE, "Build  wB470");
         let builds = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(&builds, &["Build", "Place 1", "Cancel job"]);
         assert!(!builds.contains("wB471"));
@@ -1015,6 +1161,7 @@ mod tests {
         shared.lock().sched.queue.push(lint);
         shared.set_paused(true);
         let ctx = egui::Context::default();
+        click(&mut app, &ctx, JOBS_PAGE, "wB471");
         let first = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(
             &first,
@@ -1044,7 +1191,8 @@ mod tests {
         click(&mut app, &ctx, JOBS_PAGE, "Cancel job");
         assert_eq!(order(), [883]);
 
-        // The job ahead is shown again; stopping it asks first.
+        // Stopping the running job asks first.
+        click(&mut app, &ctx, JOBS_PAGE, "wB471");
         click(&mut app, &ctx, JOBS_PAGE, "Stop job");
         let asks = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(
@@ -1086,6 +1234,7 @@ mod tests {
         (old.start, old.end) = (-92.0, -30.0);
         shared.lock().push_done(old);
         let ctx = egui::Context::default();
+        app.jobs.picked = Some((873, None));
         let first = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         assert!(first.contains("Stop job"), "{first}");
         app.jobs.picked = {

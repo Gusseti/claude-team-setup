@@ -25,6 +25,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/summary", get(crate::summary::get))
         .route("/clean", get(crate::clean::get))
         .route("/landing", post(crate::landing::post))
+        .route("/landing/step", post(crate::steps::post))
         .route("/acquire", post(acquire))
         .route("/started", post(started))
         .route("/heartbeat", post(heartbeat))
