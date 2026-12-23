@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 
 const gate = __dirname.replace(/\\/g, '/');
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'why-selftest-'))).replace(/\\/g, '/');
@@ -215,7 +215,7 @@ async function main() {
   before = jestRuns().length;
   put(lock, String(process.pid));
   refused(/another `why` is using the staging folder/);
-  const dead = String(spawnSync(process.execPath, ['-e', '']).pid);
+  const dead = '2147483647'; // no process has it; the id of an ended one is given out again on a busy computer
   put(lock, dead);
   put(`${lock}.run`, String(process.pid));
   refused(/still going there/);

@@ -246,7 +246,7 @@ function buttonStops(pr, head, sameChange) {
   if (!asked) return false;
   const yes = [
     ...reviews.filter((r) => r.state === 'APPROVED').map((r) => ({ at: r.submittedAt, sha: String((r.commit || {}).oid || '').toLowerCase() })),
-    ...(pr.comments || []).map((c) => ({ at: c.createdAt, ...parseVerdict(c.body) })).filter((c) => c.verdict === 'approve'),
+    ...(pr.comments || []).filter((c) => !asksChanges(c.body)).map((c) => ({ at: c.createdAt, ...parseVerdict(c.body) })).filter((c) => c.verdict === 'approve'),
   ];
   return !yes.some((y) => y.sha && y.at > asked && (head.startsWith(y.sha) || sameChange(y.sha, head)));
 }

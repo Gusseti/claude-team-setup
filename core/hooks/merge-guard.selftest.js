@@ -112,6 +112,8 @@ assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10
 assert.strictEqual(pressed([APPROVE], button('APPROVED', '2026-12-01T10:00:05Z'), button('CHANGES_REQUESTED', '2026-12-01T10:00:06Z')).ok, false);
 assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z'), button('COMMENTED', '2026-12-01T10:00:06Z')).ok, false, 'a later comment does not take it back');
 
+assert.strictEqual(pressed(['a comment', 'Review: Opus, reviewed head 164e17809. My earlier APPROVED is withdrawn. Verdict: REQUEST CHANGES.'], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, 'a later comment that asks for changes is no APPROVE');
+
 // A waiver never replaces a review of the same commit that asked for changes: refused on that commit, so also after a merge of the base.
 const NO_SAME = `Review: Opus, reviewed head ${WAIVED}. Verdict: REQUEST CHANGES.`;
 assert.match(judge(pr(NO_SAME, NO_REVIEW), on(WAIVED)).reason, /does not count .*REQUEST CHANGES names 52c5f1470 too/);
