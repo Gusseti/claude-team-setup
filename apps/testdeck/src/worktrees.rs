@@ -31,6 +31,33 @@ const REMOVING: &str = ".testdeck-removing";
 const OWN_CLIENT: &str = ".own-prisma-client";
 /// Untracked files below these go to the main checkout before their worktree is deleted.
 const KEEP: [&str; 2] = [".claude/agent-memory", ".claude/reports"];
+/// Folders and files that builds and test runs write again. Any other file git ignores was written by somebody (a local
+/// `.env`, a data file) and exists nowhere else, so it keeps the worktree.
+const MADE_DIRS: [&str; 14] = [
+    "node_modules",
+    ".next",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".cache",
+    ".eslintcache",
+    ".tsbuild",
+    ".turbo",
+    ".results",
+    "test-results",
+    "playwright-report",
+    // Screenshots and results of browser checks.
+    "evidence",
+];
+const MADE_FILES: [&str; 6] = [
+    ".log",
+    ".tsbuildinfo",
+    ".findings.txt",
+    "next-env.d.ts",
+    ".ds_store",
+    "thumbs.db",
+];
 const GIT_TIME: Duration = Duration::from_secs(120);
 
 /// One removal at a time, whoever asks.
@@ -166,7 +193,7 @@ pub struct Tree {
     pub unmerged: u64,
     /// The links that may be taken away, below `path`.
     links: Vec<PathBuf>,
-    /// Commit, branch and `git status`: a click counts only for the state the owner saw.
+    /// Commit, branch, `git status` and ignored files: a click counts only for the state the owner saw.
     state: String,
 }
 
@@ -356,6 +383,35 @@ fn known_link(top: &Path, rel: &Path) -> bool {
     }
 }
 
+/// Whether the ignored file `rel` (with `/`, as git writes it) is one that is made again or copied before the delete.
+fn made(rel: &str) -> bool {
+    let rel = rel.to_lowercase();
+    let mut dirs: Vec<&str> = rel.split('/').collect();
+    let name = dirs.pop().unwrap_or_default();
+    dirs.iter().any(|d| MADE_DIRS.contains(d))
+        || MADE_FILES.iter().any(|end| name.ends_with(end))
+        || KEEP.iter().any(|k| rel.starts_with(&format!("{k}/")))
+}
+
+/// The files at or below `rel` that are not `made`. Links are taken away on their own and lead elsewhere.
+fn written(top: &Path, rel: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+    let rel = rel.trim_end_matches('/');
+    let path = top.join(rel);
+    let md = std::fs::symlink_metadata(&path)?;
+    if is_link(&md) || made(&format!("{rel}{}", if md.is_dir() { "/" } else { "" })) {
+        return Ok(());
+    }
+    if !md.is_dir() {
+        out.push(rel.to_string());
+        return Ok(());
+    }
+    for e in std::fs::read_dir(&path)? {
+        let name = e?.file_name();
+        written(top, &format!("{rel}/{}", name.to_string_lossy()), out)?;
+    }
+    Ok(())
+}
+
 fn mtime(p: &Path) -> u64 {
     std::fs::metadata(p)
         .and_then(|m| m.modified())
@@ -372,6 +428,14 @@ struct At<'a> {
     files: &'a Path,
 }
 
+/// What a worktree holds beside its commits.
+struct State {
+    /// All of it, to compare.
+    text: String,
+    status: String,
+    ignored: Vec<String>,
+}
+
 impl At<'_> {
     /// Git with both named: left to find them, it writes the moved folder's name into the repository.
     fn git(&self, args: &[&str]) -> Result<String, String> {
@@ -384,12 +448,32 @@ impl At<'_> {
         git_ok(self.files, &all)
     }
 
-    /// Commit, branch and `git status`.
-    fn state(&self) -> Result<(String, String), String> {
+    /// The ignored files somebody wrote. Only their names are read.
+    fn ignored(&self) -> Result<Vec<String>, String> {
+        // `--directory` names a folder that is ignored as a whole and does not enter it, so no link is followed.
+        let args = ["ls-files", "--others", "--ignored", "--exclude-standard"];
+        let found = self.git(&[&args[..], &["--directory", "-z"]].concat())?;
+        let mut out = Vec::new();
+        for rel in found.split('\0').filter(|r| !r.is_empty()) {
+            written(self.files, rel, &mut out).map_err(|e| format!("{rel}: {e}"))?;
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// Commit, branch, `git status` and the ignored files somebody wrote.
+    fn state(&self) -> Result<State, String> {
         let head = std::fs::read_to_string(self.git.join("HEAD")).map_err(|e| e.to_string())?;
         let commit = self.git(&["rev-parse", "HEAD"])?;
         let status = self.git(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
-        Ok((format!("{commit}\n{}\n{status}", head.trim()), status))
+        let ignored = self.ignored()?;
+        let names = ignored.join("\0");
+        Ok(State {
+            text: format!("{commit}\n{}\n{status}\n{names}", head.trim()),
+            status,
+            ignored,
+        })
     }
 }
 
@@ -561,8 +645,12 @@ impl Keeper<'_> {
         for f in ["logs/HEAD", "HEAD"] {
             t.newest = t.newest.max(mtime(&git_dir.join(f)));
         }
-        let (state, status) = at.state()?;
-        t.state = state;
+        let State {
+            text,
+            status,
+            ignored,
+        } = at.state()?;
+        t.state = text;
         let base = self.base();
         let count = |args: &[&str]| -> Result<u64, String> {
             self.main(args)?.parse().map_err(|_| "no number".into())
@@ -606,6 +694,11 @@ impl Keeper<'_> {
         if let Some(r) = found.repos.first() {
             let rel = r.strip_prefix(&t.path).unwrap_or(r);
             why.push(format!("another repository in {}", rel.display()));
+        } else if let Some(first) = ignored.first() {
+            why.push(match ignored.len() {
+                1 => format!("a file git ignores: {first}"),
+                n => format!("{n} files git ignores, the first is {first}"),
+            });
         }
         let quiet = self.now.saturating_sub(t.newest);
         let contained = t.unmerged == 0 || self.only_clean_merges(&t.head)?;
@@ -749,7 +842,7 @@ impl Keeper<'_> {
             git: git_dir,
             files: moved,
         };
-        if at.state()?.0 != tree.state {
+        if at.state()?.text != tree.state {
             return Err("It changed at the last moment".into());
         }
         let links = survey(moved).map_err(|e| e.to_string())?.links;
@@ -1260,6 +1353,28 @@ pub(crate) mod tests {
             Verdict::Stays,
             "not to look",
         );
+        let w = y.tree("ignored");
+        file(&y.main().join(".git/info/exclude"), ".env\n*.dat\ndist\n");
+        file(&w.join("server/dist/a.js"), "made");
+        file(&w.join("server/run.log"), "made");
+        file(&w.join(".claude/reports/r.md"), "copied");
+        is(y.verdict("ignored", &[], late), Verdict::Goes, "");
+        file(&w.join("server/.env"), "by hand");
+        is(
+            y.verdict("ignored", &[], late),
+            Verdict::Stays,
+            "A file git ignores: server/.env",
+        );
+        file(&w.join(".claude/deep/x.md"), "in a folder git ignores");
+        let shown = y.tree_of("ignored", &[], late);
+        assert!(shown
+            .reason
+            .contains("2 files git ignores, the first is .claude/deep/x.md"));
+        // One more since the owner looked: the click does not count.
+        file(&w.join("server/late.dat"), "by hand");
+        let out = y.keeper(&[], late, |k| k.remove(&shown, true, &|_, _, _| ()));
+        assert!(out.unwrap_err().text().contains("changed since you looked"));
+        assert!(w.join("server/.env").exists());
         let w = y.tree("inner");
         g(&w, &["init", "-q", "x.log"]);
         is(

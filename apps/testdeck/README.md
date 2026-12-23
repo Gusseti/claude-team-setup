@@ -48,7 +48,7 @@ time, path, size and reason.
   repository, the shared install and the gate worktree come from `team-setup.env`. A worktree goes when its work is safe:
   a merged pull request with exactly its last commit and an hour without a change, or every commit in the integration
   branch and a day without a change. It stays when a program or a job uses it, when it holds changed or unknown files,
-  a commit of its own, another repository, or a link of an unknown kind. The shared install, the gate and locked
+  a file git ignores that no build or test run made (a local `.env`), a commit of its own, another repository, or a link of an unknown kind. The shared install, the gate and locked
   worktrees are never touched: `git worktree lock <path>` keeps one. The folder is renamed first, which fails while
   anything in it is open; then the links are taken away without entering them, reports are copied to the main checkout,
   and the shared install is checked before and after. When it lost something, no worktree is removed until Testdeck starts
