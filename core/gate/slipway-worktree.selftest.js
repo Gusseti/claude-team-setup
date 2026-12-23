@@ -87,10 +87,10 @@ test('a name that is no folder name, a bad branch and a wrong call are refused b
 });
 test('a local branch with commits that are not on origin is never moved', () => {
   pushed('fix/ahead'); git(main, 'checkout', '-q', 'fix/ahead'); const mine = commit(main, 'mine.txt', 'x'); git(main, 'checkout', '-q', 'staging');
-  refused(1, /fix\/ahead.* 1 commit.* not on origin/, 'wl', 'fix/ahead');
+  refused(1, /fix\/ahead.* 1 commit.* origin\/fix\/ahead does not hold/, 'wl', 'fix/ahead');
   assert.strictEqual(tip('fix/ahead'), mine);
   git(main, 'branch', 'fix/local', mine);
-  refused(1, /fix\/local.* 1 commit.* not on origin/, 'wl', 'fix/local');
+  refused(1, /fix\/local.* 2 commit.* origin\/staging does not hold/, 'wl', 'fix/local');
 });
 test('a branch on origin is checked out at the commit of origin, also when the local one is behind', () => {
   const at = pushed('fix/there'); git(main, 'branch', '-q', '-f', 'fix/there', 'origin/staging');
@@ -104,6 +104,30 @@ test('a branch that was deleted on origin starts from the base, not from its old
   const r = make('wo', 'fix/gone');
   assert.strictEqual(r.rc, 0, r.out);
   assert.strictEqual(git(`${root}/wo`, 'rev-parse', 'HEAD'), tip('origin/staging'));
+});
+test('a local branch with a commit of its own stays, also when origin deleted the branch and the old ref is still here', () => {
+  const mine = pushed('fix/closed'); git(`${home}/origin.git`, 'update-ref', '-d', 'refs/heads/fix/closed');
+  refused(1, /fix\/closed.* 1 commit.* origin\/staging does not hold/, 'wk', 'fix/closed');
+  assert.strictEqual(tip('fix/closed'), mine); assert.strictEqual(tip('origin/fix/closed'), mine);
+});
+test('a branch that differs only in case from one that is here is refused, also when its ref is packed', () => {
+  const [a, closed] = [tip('fix/a'), tip('fix/closed')];
+  refused(1, /fix\/a is checked out in .*\/worktrees\/w1/, 'wu', 'Fix/A');
+  git(main, 'pack-refs', '--all');
+  refused(1, /fix\/a is checked out in .*\/worktrees\/w1/, 'wu', 'Fix/A');
+  refused(1, /fix\/closed/, 'wu', 'fix/Closed');
+  assert.deepStrictEqual([tip('fix/a'), tip('fix/closed')], [a, closed]);
+});
+test('two calls at once with one name: one makes the folder, the other says that it is not its own', () => {
+  for (const [name, mine, other] of [['wr1', 'fix/r1', 'fix/r2'], ['wr2', 'fix/r3', 'fix/r3']]) {
+    // The second call runs from start to end while the first one fetches.
+    shim(`case " $* " in *" fetch "*) ! mkdir "${home}/${name}" 2>/dev/null || bash "${fwd(path.join(__dirname, 'new-worktree.sh'))}" ${name} ${other} > "${home}/${name}.txt" 2>&1 ;; esac`);
+    const lines = [bash('new-worktree.sh', [name, mine], main, { PATH: `${home}/bin;${process.env.PATH}` }).last, fs.readFileSync(`${home}/${name}.txt`, 'utf8').trim().split('\n').pop()];
+    const ready = lines.filter((l) => l.startsWith('READY: '));
+    assert.strictEqual(ready.length, 1, lines.join('\n'));
+    assert.match(lines.find((l) => l !== ready[0]), new RegExp(`${name} .*[Aa]nother call made it or is making it.*do not use it`));
+    assert.ok(ready[0].includes(` on ${git(`${root}/${name}`, 'rev-parse', '--abbrev-ref', 'HEAD')} (`)); assert.ok(linked(name, 'server'));
+  }
 });
 test('a branch that another worktree has is refused with the path of that worktree', () => {
   refused(1, /fix\/a is checked out in .*\/worktrees\/w1/, 'wc', 'fix/a');

@@ -28,10 +28,14 @@ case "$branch" in -*|origin/*|refs/*) false ;; *) git check-ref-format "refs/hea
   || { echo "REFUSED: '$branch' is not a branch name (write it without origin/)."; exit 2; }
 case "$base" in HEAD|HEAD[~^@]*|@*) echo "REFUSED: name a branch or a commit as the base: HEAD would be the one of the main checkout."; exit 2 ;; esac
 WT="$REPO/.claude/worktrees/$name"
-if [ -e "$WT" ]; then
-  echo "EXISTS: $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'not a worktree')). Pick another name."
+# Making the folder is the claim on the name, so of two calls at the same moment only one goes on. Left empty, it goes again.
+mkdir -p "${WT%/*}"
+if ! mkdir "$WT" 2>/dev/null; then
+  [ -e "$WT" ] || { echo "NOT MADE: cannot make the folder $WT."; exit 1; }
+  echo "EXISTS: $WT ($([ -e "$WT/.git" ] && git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'no worktree yet')). Another call made it or is making it: do not use it from this one, pick another name."
   exit 1
 fi
+trap 'rmdir "$WT" 2>/dev/null' EXIT
 no() { echo "NOT MADE: $1"; exit 1; }
 g() { git -C "$REPO" "$@"; }
 [ ! -e "$SRC.old" ] || no "a renewal of the shared install runs now or stopped half-way; 'slipway packages' says which."
@@ -42,12 +46,11 @@ for i in 1 2 3 4 5; do
   sleep "0.$((RANDOM % 7 + 2))"
 done
 
-at="$(g worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == b { print w }')"
-[ -z "$at" ] || no "$branch is checked out in $at. Work there, or pick another branch name."
-if g show-ref --verify --quiet "refs/heads/$branch"; then
-  n="$(g rev-list --count "refs/heads/$branch" --not --remotes=origin)" || no "git cannot read the branch $branch."
-  [ "$n" = 0 ] || no "the branch $branch on this computer has $n commit(s) that are not on origin, and this would move it away from them. Push it, or pick another branch name."
-fi
+# Without case: on Windows Fix/a and fix/a are one file, so making the one moves the other.
+at="$(g worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } tolower($0) == tolower(b) { print substr($0, 19) " is checked out in " w }')"
+[ -z "$at" ] || no "$at. Pick another branch name."
+twin="$(g for-each-ref --format='%(refname:lstrip=2)' refs/heads | awk -v b="$branch" '$0 != b && tolower($0) == tolower(b)')"
+[ -z "$twin" ] || no "this computer has the branch as $twin. Write it that way, or pick another branch name."
 # The branch counts as one of origin only while origin has it: the ref here outlives a branch that was deleted there.
 rc=2
 if g show-ref --verify --quiet "refs/remotes/origin/$branch"; then g ls-remote --exit-code --heads origin "refs/heads/$branch" > /dev/null; rc=$?; fi
@@ -61,10 +64,15 @@ case $rc in
      g rev-parse -q --verify "$base^{commit}" > /dev/null || no "there is no base $base." ;;
   *) no "origin does not say whether it has $branch." ;;
 esac
+# -B moves a local branch to the base. Compared with the base itself: a ref of origin may be of a branch that is gone there.
+if g show-ref --verify --quiet "refs/heads/$branch"; then
+  n="$(g rev-list --count "refs/heads/$branch" --not "$base")" || no "git cannot read the branch $branch."
+  [ "$n" = 0 ] || no "the branch $branch on this computer has $n commit(s) that $base does not hold, and this would move it away from them. Push it, or pick another branch name."
+fi
 [ -d "$SRC" ] || [ -z "$(g ls-tree --name-only "$base" -- {,server/,client/,admin/,tests/,landing/}package-lock.json)" ] \
   || no "there is no shared install at $SRC."
 
-g worktree add -q -B "$branch" "$WT" "$base" || { [ ! -e "$WT" ] || { echo "INCOMPLETE: git stopped after it made $WT (see above): it has no node_modules link, and files may be missing."; exit 1; }; no "git worktree add failed (see above)."; }
+g worktree add -q -B "$branch" "$WT" "$base" || { rmdir "$WT" 2>/dev/null; [ ! -e "$WT" ] || { echo "INCOMPLETE: git stopped after it made $WT (see above): it has no node_modules link, and files may be missing."; exit 1; }; no "git worktree add failed (see above)."; }
 missing=()
 for pkg in "" server client admin tests landing; do
   s="$SRC${pkg:+/$pkg}/node_modules"; t="$WT${pkg:+/$pkg}/node_modules"

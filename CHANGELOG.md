@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **`slipway worktree <name> <branch>` makes a worktree and never loses a commit, owner 2026-12-23.** It refuses a local branch with commits that are not on origin (before, it moved the branch away from them), a branch another worktree has, and a missing or half renewed shared install; a link that is missing is named and gives exit 1 instead of READY. A branch that changes the Prisma schema gets its own client at once, `--own-client` renews it, and `worktree-guard.js` refuses all of this to a subagent.
+- **`slipway worktree <name> <branch>` makes a worktree and never loses a commit, owner 2026-12-23.** It refuses a local branch with commits that its new start does not hold (before, it moved the branch away from them), a branch another worktree has, a folder another call is making, and a missing or half renewed shared install; a link that is missing is named and gives exit 1 instead of READY. A branch that changes the Prisma schema gets its own client at once, `--own-client` renews it, and `worktree-guard.js` refuses all of this to a subagent.
 - **`slipway land <pr> --close <issue>` lands a PR to the end, 2026-12-23.** It takes the integration branch in, runs the full check, merges, waits for the deploy and closes the issues. When the integration branch moves on meanwhile, it merges it in and runs only the quick checks; before, the agent did that by hand and started again.
   - One landing at a time has the turn, given by the Slipway app. Without the app nothing lands (exit 5), also through `land.sh`.
   - It works from any folder, needs a clean worktree that holds the pushed head, and never pushes to main, a release branch, the integration branch or a fork.

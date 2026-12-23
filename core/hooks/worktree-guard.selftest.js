@@ -56,9 +56,10 @@ const by = (cmd, agent_id) => execFileSync(process.execPath, [path.join(__dirnam
   input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd }, agent_id }), encoding: 'utf8',
   env: { ...process.env, TEAM_SETUP_ENV: path.join(__dirname, 'no-such.env'), TEAM_WORKTREE_GUARD: '' },
 });
-for (const c of ['slipway worktree w1 fix/a', 'cd x && bash ~/.claude/gate/slipway.sh worktree w1 fix/a', 'bash ~/.claude/gate/slipway-worktree.sh w1 fix/a', 'bash ~/.claude/gate/new-worktree.sh w1 fix/a origin/staging', 'slipway worktree --own-client', 'timeout 60 bash "$HOME/.claude/gate/own-prisma-client.sh"']) {
+for (const c of ['slipway worktree w1 fix/a', 'cd x && bash ~/.claude/gate/slipway.sh worktree w1 fix/a', 'bash ~/.claude/gate/slipway-worktree.sh w1 fix/a', 'bash ~/.claude/gate/new-worktree.sh w1 fix/a origin/staging', 'slipway worktree --own-client', 'timeout 60 bash "$HOME/.claude/gate/own-prisma-client.sh"',
+  'bash -x core/gate/new-worktree.sh w1 fix/a', 'sh core/gate/new-worktree.sh w1 fix/a', './core/gate/new-worktree.sh w1 fix/a', 'nohup bash core/gate/new-worktree.sh w1 fix/a &', 'nohup slipway worktree w1 fix/a', '"$HOME/.local/bin/slipway" worktree w1 fix/a', "bash -c 'bash core/gate/new-worktree.sh w1 fix/a'"]) {
   assert.match(by(c, 'a1'), /"permissionDecision":"deny".*the lead/, c);
   assert.strictEqual(by(c), '', c);
 }
-for (const c of ['slipway worktree --own-client --check', 'bash ~/.claude/gate/own-prisma-client.sh --check', 'slipway worktree remove w1', 'slipway worktree --help', 'slipway status', 'cat core/gate/new-worktree.sh', 'git add core/gate/new-worktree.sh', 'git worktree list', 'node core/gate/slipway-worktree.selftest.js', 'git commit -m "x\nslipway worktree w1 fix/a\n"']) assert.strictEqual(by(c, 'a1'), '', c);
+for (const c of ['diff <(git show HEAD~1:core/gate/new-worktree.sh) core/gate/new-worktree.sh', 'f=core/gate/new-worktree.sh; sed -n 1,20p $f', 'files=(core/gate/new-worktree.sh core/gate/a.sh); wc -l "${files[@]}"', 'f=core/bin/slipway worktree', 'bash -n core/gate/new-worktree.sh', 'bash core/gate/a.sh core/gate/new-worktree.sh', 'slipway worktree --own-client --check', 'bash ~/.claude/gate/own-prisma-client.sh --check', 'slipway worktree remove w1', 'slipway worktree --help', 'slipway status', 'cat core/gate/new-worktree.sh', 'git add core/gate/new-worktree.sh', 'git worktree list', 'node core/gate/slipway-worktree.selftest.js', 'git commit -m "x\nslipway worktree w1 fix/a\n"']) assert.strictEqual(by(c, 'a1'), '', c);
 console.log('worktree-guard selftest: ok');

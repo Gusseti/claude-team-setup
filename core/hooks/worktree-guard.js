@@ -25,7 +25,10 @@ const GIT_REMOVE = /^(?:\S*[\\/])?git(?:\.exe)?\s+(?:(?:-[Cc]\s+)?\S+\s+)*?workt
 const DELETE = /^(?:\S*[\\/])?(rm|rmdir|rd|del|erase|ri|remove-item)(?:\.exe)?(?=\s|$)/i;
 const RECURSIVE = /(^|\s)(-[a-qs-z]*r[a-z]*|--recursive|-recurse|\/s)(?=\s|$)/i;
 
-const MAKES = /^(?:(?:\w+=\S*|timeout\s+\S+|env|time|command|exec|if|then|do|else|!)\s+)*(?:\S*bash(?:\.exe)?["']?\s+)?["']?[^\s"']*?(?:(?:new-worktree|own-prisma-client|slipway-worktree)\.sh|slipway(?:\.sh|\.ps1)?["']?\s+worktree)(?=["'\s]|$)(?!.*\s(?:--check|--help|-h|remove|--remove)(?:\s|$))/i;
+// A script counts after a shell (not `bash -n`, which only reads it) or `./`: a bare path is as often the argument of a reading command.
+const SCRIPT = /(?:(?:\S*[\\/"'])?(?:ba|z|da)?sh(?:\.exe)?["']?\s+(?:(?:-o\s+(?!noexec)\w+|--[\w-]+|-[a-mo-z]+)\s+)*\S*?|["']?\.[\\/]\S*?)(?:new-worktree|own-prisma-client|slipway-worktree)\.sh/;
+const COMMAND = /(?:(?:\S*[\\/"'])?(?:ba|z|da)?sh(?:\.exe)?["']?\s+)?["']?[^\s"'=]*?slipway(?:\.sh|\.ps1)?["']?\s+worktree/;
+const MAKES = new RegExp(`^(?:(?:\\w+=\\S*|timeout\\s+\\S+|nohup|env|time|command|exec|if|then|do|else|!)\\s+)*(?:${SCRIPT.source}|${COMMAND.source})(?=["'\\s]|$)(?!.*\\s(?:--check|--help|-h|remove|--remove)(?:\\s|$))`, 'i');
 
 /** The worktrees folder parts to look for, lower case with forward slashes and no trailing slash. */
 function worktreeParts(extra) {
