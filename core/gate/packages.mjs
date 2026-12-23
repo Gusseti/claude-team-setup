@@ -209,7 +209,7 @@ function ownClients() {
 function state() {
   const p = other();
   if (p) say(`a renewal runs now (process ${p})`);
-  else if (exists(old)) { say('BROKEN: a renewal stopped half-way. Run: slipway packages --renew'); return 1; }
+  else if (exists(old)) { say(`BROKEN: a renewal stopped half-way. The old install lies in ${old}. Run: slipway packages --renew`); return 1; }
   const { commit, stale, fine, notes } = look();
   if (stale.length) say(`STALE: ${stale.map((s) => s.why).join('; ')}. Run: slipway packages --renew`);
   else say(`up to date with ${branch} ${commit.slice(0, 9)} (${fine.join(', ')})`);
@@ -410,6 +410,6 @@ const steps = { state, begin, build, swap, finish, undo: undoStep, command, drop
 if (!steps[mode]) { say(`there is no step ${mode}`); process.exit(2); }
 try { process.exitCode = steps[mode]() ?? 0; } catch (e) {
   if (!(e instanceof Stop)) console.error(e.stack);
-  say(mode === 'state' ? `cannot say: ${e.message}` : mode === 'drop' || mode === 'finish' ? `cannot delete all leftovers: ${e.message}; the next renewal does it` : other() ? `NOT renewed: ${e.message}.` : exists(old) ? `BROKEN: ${e.message}. Run: slipway packages --renew` : `NOT renewed: ${e.message}. The old install is in use.`);
+  say(mode === 'state' ? `cannot say: ${e.message}` : mode === 'drop' || mode === 'finish' ? `cannot delete all leftovers: ${e.message}; the next renewal does it` : other() ? `NOT renewed: ${e.message}.` : exists(old) ? `BROKEN: ${e.message}. The old install lies in ${old}. Run: slipway packages --renew` : `NOT renewed: ${e.message}. The old install is in use.`);
   process.exitCode = 1;
 }

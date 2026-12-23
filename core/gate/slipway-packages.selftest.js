@@ -180,7 +180,7 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
     assert.strictEqual(seen(), during, `killed after rename ${at}`);
     put(path.join(`${top}.next`, 'slipway-packages.json'), JSON.stringify({ owner: '999999', started: Date.now() }));   // the process is gone
     r = await step('state');
-    assert.match(r.out, at < 5 ? /BROKEN: a renewal stopped half-way\. Run: slipway packages --renew/ : /up to date/);
+    assert.match(r.out, at < 5 ? /BROKEN: a renewal stopped half-way\. The old install lies in .*wShared\.old\. Run: slipway packages --renew/ : /up to date/);
     r = await step('begin'); assert.strictEqual(r.rc, begins, `begin after ${at}: ${r.out}`);
     if (begins === 3) { r = await step('undo'); assert.strictEqual(r.rc, 0, r.out); assert.strictEqual(seen(), '11'); assert.strictEqual((await step('begin')).rc, 0); }
     assert.strictEqual(seen(), at < 5 ? '11' : '22', `after the next start, killed after ${at}`);
@@ -261,7 +261,7 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
     put(path.join(`${top}.next`, 'slipway-packages.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(`${top}.next`, 'slipway-packages.json'), 'utf8')), owner: String(shell.pid) }));
     r = await step('swap', { PACKAGES_OWNER: String(shell.pid), TEAM_PACKAGES_CHECK_CMD: stays }, (out) => { if (!ended && /cannot go back yet/.test(out)) { ended = true; shell.kill(); } });
     process.kill(Number(fs.readFileSync(path.join(home, 'pid'), 'utf8')));
-    assert.ok(ended, r.out); assert.strictEqual(r.rc, 1); assert.match(r.out, /BROKEN: the test run in wGate is red.*the command that held the queue was ended before the old install was back\. Run: slipway packages --renew/);
+    assert.ok(ended, r.out); assert.strictEqual(r.rc, 1); assert.match(r.out, /BROKEN: the test run in wGate is red.*the command that held the queue was ended before the old install was back\. The old install lies in .*wShared\.old\. Run: slipway packages --renew/);
     assert.ok(fs.existsSync(`${top}.old`)); r = await step('begin'); assert.strictEqual(r.rc, 3, r.out);
     r = await step('undo'); assert.strictEqual(r.rc, 0, r.out); assert.strictEqual(seen(), '11'); await step('begin'); await step('drop'); old();
 
