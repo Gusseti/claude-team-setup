@@ -7,9 +7,15 @@ use crate::steps::{Step, Stop};
 use egui::{pos2, vec2, Align2, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
 use std::collections::BTreeMap;
 
-/// The row with the names of the steps, and a bar under a change.
-const NAMES: f32 = 36.0;
-const BAR: f32 = 8.0;
+/// From this width the steps stand beside a change, else under it.
+const WIDE: f32 = 680.0;
+/// A bar, and the space between two.
+const BAR: f32 = 7.0;
+const BETWEEN: f32 = 3.0;
+/// The time at the right edge of a wide row.
+const TIME: f32 = 80.0;
+/// The space over and under the words of a row.
+const OVER: f32 = 6.0;
 
 /// What stands after the name of the step, for a person who is no programmer. `turn`: the PR that has the turn to merge.
 pub(super) fn words(c: &Change, turn: Option<u32>, run: &[RunRow], queue: &[QueueRow]) -> String {
@@ -96,7 +102,8 @@ fn ago(secs: f64) -> String {
     }
 }
 
-/// The group of the changes; `list` is in the order of the page.
+/// The group of the changes; `list` is in the order of the page. Its heading with the names of the steps stays at the
+/// top of the list while the changes scroll under it.
 pub(super) fn show(
     ui: &mut Ui,
     list: &[Change],
@@ -105,79 +112,126 @@ pub(super) fn show(
     run: &[RunRow],
     queue: &[QueueRow],
 ) {
-    theme::title(ui, "Changes", &count(list));
     theme::boxed(ui, |ui| {
-        names(ui);
+        let wide = ui.available_width() >= WIDE;
+        let size = vec2(ui.available_width(), if wide { 32.0 } else { 44.0 });
+        let (place, _) = ui.allocate_exact_size(size, Sense::hover());
         for c in list {
             row(ui, c, &words(c, turn, run, queue), now);
         }
+        // Painted last, so over the rows; it leaves with the last one.
+        let past = (ui.clip_rect().top() - place.top()).max(0.0);
+        let most = ui.min_rect().bottom() - place.bottom();
+        top(ui, place.translate(vec2(0.0, past.min(most))), &count(list));
     });
-    ui.add_space(14.0);
+    ui.add_space(8.0);
+}
+
+/// The space for the bars of a row: at the right before the time, or its whole width.
+fn steps(row: Rect) -> Rect {
+    let mut at = row.shrink2(vec2(theme::PAD, 0.0));
+    if row.width() >= WIDE {
+        at.max.x -= TIME + 12.0;
+        at.min.x = at.max.x - (row.width() * 0.46).max(360.0);
+    }
+    at
 }
 
 /// The place of each step across a row.
-fn columns(rect: Rect) -> impl Iterator<Item = (Step, Rect)> {
-    let gap = 4.0;
-    let steps = Step::ALL.len() as f32;
-    let width = (rect.width() - 2.0 * theme::PAD - (steps - 1.0) * gap) / steps;
+fn columns(row: Rect) -> impl Iterator<Item = (Step, Rect)> {
+    let all = steps(row);
+    let wide = (all.width() + BETWEEN) / Step::ALL.len() as f32;
     Step::ALL.into_iter().enumerate().map(move |(i, step)| {
-        let x = rect.left() + theme::PAD + i as f32 * (width + gap);
-        let at = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
-        (step, at)
+        let x = all.left() + i as f32 * wide;
+        let size = vec2(wide - BETWEEN, all.height());
+        (step, Rect::from_min_size(pos2(x, all.top()), size))
     })
 }
 
-fn names(ui: &mut Ui) {
+/// The heading and the name over each bar, on a ground that hides what scrolls under it.
+fn top(ui: &Ui, rect: Rect, about: &str) {
     let p = theme::palette(ui);
-    let size = vec2(ui.available_width(), NAMES);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let r = ui.interact(rect, Id::NULL.with("changes-top"), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Changes"));
+    ui.painter().rect_filled(rect, 0.0, p.bg);
+    let corners = theme::corners(true, false);
+    let ground = theme::mix(p.sur, p.ink, 0.05);
+    ui.painter().rect_filled(rect, corners, ground);
+    let stroke = Stroke::new(1.0, p.line);
+    ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
+    let wide = rect.width() >= WIDE;
+    let left = rect.left() + theme::PAD;
+    let (end, y, names, size) = match wide {
+        true => (steps(rect).left(), rect.center().y, rect.center().y, 12.0),
+        false => (rect.right(), rect.top() + 14.0, rect.bottom() - 11.0, 11.0),
+    };
+    let heading = theme::heading(ui, "Changes", about, end - 12.0 - left);
+    put(ui, pos2(left, y), Align2::LEFT_CENTER, heading);
     for (step, at) in columns(rect) {
-        let word = line(ui, step.word(), 14.0, Weight::Regular, p.mut_, at.width());
-        put(ui, at.center(), Align2::CENTER_CENTER, word);
+        // A word may use the space beside its bar.
+        let most = at.width() + BETWEEN;
+        let word = line(ui, step.word(), size, Weight::Regular, p.mut_, most);
+        put(ui, pos2(at.center().x, names), Align2::CENTER_CENTER, word);
     }
 }
 
 fn row(ui: &mut Ui, c: &Change, said: &str, now: f64) {
     let p = theme::palette(ui);
     let width = ui.available_width();
-    let room = width - 2.0 * theme::PAD;
+    let wide = width >= WIDE;
     let time = match &c.stop {
         Some(stop) => ago(now - stop.at),
         None => clock(now - c.since),
     };
-    let time = line(ui, &time, 15.0, Weight::Regular, p.mut_, room * 0.4);
-    let left = room - time.size().x - 14.0;
-    let team = line(ui, &c.team, 15.0, Weight::Regular, p.mut_, left * 0.4);
+    let inner = width - 2.0 * theme::PAD;
+    let most = if wide { TIME } else { inner * 0.4 };
+    let time = line(ui, &time, 13.0, Weight::Regular, p.mut_, most);
+    // The words have the space before the bars, or before the time.
+    let blank = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 0.0));
+    let (left, room) = if wide {
+        let room = steps(blank).left() - theme::PAD - 14.0;
+        (room, room)
+    } else {
+        (inner - time.size().x - 14.0, inner)
+    };
+    let team = line(ui, &c.team, 13.0, Weight::Regular, p.mut_, left * 0.4);
     let name = match c.pr {
         Some(pr) => format!("#{pr} {}", c.title),
         None => c.title.clone(),
     };
     let most = left - team.size().x - 8.0;
-    let title = line(ui, &name, 15.0, Weight::Semi, p.ink, most);
+    let title = line(ui, &name, 13.0, Weight::Semi, p.ink, most);
     let (weight, step, ink) = match c.stop {
         Some(_) => (Weight::Semi, p.late, p.late),
         None => (Weight::Regular, p.ink, p.mut_),
     };
     let parts = [
-        (c.step.word(), 15.0, Weight::Semi, step),
-        (said, 15.0, weight, ink),
+        (c.step.word(), 12.0, Weight::Semi, step),
+        (said, 12.0, weight, ink),
     ];
     let words = theme::layout(ui, &parts, room, 3);
-    let height = 11.0 + title.size().y + 2.0 + words.size().y + 8.0 + BAR + 13.0;
+    let under = title.size().y;
+    let bars = if wide { 0.0 } else { 5.0 + BAR };
+    let height = OVER + under + words.size().y + bars + OVER;
     let (rect, r) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     theme::divider(ui, rect);
-    let start = rect.min + vec2(theme::PAD, 11.0);
+    let start = rect.min + vec2(theme::PAD, OVER);
     let after = vec2(title.size().x + 8.0, 0.0);
-    let under = vec2(0.0, title.size().y + 2.0);
-    let end = pos2(rect.right() - theme::PAD, start.y);
     put(ui, start, Align2::LEFT_TOP, title);
     put(ui, start + after, Align2::LEFT_TOP, team);
-    put(ui, end, Align2::RIGHT_TOP, time);
-    put(ui, start + under, Align2::LEFT_TOP, words);
+    put(ui, start + vec2(0.0, under), Align2::LEFT_TOP, words);
+    let end = rect.right() - theme::PAD;
+    let middle = if wide {
+        let y = rect.center().y;
+        put(ui, pos2(end, y), Align2::RIGHT_CENTER, time);
+        y
+    } else {
+        put(ui, pos2(end, start.y), Align2::RIGHT_TOP, time);
+        rect.bottom() - OVER - BAR / 2.0
+    };
     // What is done in green, where it is now in blue or, stopped, in red.
-    for (step, mut at) in columns(rect) {
-        at.max.y = rect.bottom() - 13.0;
-        at.min.y = at.max.y - BAR;
+    for (step, at) in columns(rect) {
+        let at = Rect::from_center_size(pos2(at.center().x, middle), vec2(at.width(), BAR));
         let color = match (step.cmp(&c.step), &c.stop) {
             (std::cmp::Ordering::Less, _) => p.btn,
             (std::cmp::Ordering::Greater, _) => p.line,
@@ -291,8 +345,11 @@ pub(super) fn show_teams(ui: &mut Ui, teams: &[Team], now: f64, picked: &mut Opt
             ui.ctx().request_repaint();
         }
     });
-    ui.add_space(14.0);
+    ui.add_space(8.0);
 }
+
+/// The height of a small line of a team.
+const LINE: f32 = 17.0;
 
 /// Name and changes, how many stopped, then what runs and waits, wrapped. True when pressed.
 fn team_row(
@@ -311,7 +368,7 @@ fn team_row(
         (0, Some(since)) => Some(clock(now - since)),
         (n, _) => Some(plural(n, "change")),
     };
-    let side = side.map(|words| line(ui, &words, 15.0, Weight::Regular, p.mut_, room));
+    let side = side.map(|words| line(ui, &words, 12.0, Weight::Regular, p.mut_, room));
     let taken = side.as_ref().map_or(0.0, |g| g.size().x + 10.0);
     let note = match (team.stopped, team.reading) {
         (0, None) => None,
@@ -321,32 +378,32 @@ fn team_row(
         }
         (n, _) => Some((format!("{n} stopped"), Weight::Semi, p.late)),
     };
-    let note = note.map(|(words, weight, ink)| line(ui, &words, 15.0, weight, ink, room));
-    let noted = if note.is_some() { 21.0 } else { 0.0 };
-    let name = line(ui, &team.name, 15.0, Weight::Semi, p.ink, room - taken);
+    let note = note.map(|(words, weight, ink)| line(ui, &words, 12.0, weight, ink, room));
+    let noted = if note.is_some() { LINE } else { 0.0 };
+    let name = line(ui, &team.name, 13.0, Weight::Semi, p.ink, room - taken);
     // Where each square and its words go: beside the one before, else on a new line.
     let (mut x, mut y) = (0.0, noted);
     let jobs: Vec<_> = team
         .jobs
         .iter()
         .map(|(cat, words)| {
-            let words = line(ui, words, 15.0, Weight::Regular, p.mut_, room - 19.0);
-            let wide = 19.0 + words.size().x;
+            let words = line(ui, words, 12.0, Weight::Regular, p.mut_, room - 14.0);
+            let wide = 14.0 + words.size().x;
             if x > 0.0 && x + wide > room {
-                (x, y) = (0.0, y + 21.0);
+                (x, y) = (0.0, y + LINE);
             }
             let at = vec2(x, y);
-            x += wide + 16.0;
+            x += wide + 10.0;
             (at, cat_colors(p, *cat)[0], words)
         })
         .collect();
     let bare = jobs.is_empty() && note.is_none();
     let below = match jobs.is_empty() {
         true if bare => 0.0,
-        true => noted + 3.0,
-        false => y + 24.0,
+        true => noted,
+        false => y + LINE,
     };
-    let height = (22.0 + name.size().y + below).max(theme::PRESS);
+    let height = (2.0 * OVER + name.size().y + below).max(theme::PRESS);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let r = ui.interact(rect, Id::NULL.with(("team", &team.name)), Sense::click());
     let said = [&*team.name]
@@ -371,9 +428,9 @@ fn team_row(
     let left = rect.left() + theme::PAD;
     let top = match bare {
         true => rect.center().y - name.size().y / 2.0,
-        false => rect.top() + 11.0,
+        false => rect.top() + OVER,
     };
-    let under = top + name.size().y + 3.0;
+    let under = top + name.size().y;
     put(ui, pos2(left, top), Align2::LEFT_TOP, name);
     if let Some(side) = side {
         let end = pos2(rect.right() - theme::PAD, top);
@@ -384,8 +441,8 @@ fn team_row(
     }
     for (at, color, words) in jobs {
         let start = pos2(left, under) + at;
-        theme::swatch(ui, start + vec2(6.0, words.size().y / 2.0), color);
-        put(ui, start + vec2(19.0, 0.0), Align2::LEFT_TOP, words);
+        theme::swatch(ui, start + vec2(4.5, words.size().y / 2.0), color);
+        put(ui, start + vec2(14.0, 0.0), Align2::LEFT_TOP, words);
     }
     r.clicked()
 }

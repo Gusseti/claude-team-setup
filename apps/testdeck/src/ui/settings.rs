@@ -8,7 +8,7 @@ use egui::{vec2, DragValue, Id, Ui};
 
 /// From this width the groups stand in two columns.
 const TWO: f32 = 820.0;
-const GAP: f32 = 24.0;
+const GAP: f32 = 12.0;
 /// The width a number and a list need at the right edge of a row.
 const NUMBER: f32 = 90.0;
 const LIST: f32 = 120.0;
@@ -33,7 +33,7 @@ pub(crate) fn show(ui: &mut Ui, st: &mut State, snap: &Snapshot, shared: &Shared
         let about = "Changes apply at once and are saved in config.toml.";
         theme::head(ui, "Settings", about, |_| {});
         ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
-        ui.add_space(22.0);
+        ui.add_space(8.0);
         if let Some(e) = &st.error {
             let color = theme::palette(ui).late;
             theme::note(ui, "settings-error", color, e, "", false);
@@ -190,9 +190,9 @@ fn time(ui: &mut Ui, name: &str, typed: &mut String, saved: &mut String) {
     let edit = egui::TextEdit::singleline(typed)
         .id(id)
         .char_limit(5)
-        .font(Weight::Semi.font(15.0))
-        .margin(egui::Margin::symmetric(12, 10))
-        .desired_width(70.0)
+        .font(Weight::Semi.font(13.0))
+        .margin(egui::Margin::symmetric(10, 5))
+        .desired_width(50.0)
         .hint_text("HH:MM")
         .text_color(color);
     if ui.add(edit).on_hover_text(name).changed() && valid_time(typed) {

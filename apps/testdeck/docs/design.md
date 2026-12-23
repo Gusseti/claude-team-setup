@@ -1,7 +1,7 @@
 # Slipway design
 
 How the Slipway pages look and behave. Product context is in `../PRODUCT.md`. The owner approved this look as a mock on
-2026-12-19.
+2026-12-19, and the compact sizes on 2026-12-23: as much as possible fits without scrolling.
 
 ## Platform
 
@@ -17,6 +17,8 @@ Colours, text sizes and weights are in `src/style.rs` (a light and a dark palett
 - Text: ink for names and values, muted for what explains them.
 - Categories (`naming::Cat`): Tests green, Checks blue, Builds purple, Browser checks pink, Scripts teal, Release gate and test work
   without a ticket orange, other programs grey. Each has a strong tone (squares, dots) and a pale one (the fill of a row).
+- Sizes: text 13, small lines 12, the name of a group 14, the sentence of a page 17. A row of a job is 28 px high, one
+  line. What can be pressed is `PRESS` (28 px) high, a name in the machine box and a switch 24 px.
 - Red is for failed and destructive only. Every coloured state also has a word.
 - The digits of the font all have the same width, so a running clock does not move the text beside it.
 
@@ -28,18 +30,20 @@ holds real commands of the history.
 
 ## Pages
 
-Jobs, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`, with the Test load choice at its right).
-Each page starts with a sentence (`theme::head`), one muted line and its controls.
+Jobs, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`). The bar holds the controls of the Jobs page
+at its right end: "I am using the PC" and "Pause queue". Each page starts with one line: a sentence and muted words
+(`theme::head`).
 
-- Jobs: the machine box, Changes, notes (stalled job, stopped lane, leftovers, broker), the running rows by category,
-  Waiting, Just finished, Other programs, Last 30 minutes. From `theme::NARROW` up a column of 356 px beside the list holds
+- Jobs: the machine box, Changes, notes (stalled job, stopped lane, leftovers, broker), the running rows in the
+  order of the categories, Waiting, Just finished, Other programs, Last 30 minutes. From `theme::NARROW` up a column of 250 px beside the list holds
   Teams, or the details of the picked job with Back; under it Teams comes after Changes, and the details take the place of
   the list, with Back. Nothing is picked by itself.
 - Changes (`changes.rs`, `steps.rs`, `ui/landings.rs`): one row per worktree with work in it, over the steps Start, Build,
   Test, Review, Check, Turn, Merge, Live; only when there is one, stopped first, then the furthest, then by age. The row
   says in plain words what goes on. Red is only for a landing that stopped; the script's own words are in its hover text.
   The steps before Check are read from git and the jobs and are a guess: a red test is Build again, and Review means the
-  quick checks passed and no file changed since. A worktree in which nothing happened for three hours is not shown.
+  quick checks passed and no file changed since. The heading with the names of the steps stays at the top while the
+  changes scroll. From `landings::WIDE` (680 px) the steps stand beside the words, else under them. A worktree in which nothing happened for three hours is not shown.
 - Teams: each team with a job or a change, what runs and waits by category, and for an hour a team that was started and
   has neither ("Reading the issues"). A press shows only that team, a second press
   or All shows all again, and a line says which team is shown.
@@ -54,19 +58,17 @@ Each page starts with a sentence (`theme::head`), one muted line and its control
 ## Patterns
 
 - Group: a title with a muted remark, then one white box with rows between thin lines.
-- Job row: name over who asked, a figure over its caption, cores, time. The pale fill behind a row is its progress: test
+- Job row: a square in the colour of its category, name and who asked, how far it is, cores, time. The pale fill behind a row is its progress: test
   files done of the files expected, or the time so far against the usual time of the same command. Without either there
   is no fill and no "left".
 - Waiting row: the real order of the queue and the reason in plain words (`jobs::plain_why`); the broker's own sentence is
   in the details.
-- Landing row: number and title with the team, the sentence, the four steps Check, Turn, Merge, Live as bars with their
-  word (done green, now blue, stopped red, the word of the last two bold), the time so far or how long ago it stopped.
-  In a row under 640 px the steps stand below.
+- Change row: number and title with the team, the sentence under it, the steps as bars (done green, now blue, stopped
+  red), the time so far or how long ago it stopped.
 - Setting: name, muted help line, control at the right edge, labelled by the name.
 - A figure that was not measured is left out or shows `-`, never zero.
 - Clocks read `0:05`, `12:00`, `1:12:40`. Time left reads "about 4 min" or "under a minute".
-- A destructive action on a running job asks once more. Every click target is at least 44 px high except small text
-  buttons inside a row.
+- A destructive action on a running job asks once more.
 
 ## Repaint
 

@@ -23,7 +23,7 @@ pub(crate) fn show(
     super::page(ui, "cleanup", |ui| {
         disk::head(ui, disk_state, shared, history);
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(22.0);
+        ui.add_space(8.0);
         disk::confirm(ui, disk_state, shared, history);
         leftovers(ui, snap, shared);
         orphans::show(ui, orphan_state, shared);

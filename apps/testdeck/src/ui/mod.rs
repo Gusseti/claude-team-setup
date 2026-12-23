@@ -91,7 +91,6 @@ pub(crate) struct Snapshot {
     pub paused: bool,
     /// Manual toggle or auto-detected.
     pub user_mode: bool,
-    pub user_manual: bool,
     pub foreign_busy: u32,
     pub cores_usable: u32,
     pub cores_owner: u32,
@@ -196,7 +195,6 @@ impl Hub {
             leftovers: c.leftovers().cloned().collect(),
             paused: c.sched.paused,
             user_mode: c.user_mode(),
-            user_manual: c.user_mode_manual,
             foreign_busy: c.foreign_busy,
             cores_usable: capacity.cores_usable,
             cores_owner: capacity.cores_owner,
@@ -249,6 +247,19 @@ impl TestdeckApp {
     /// The page index the page asked to move to since the last call.
     pub fn take_page(&mut self) -> Option<usize> {
         self.go_to.take()
+    }
+
+    /// The controls of a page, at the right end of a row as wide as there is room for.
+    pub fn controls(&self, ui: &mut egui::Ui, page: usize) {
+        if page != JOBS_PAGE {
+            return;
+        }
+        let size = egui::vec2(ui.available_width(), theme::PRESS);
+        let from_right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, from_right, |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            jobs::controls(ui, &self.hub.shared);
+        });
     }
 
     /// Page `page` (an index into `crate::PAGES`), under the broker's error when there is one.
@@ -375,7 +386,7 @@ pub fn error_card(ui: &mut egui::Ui, text: &str) -> bool {
         |_| {},
     );
     ui.spacing_mut().item_spacing.y = 0.0;
-    ui.add_space(22.0);
+    ui.add_space(8.0);
     let mut retry = false;
     theme::boxed(ui, |ui| {
         theme::row_colored(ui, "What went wrong", (text, p.late), 108.0, |ui, _| {
@@ -644,7 +655,10 @@ mod tests {
                 time: Some(ctx.input(|i| i.time) + 10.0),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(raw, |ui| app.show(ui, page, None));
+            let mut output = ctx.run_ui(raw, |ui| {
+                app.controls(ui, page);
+                app.show(ui, page, None);
+            });
             // No renderer here: the font textures are dropped on purpose.
             output.textures_delta.clear();
             last = Some(output);
@@ -723,8 +737,73 @@ mod tests {
             assert!(at("#5744") < at("#5724"), "then the furthest one");
             if width < 700.0 {
                 assert!(at("Changes  ") < at("Teams  "));
-                assert!(at("Teams  ") < at("Tests  1 running"));
+                assert!(at("Teams  ") < at("Running  1 job"));
             }
+        }
+    }
+
+    /// The names of the steps stay over the bars while the changes scroll, and leave with the last change.
+    #[test]
+    fn the_steps_stay_at_the_top_while_the_changes_scroll() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        for pr in 5700..5720 {
+            landing(&shared, pr, &format!("wb{pr}-x"), "check", "");
+        }
+        for width in [1200.0, 420.0] {
+            let ctx = egui::Context::default();
+            crate::style::apply(&ctx);
+            let mut scrolled = |down: f32| -> Vec<(String, f32)> {
+                let mut out = Vec::new();
+                for events in [
+                    vec![egui::Event::PointerMoved(egui::pos2(200.0, 300.0))],
+                    vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -down),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: Default::default(),
+                    }],
+                ]
+                .into_iter()
+                .chain((0..8).map(|_| Vec::new()))
+                {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 490.0),
+                        )),
+                        time: Some(ctx.input(|i| i.time) + 1.0),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(raw, |ui| app.show(ui, JOBS_PAGE, None));
+                    output.textures_delta.clear();
+                    out.clear();
+                    for s in &output.shapes {
+                        if let egui::Shape::Text(t) = &s.shape {
+                            let seen = s.clip_rect.y_range().contains(t.pos.y);
+                            if seen {
+                                out.push((t.galley.text().to_string(), t.pos.y));
+                            }
+                        }
+                    }
+                }
+                out
+            };
+            let at = |drawn: &[(String, f32)], word: &str| {
+                let found = drawn.iter().find(|(t, _)| t == word);
+                found.map(|(_, y)| *y)
+            };
+            let before = scrolled(0.0);
+            let first = |drawn: &[(String, f32)]| at(drawn, "#5700 Change 5700");
+            assert!(first(&before).is_some(), "{before:?}");
+            let steps = at(&before, "Review").unwrap();
+            let after = scrolled(300.0);
+            assert!(first(&after).is_none(), "scrolled away: {after:?}");
+            assert_eq!(at(&after, "Review"), Some(steps), "width {width}");
+            let end = scrolled(9000.0);
+            assert_eq!(at(&end, "Review"), None, "gone with the last change");
         }
     }
 
@@ -769,7 +848,7 @@ mod tests {
         let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(&drawn, &["Teams  "]);
         assert!(!drawn.contains("Stop job"), "nothing is picked:\n{drawn}");
-        click(&mut app, &ctx, JOBS_PAGE, "wB471");
+        click(&mut app, &ctx, JOBS_PAGE, "Rule tests  wB471");
         let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(&drawn, &["Stop job", "Back"]);
         assert!(!drawn.contains("Teams  "));
@@ -791,25 +870,17 @@ mod tests {
             click(&mut app, &ctx, JOBS_PAGE, words);
             draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0
         };
-        let all = [
-            "#5724",
-            "#5750",
-            "Tests  1 running",
-            "Waiting  in this order",
-        ];
+        let all = ["#5724", "#5750", "Running  1 job", "Waiting  in this order"];
         let drawn = press("B470");
         has(&drawn, &["Only B470 is shown.", "Waiting  in this order"]);
-        for gone in ["#5724", "#5750", "Tests  1 running", "Just finished"] {
+        for gone in ["#5724", "#5750", "Running  1 job", "Just finished"] {
             assert!(!drawn.contains(gone), "{gone:?} is drawn:\n{drawn}");
         }
         let drawn = press("B470");
         has(&drawn, &all);
         assert!(!drawn.contains("is shown."));
         let drawn = press("B471");
-        has(
-            &drawn,
-            &["Only B471 is shown.", "#5724", "Tests  1 running"],
-        );
+        has(&drawn, &["Only B471 is shown.", "#5724", "Running  1 job"]);
         assert!(!drawn.contains("#5750") && !drawn.contains("Waiting  in this order"));
         // Beside the category filter: no build of this team.
         let drawn = press("Builds");
@@ -1060,13 +1131,13 @@ mod tests {
                     "Pause queue",
                     "cores busy",
                     "GB of memory free",
-                    "All\n2 jobs",
-                    "Tests\n6 cores",
-                    "Checks\n0 cores",
-                    "Builds\n0 cores",
+                    "All\n2\n",
+                    "Tests\n6\n",
+                    "Checks\n0\n",
+                    "Builds\n0\n",
                     "2.6 cores go to test work without a ticket. jest, wB461",
                     "3 processes still run after the job ended. wB466, 1.4 GB",
-                    "Tests  1 running",
+                    "Running  1 job",
                     "wB471",
                     "Waiting  in this order",
                     "1\n",
@@ -1084,7 +1155,7 @@ mod tests {
         has(
             &wide,
             &[
-                "6.2\ncores",
+                "6.2 cores",
                 "Waits for free memory",
                 "Stop job",
                 "3.1 GB",
@@ -1093,7 +1164,7 @@ mod tests {
         );
         shared.lock().load.per_ticket.clear();
         let wide = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
-        has(&wide, &["-\ncores"]);
+        has(&wide, &["- cores"]);
     }
 
     /// E2: the sentence for a paused queue, a quiet one and a gate that asks.
@@ -1166,8 +1237,9 @@ mod tests {
                 &other,
                 &[
                     "not jobs of Slipway",
-                    "jest without a ticket\nRuns in wB461, 3 processes\n2.6\ncores\n1.2\nGB",
-                    "Claude\nThe chats themselves, 12 processes\n1.5",
+                    "jest without a ticket  Runs in wB461, 3 processes",
+                    "1.2 GB\n2.6 cores\n",
+                    "Claude  The chats themselves, 12 processes",
                     "Edge",
                 ],
             );
@@ -1199,7 +1271,7 @@ mod tests {
         shared.lock().sched.queue.push(lint);
         shared.set_paused(true);
         let ctx = egui::Context::default();
-        click(&mut app, &ctx, JOBS_PAGE, "wB471");
+        click(&mut app, &ctx, JOBS_PAGE, "Rule tests  wB471");
         let first = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(
             &first,
@@ -1230,7 +1302,7 @@ mod tests {
         assert_eq!(order(), [883]);
 
         // Stopping the running job asks first.
-        click(&mut app, &ctx, JOBS_PAGE, "wB471");
+        click(&mut app, &ctx, JOBS_PAGE, "Rule tests  wB471");
         click(&mut app, &ctx, JOBS_PAGE, "Stop job");
         let asks = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
         has(
@@ -1390,7 +1462,10 @@ mod tests {
             time: Some(ctx.input(|i| i.time) + 0.1),
             ..Default::default()
         };
-        let mut output = ctx.run_ui(raw, |ui| app.show(ui, page, None));
+        let mut output = ctx.run_ui(raw, |ui| {
+            app.controls(ui, page);
+            app.show(ui, page, None);
+        });
         output.textures_delta.clear();
         let mut out = Vec::new();
         output.shapes.iter().for_each(|c| texts(&c.shape, &mut out));
@@ -1416,7 +1491,10 @@ mod tests {
             app,
             ctx,
             page,
-            egui::pos2(1200.0 - 18.0 - 26.0, row.1.y + 8.0),
+            egui::pos2(
+                1200.0 - super::theme::PAD - super::theme::TOGGLE.x / 2.0,
+                row.1.y + 5.0,
+            ),
         );
     }
 

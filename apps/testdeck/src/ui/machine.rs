@@ -1,12 +1,15 @@
 //! What uses the PC: one square per core and one bar of memory, coloured by category, with the names below as key and
 //! filter. Squares and numbers come from the same whole numbers, so they always match.
-use super::theme::{self, cat_colors, line, put, Palette, Weight, PRESS};
+use super::theme::{self, cat_colors, line, put, Palette, Weight};
 use super::Snapshot;
 use crate::naming::Cat;
 use crate::others::Part;
 use egui::{
     pos2, vec2, Align2, Color32, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
 };
+
+/// The height of a name below the squares.
+const CHIP: f32 = 24.0;
 
 /// Who uses a core, in the order of the squares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,16 +145,16 @@ pub(crate) fn show(
     let total = snap.cores_usable + snap.cores_owner;
     let counts = squares(&use_.cores, total);
     theme::boxed(ui, |ui| {
-        let side = if narrow { 12 } else { 16 };
+        let side = 12;
         let margin = egui::Margin {
             left: side,
             right: side,
-            top: if narrow { 12 } else { 14 },
-            bottom: if narrow { 6 } else { 8 },
+            top: 8,
+            bottom: 6,
         };
         egui::Frame::new().inner_margin(margin).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing.y = 5.0;
             caption(ui, snap, counts.iter().sum(), total, narrow);
             cores(ui, snap, use_, &counts, *filter, narrow);
             memory(ui, snap, use_, *filter);
@@ -162,7 +165,7 @@ pub(crate) fn show(
 
 fn caption(ui: &mut Ui, snap: &Snapshot, busy: u32, total: u32, narrow: bool) {
     let p = theme::palette(ui);
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0), Sense::hover());
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
     let left = format!("{busy} of {total} cores busy");
     let right = format!("{:.0} GB of memory free", snap.ram_free_gb);
     let (kept, of) = match narrow {
@@ -178,8 +181,8 @@ fn caption(ui: &mut Ui, snap: &Snapshot, busy: u32, total: u32, narrow: bool) {
         (&right, &of, rect.right(), Align2::RIGHT_CENTER),
     ] {
         let parts = [
-            (text.as_str(), 15.0, Weight::Semi, p.ink),
-            (rest.as_str(), 15.0, Weight::Regular, p.mut_),
+            (text.as_str(), 13.0, Weight::Semi, p.ink),
+            (rest.as_str(), 13.0, Weight::Regular, p.mut_),
         ];
         let galley = theme::layout(ui, &parts, rect.width(), 1);
         put(ui, pos2(x, rect.center().y), align, galley);
@@ -200,7 +203,7 @@ fn cores(
     filter: Filter,
     narrow: bool,
 ) {
-    const GAP: f32 = 4.0;
+    const GAP: f32 = 2.0;
     let p = theme::palette(ui);
     let total = (snap.cores_usable + snap.cores_owner).max(1) as usize;
     let width = ui.available_width();
@@ -210,8 +213,8 @@ fn cores(
         columns = columns.div_ceil(2);
     }
     let rows = total.div_ceil(columns);
-    let height = if narrow || rows > 1 { 24.0 } else { 38.0 };
-    let radius = if height < 30.0 { 6.0 } else { 7.0 };
+    let height = if narrow || rows > 1 { 9.0 } else { 12.0 };
+    let radius = 3.0;
     let size = vec2(width, rows as f32 * (height + GAP) - GAP);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
     let mut owners: Vec<Option<User>> = USERS
@@ -235,7 +238,7 @@ fn cores(
                 ui.painter().rect_filled(square, radius, fill);
             }
             None if i >= snap.cores_usable as usize => {
-                let stroke = Stroke::new(1.5, p.line);
+                let stroke = Stroke::new(1.0, p.line);
                 ui.painter()
                     .rect_stroke(square, radius, stroke, StrokeKind::Inside);
             }
@@ -275,7 +278,7 @@ fn memory(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: Filter) {
             (gb / all, theme::mix(p.sur, color(p, *user), shown))
         })
         .collect();
-    let r = theme::bar(ui, 10.0, &parts);
+    let r = theme::bar(ui, 4.0, &parts);
     r.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Memory, coloured by what uses it"));
     let lines: Vec<String> = USERS
         .iter()
@@ -296,9 +299,7 @@ fn key(
     narrow: bool,
 ) {
     let jobs = snap.running.len() + snap.queue.len();
-    let jobs = super::plural(jobs, "job");
-    let cores = |n: u32| super::plural(n as usize, "core");
-    let mut chips = vec![(Filter::All, "All", None, jobs)];
+    let mut chips = vec![(Filter::All, "All", None, jobs, "job")];
     for (i, user) in USERS.iter().enumerate() {
         let User::Job(cat) = *user else { continue };
         let here = snap.running.iter().any(|r| r.named.cat == cat)
@@ -311,14 +312,26 @@ fn key(
             Cat::Gate => "Gate",
             _ => cat.title(),
         };
-        chips.push((Filter::Only(cat), name, Some(*user), cores(counts[i])));
+        chips.push((
+            Filter::Only(cat),
+            name,
+            Some(*user),
+            counts[i] as usize,
+            "core",
+        ));
     }
-    let rest = cores(counts[LEAK] + counts[OTHER]);
-    chips.push((Filter::Other, "Other programs", Some(User::Other), rest));
+    let rest = (counts[LEAK] + counts[OTHER]) as usize;
+    chips.push((
+        Filter::Other,
+        "Other programs",
+        Some(User::Other),
+        rest,
+        "core",
+    ));
     let draw = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-        for (value, name, user, count) in chips {
-            if chip(ui, name, user, &count, *filter == value) {
+        for (value, name, user, count, of) in chips {
+            if chip(ui, name, user, (count, of), *filter == value) {
                 *filter = value;
                 // All shows every team again too.
                 if value == Filter::All {
@@ -337,47 +350,54 @@ fn key(
     } else {
         // The words of the first name start where the squares do.
         let mut row = ui.available_rect_before_wrap();
-        row.min.x -= 6.0;
+        row.min.x -= 9.0;
         let mut names = ui.new_child(egui::UiBuilder::new().max_rect(row));
         names.horizontal_wrapped(draw);
         ui.allocate_space(vec2(0.0, names.min_rect().height()));
     }
 }
 
-fn chip(ui: &mut Ui, name: &str, user: Option<User>, count: &str, on: bool) -> bool {
+fn chip(ui: &mut Ui, name: &str, user: Option<User>, count: (usize, &str), on: bool) -> bool {
     let p = theme::palette(ui);
     let (ink, muted) = match on {
         true => (p.bg, theme::mix(p.ink, p.bg, 0.78)),
         false => (p.ink, p.mut_),
     };
-    let name_text = line(ui, name, 15.0, Weight::Semi, ink, 300.0);
-    let count_text = line(ui, count, 15.0, Weight::Regular, muted, 300.0);
-    let dot = if user.is_some() { 20.0 } else { 0.0 };
-    let width = 28.0 + dot + name_text.size().x + 8.0 + count_text.size().x;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, PRESS), Sense::hover());
+    let name_text = line(ui, name, 13.0, Weight::Semi, ink, 300.0);
+    let count_text = line(
+        ui,
+        &count.0.to_string(),
+        13.0,
+        Weight::Regular,
+        muted,
+        300.0,
+    );
+    let dot = if user.is_some() { 14.0 } else { 0.0 };
+    let width = 18.0 + dot + name_text.size().x + 5.0 + count_text.size().x;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, CHIP), Sense::hover());
     let r = ui.interact(rect, Id::NULL.with(("chip", name)), Sense::click());
     r.widget_info(|| {
-        let said = format!("{name}, {count}");
+        let said = format!("{name}, {}", super::plural(count.0, count.1));
         WidgetInfo::selected(Role::Button, true, on, said)
     });
     if on || r.hovered() {
         let fill = if on { p.ink } else { p.sunk };
-        ui.painter().rect_filled(rect, 22.0, fill);
+        ui.painter().rect_filled(rect, CHIP / 2.0, fill);
     }
-    let (mut x, y) = (rect.left() + 14.0, rect.center().y);
+    let (mut x, y) = (rect.left() + 9.0, rect.center().y);
     if let Some(user) = user {
-        let middle = pos2(x + 6.0, y);
+        let middle = pos2(x + 4.5, y);
         if on {
-            let ring = Rect::from_center_size(middle, vec2(16.0, 16.0));
-            ui.painter().rect_filled(ring, 5.0, p.bg);
+            let ring = Rect::from_center_size(middle, vec2(13.0, 13.0));
+            ui.painter().rect_filled(ring, 4.0, p.bg);
         }
         theme::swatch(ui, middle, color(p, user));
         x += dot;
     }
-    let after = x + name_text.size().x + 8.0;
+    let after = x + name_text.size().x + 5.0;
     put(ui, pos2(x, y), Align2::LEFT_CENTER, name_text);
     put(ui, pos2(after, y), Align2::LEFT_CENTER, count_text);
-    theme::focus_ring(ui, &r, 22);
+    theme::focus_ring(ui, &r, 12);
     r.clicked()
 }
 

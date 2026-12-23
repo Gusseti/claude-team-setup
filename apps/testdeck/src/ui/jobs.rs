@@ -10,8 +10,8 @@ use crate::progress::JobProgress;
 use crate::scheduler::Ticket;
 use crate::state::{Done, FinishedJob, Outcome, Shared, RIBBON_SECS};
 use egui::{
-    pos2, vec2, Align, Align2, Color32, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind,
-    Ui, UiBuilder, WidgetInfo,
+    pos2, vec2, Align2, Color32, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui,
+    UiBuilder, WidgetInfo,
 };
 
 /// What picks a job: its ticket and, for one from before this start of the app, when it began (tickets start at 1 again).
@@ -35,13 +35,15 @@ pub(crate) struct State {
 }
 
 /// The details column and the space beside it.
-const SIDE: f32 = 356.0;
-const GAP: f32 = 16.0;
+const SIDE: f32 = 250.0;
+const GAP: f32 = 12.0;
 /// In a window lower than this the whole page scrolls, else only the list.
-const LOW: f32 = 560.0;
+const LOW: f32 = 480.0;
 /// How many jobs "Just finished" lists, and how many failed ones stay in it after that many newer jobs.
 const FINISHED: usize = 8;
 const FAILED: usize = 3;
+/// The height of the row of a job.
+const ROW: f32 = 28.0;
 /// A list narrower than this drops its less important columns.
 const SLIM: f32 = 540.0;
 
@@ -79,11 +81,12 @@ fn content(
         .team
         .take()
         .filter(|t| teams.iter().any(|x| x.name == *t));
-    header(ui, snap, shared);
+    let (title, about) = headline(snap);
+    theme::head(ui, &title, &about, |_| {});
     ui.spacing_mut().item_spacing.y = 0.0;
-    ui.add_space(GAP);
+    ui.add_space(6.0);
     machine::show(ui, snap, &usage, &mut st.filter, &mut st.team);
-    ui.add_space(14.0);
+    ui.add_space(10.0);
 
     let size = vec2(width, height.unwrap_or(ui.available_height()).max(120.0));
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -107,7 +110,7 @@ fn content(
             ui.set_width(list_area.width());
             ui.spacing_mut().item_spacing.y = 0.0;
             go = list(ui, st, snap, &usage, &teams, narrow);
-            ui.add_space(24.0);
+            ui.add_space(12.0);
         });
     go
 }
@@ -131,53 +134,48 @@ fn team_column(ui: &mut Ui, area: Rect, st: &mut State, teams: &[landings::Team]
         });
 }
 
-fn header(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
-    let (title, about) = headline(snap);
-    let narrow = ui.available_width() < theme::NARROW - 32.0;
-    theme::head(ui, &title, &about, |ui| {
-        if let Some((ticket, _)) = &snap.gate_asking {
-            let start = Button::new("Start the gate").look(Look::Main);
-            if start.clicked(ui, ("allow", ticket)) {
-                shared.allow_gate(*ticket);
-            }
-            if Button::new("Later, 30 min").clicked(ui, ("later", ticket)) {
-                shared.snooze_gate(*ticket);
-            }
-            return;
+/// The controls of the page, for the right end of the top bar: "Pause queue" and "I am using the PC", or the answer to
+/// a gate that asks.
+pub(super) fn controls(ui: &mut Ui, shared: &Shared) {
+    if let Some((ticket, _)) = shared.gate_asking() {
+        let start = Button::new("Start the gate").look(Look::Main);
+        if start.clicked(ui, ("allow", ticket)) {
+            shared.allow_gate(ticket);
         }
-        let mut pause = match snap.paused {
-            true => Button::new("Resume").icon(Icon::Play).look(Look::Main),
-            false => Button::new("Pause queue").icon(Icon::Pause),
-        };
-        if narrow {
-            using(ui, snap, shared);
-            pause = pause.width(ui.available_size_before_wrap().x);
+        if Button::new("Later, 30 min").clicked(ui, ("later", ticket)) {
+            shared.snooze_gate(ticket);
         }
-        if pause.clicked(ui, "pause") {
-            shared.set_paused(!snap.paused);
-        }
-        if !narrow {
-            using(ui, snap, shared);
-        }
-    });
+        return;
+    }
+    let (paused, manual) = {
+        let c = shared.lock();
+        (c.sched.paused, c.user_mode_manual)
+    };
+    let pause = match paused {
+        true => Button::new("Resume").icon(Icon::Play).look(Look::Main),
+        false => Button::new("Pause queue").icon(Icon::Pause),
+    };
+    if pause.clicked(ui, "pause") {
+        shared.set_paused(!paused);
+    }
+    using(ui, manual, shared);
 }
 
 /// "I am using the PC" with its switch, as one piece: a press on the words works too.
-fn using(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
+fn using(ui: &mut Ui, manual: bool, shared: &Shared) {
     const NAME: &str = "I am using the PC";
     let p = theme::palette(ui);
-    let galley = line(ui, NAME, 15.0, Weight::Semi, p.ink, 300.0);
-    let size = vec2(galley.size().x + 10.0 + 52.0, theme::PRESS);
+    let galley = line(ui, NAME, 13.0, Weight::Regular, p.ink, 300.0);
+    let size = vec2(galley.size().x + 10.0 + theme::TOGGLE.x, theme::PRESS);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let words = ui.interact(rect, Id::NULL.with("using-words"), Sense::click());
     put(ui, rect.left_center(), Align2::LEFT_CENTER, galley);
-    let middle = pos2(rect.right() - 26.0, rect.center().y);
-    let at = Rect::from_center_size(middle, vec2(52.0, 32.0));
-    let mut on = snap.user_manual;
+    let at = Align2::RIGHT_CENTER.anchor_size(rect.right_center(), theme::TOGGLE);
+    let mut on = manual;
     let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
     let switched = theme::toggle(&mut ui, &mut on, NAME).changed();
     if switched || words.clicked() {
-        shared.set_user_mode(!snap.user_manual);
+        shared.set_user_mode(!manual);
     }
     words.on_hover_text(
         "Keeps more cores free and runs jobs at low priority, so the PC stays quick.",
@@ -426,12 +424,17 @@ fn list(
     if let Some(t) = &team {
         let p = theme::palette(ui);
         let words = format!("Only {t} is shown. Press the team again, or All, to see all.");
-        let width = ui.available_width() - 4.0;
-        let words = theme::wrapped(ui, &words, 15.0, Weight::Semi, p.ink, width);
+        let width = ui.available_width() - 2.0 * theme::PAD;
+        let words = theme::wrapped(ui, &words, 13.0, Weight::Semi, p.ink, width);
         let size = vec2(width, words.size().y);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        put(ui, rect.min + vec2(2.0, 0.0), Align2::LEFT_TOP, words);
-        ui.add_space(10.0);
+        put(
+            ui,
+            rect.min + vec2(theme::PAD, 0.0),
+            Align2::LEFT_TOP,
+            words,
+        );
+        ui.add_space(6.0);
     }
     let changes = snap.changes.iter().filter(|c| of(&c.team));
     let changes: Vec<_> = changes.cloned().collect();
@@ -447,18 +450,15 @@ fn list(
         go = notes(ui, st, snap, usage);
     }
     let mut shown = 0;
-    for cat in Cat::ALL {
-        if !all && st.filter != Filter::Only(cat) {
-            continue;
-        }
-        let of_cat = snap.running.iter().filter(|r| r.named.cat == cat);
-        let jobs: Vec<&RunRow> = of_cat.filter(|r| of(&r.team)).collect();
-        if jobs.is_empty() {
-            continue;
-        }
+    let jobs: Vec<&RunRow> = Cat::ALL
+        .into_iter()
+        .filter(|cat| all || st.filter == Filter::Only(*cat))
+        .flat_map(|cat| snap.running.iter().filter(move |r| r.named.cat == cat))
+        .filter(|r| of(&r.team))
+        .collect();
+    if !jobs.is_empty() {
         shown += jobs.len();
-        let about = format!("{} running", jobs.len());
-        section(ui, cat.title(), &about, |ui| {
+        section(ui, "Running", &plural(jobs.len(), "job"), |ui| {
             let keys: Vec<Key> = jobs.iter().map(|r| (r.ticket, None)).collect();
             for (i, r) in jobs.iter().enumerate() {
                 let place = Place::of(i, &keys, shown_job);
@@ -504,7 +504,7 @@ fn list(
             ),
         };
         theme::empty(ui, &title, about);
-        ui.add_space(20.0);
+        ui.add_space(8.0);
     }
     let done = finished(snap, st.filter, team.as_deref());
     if !done.is_empty() {
@@ -547,7 +547,7 @@ fn nothing(cat: Cat) -> (String, &'static str) {
 fn section(ui: &mut Ui, name: &str, about: &str, rows: impl FnOnce(&mut Ui)) {
     theme::title(ui, name, about);
     theme::boxed(ui, rows);
-    ui.add_space(14.0);
+    ui.add_space(8.0);
 }
 
 /// What needs a look, above the jobs. A page index when a note was pressed that leads there.
@@ -637,13 +637,12 @@ impl Place {
 fn ground(
     ui: &mut Ui,
     key: Key,
-    height: f32,
     said: &str,
     done: Option<(f32, Color32)>,
     place: Place,
 ) -> (Rect, Response) {
     let p = theme::palette(ui);
-    let size = vec2(ui.available_width(), height);
+    let size = vec2(ui.available_width(), ROW);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let r = ui.interact(rect, Id::NULL.with(("job", key)), Sense::click());
     let picked = place.picked;
@@ -676,6 +675,8 @@ pub(super) fn tint(p: &Palette, ground: Color32, cat: Cat, guess: bool) -> Color
     }
 }
 
+/// The swatch of its category, name and who asked, how far it is, its cores and how long it runs; a narrow row has only
+/// how far it is, or the time when nothing says that.
 fn running(ui: &mut Ui, r: &RunRow, progress: Option<&JobProgress>, place: Place) -> Response {
     let p = theme::palette(ui);
     let far = far(r, progress);
@@ -688,76 +689,78 @@ fn running(ui: &mut Ui, r: &RunRow, progress: Option<&JobProgress>, place: Place
     let done = far
         .share
         .map(|s| (s, tint(p, p.sur, r.named.cat, far.guess)));
-    let (rect, response) = ground(ui, (r.ticket, None), 54.0, &said, done, place);
+    let (rect, response) = ground(ui, (r.ticket, None), &said, done, place);
     let y = rect.center().y;
     let (left, right) = (rect.left() + theme::PAD, rect.right() - theme::PAD);
+    theme::swatch(ui, pos2(left + 4.5, y), cat_colors(p, r.named.cat)[0]);
+    let start = left + 17.0;
+    let slim = rect.width() < SLIM;
     let failed = format!("{} failed", far.failed);
-    let (big, small) = match (r.stalled, far.failed) {
-        (true, _) => (("Stuck?", p.short), ("no work seen", p.short)),
-        _ if r.idle => (("Idle", p.mut_), ("others use its place", p.mut_)),
-        (_, 0) => ((&*far.big, p.ink), (&*far.small, p.mut_)),
-        _ => ((&*far.big, p.ink), (&*failed, p.late)),
+    let (big, small, ink) = match (r.stalled, far.failed) {
+        (true, _) => ("Stuck?", "no work seen", p.short),
+        _ if r.idle => ("Idle", "others use its place", p.mut_),
+        (_, 0) => (&*far.big, &*far.small, p.mut_),
+        _ => (&*far.big, &*failed, p.late),
     };
-    let (name, who) = ((name, p.ink), (who, p.mut_));
-    let cells = if rect.width() < SLIM {
-        0.0
+    let time = line(ui, &clock(r.elapsed), 13.0, Weight::Regular, p.mut_, 80.0);
+    let parts = [
+        (big, 13.0, Weight::Semi, if r.stalled { ink } else { p.ink }),
+        (" ", 13.0, Weight::Regular, ink),
+        (small, 13.0, Weight::Regular, ink),
+    ];
+    let done = theme::layout(ui, &parts, 180.0, 1);
+    let end = if slim {
+        let shown = if big.is_empty() && small.is_empty() {
+            time
+        } else {
+            done
+        };
+        put(ui, pos2(right, y), Align2::RIGHT_CENTER, shown).left()
     } else {
-        66.0 + 14.0 + 76.0 + 14.0
-    };
-    let at_far = right - cells - 128.0;
-    theme::two_lines(ui, left, y, Align::Min, at_far - 14.0 - left, name, who);
-    if cells == 0.0 {
-        // Both lines start at the same place, as far right as they fit.
-        let big_text = line(ui, big.0, 16.0, Weight::Semi, big.1, 128.0);
-        let small_text = line(ui, small.0, 14.0, Weight::Semi, small.1, 128.0);
-        let wide = big_text.size().x.max(small_text.size().x);
-        theme::two_lines(ui, right - wide, y, Align::Min, 128.0, big, small);
-    } else {
-        theme::two_lines(ui, at_far, y, Align::Min, 128.0, big, small);
         // A job that was not sampled yet shows no number rather than a zero.
         let cores = r.cores.map_or("-".to_string(), |c| format!("{c:.1}"));
-        let (cores, so_far) = ((&*cores, p.ink), clock(r.elapsed));
-        theme::two_lines(
-            ui,
-            right - 90.0,
-            y,
-            Align::Max,
-            66.0,
-            cores,
-            ("cores", p.mut_),
-        );
-        let so_far = (&*so_far, p.ink);
-        theme::two_lines(ui, right, y, Align::Max, 76.0, so_far, ("so far", p.mut_));
-    }
+        let cores = format!("{cores} cores");
+        let cores = line(ui, &cores, 13.0, Weight::Regular, p.mut_, 80.0);
+        put(ui, pos2(right, y), Align2::RIGHT_CENTER, time);
+        put(ui, pos2(right - 64.0, y), Align2::RIGHT_CENTER, cores);
+        let at = pos2(right - 64.0 - 76.0 - 180.0, y);
+        put(ui, at, Align2::LEFT_CENTER, done).left()
+    };
+    name_and_who(ui, start, y, end - 12.0 - start, name, who);
     response.on_hover_text(crate::naming::shown_command(&r.command))
 }
 
 /// A name with who asked behind it, cut to `width`.
 fn name_and_who(ui: &Ui, x: f32, y: f32, width: f32, name: &str, who: &str) {
-    let p = theme::palette(ui);
+    let ink = theme::palette(ui).ink;
+    name_and_more(ui, pos2(x, y), width, (name, ink), who);
+}
+
+fn name_and_more(ui: &Ui, at: egui::Pos2, width: f32, name: (&str, Color32), more: &str) {
+    let muted = theme::palette(ui).mut_;
     let parts = [
-        (name, 15.0, Weight::Semi, p.ink),
-        ("  ", 15.0, Weight::Regular, p.mut_),
-        (who, 15.0, Weight::Regular, p.mut_),
+        (name.0, 13.0, Weight::Semi, name.1),
+        ("  ", 13.0, Weight::Regular, muted),
+        (more, 13.0, Weight::Regular, muted),
     ];
     let galley = theme::layout(ui, &parts, width, 1);
-    put(ui, pos2(x, y), Align2::LEFT_CENTER, galley);
+    put(ui, at, Align2::LEFT_CENTER, galley);
 }
 
 fn waits(ui: &mut Ui, q: &QueueRow, number: usize, place: Place) -> Response {
     let p = theme::palette(ui);
     let why = plain_why(&q.why);
     let said = format!("{number}, {}, {}, {why}", q.named.name, q.requester);
-    let (rect, response) = ground(ui, (q.ticket, None), 46.0, &said, None, place);
+    let (rect, response) = ground(ui, (q.ticket, None), &said, None, place);
     let y = rect.center().y;
     let (left, right) = (rect.left() + theme::PAD, rect.right() - theme::PAD);
-    let n = line(ui, &number.to_string(), 15.0, Weight::Semi, p.mut_, 28.0);
+    let n = line(ui, &number.to_string(), 13.0, Weight::Semi, p.mut_, 28.0);
     put(ui, pos2(left, y), Align2::LEFT_CENTER, n);
-    theme::swatch(ui, pos2(left + 40.0, y), cat_colors(p, q.named.cat)[0]);
-    let start = left + 58.0;
+    theme::swatch(ui, pos2(left + 22.0, y), cat_colors(p, q.named.cat)[0]);
+    let start = left + 34.0;
     let mut width = right - start;
     if rect.width() >= SLIM {
-        let galley = line(ui, &why, 15.0, Weight::Regular, p.mut_, width * 0.5);
+        let galley = line(ui, &why, 13.0, Weight::Regular, p.mut_, width * 0.5);
         width -= galley.size().x + 14.0;
         put(ui, pos2(right, y), Align2::RIGHT_CENTER, galley);
     }
@@ -771,7 +774,7 @@ fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, place: Place) -> Response {
     let named = crate::naming::name(&job.into());
     let (words, bad) = result(d, job, named.cat);
     let said = format!("{}, {}, {words}", named.name, job.requester);
-    let (rect, response) = ground(ui, key(d, job), 46.0, &said, None, place);
+    let (rect, response) = ground(ui, key(d, job), &said, None, place);
     let y = rect.center().y;
     let left = rect.left() + theme::PAD;
     let mut right = rect.right() - theme::PAD;
@@ -780,14 +783,14 @@ fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, place: Place) -> Response {
         (_, Outcome::Passed) => (Icon::Tick, p.btn),
         _ => (Icon::Next, p.mut_),
     };
-    theme::icon(ui, mark, pos2(left + 10.0, y), 20.0, color);
+    theme::icon(ui, mark, pos2(left + 5.0, y), 15.0, color);
     if rect.width() >= SLIM {
         let took = clock(job.duration_secs);
-        let took = line(ui, &took, 15.0, Weight::Regular, p.mut_, 80.0);
+        let took = line(ui, &took, 13.0, Weight::Regular, p.mut_, 80.0);
         put(ui, pos2(right, y), Align2::RIGHT_CENTER, took);
         right -= 52.0 + 14.0;
     }
-    let start = left + 34.0;
+    let start = left + 17.0;
     let (weight, ink) = match bad {
         true => (Weight::Semi, p.late),
         false => (Weight::Regular, p.mut_),
@@ -818,7 +821,7 @@ fn others(ui: &mut Ui, snap: &Snapshot) {
     let n = rows.len();
     section(ui, "Other programs", "not jobs of Slipway", |ui| {
         for (i, g) in rows.iter().enumerate() {
-            let size = vec2(ui.available_width(), 54.0);
+            let size = vec2(ui.available_width(), ROW);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let leak = is_leak(g);
             let tint = mix(p.sur, if leak { p.leak } else { p.other }, 0.26);
@@ -836,21 +839,15 @@ fn others(ui: &mut Ui, snap: &Snapshot) {
             let y = rect.center().y;
             let (left, right) = (rect.left() + theme::PAD, rect.right() - theme::PAD);
             let name = (&*name, if leak { p.short } else { p.ink });
-            let about = (&*about, p.mut_);
-            let width = right - 90.0 - 66.0 - 14.0 - left;
-            theme::two_lines(ui, left, y, Align::Min, width, name, about);
-            let (cores, gb) = (format!("{:.1}", g.cores), format!("{:.1}", g.ram_gb));
-            let (cores, gb) = ((&*cores, p.ink), (&*gb, p.ink));
-            theme::two_lines(
-                ui,
-                right - 90.0,
-                y,
-                Align::Max,
-                66.0,
-                cores,
-                ("cores", p.mut_),
-            );
-            theme::two_lines(ui, right, y, Align::Max, 66.0, gb, ("GB", p.mut_));
+            for (x, figure) in [
+                (right, format!("{:.1} GB", g.ram_gb)),
+                (right - 64.0, format!("{:.1} cores", g.cores)),
+            ] {
+                let figure = line(ui, &figure, 13.0, Weight::Regular, p.ink, 80.0);
+                put(ui, pos2(x, y), Align2::RIGHT_CENTER, figure);
+            }
+            let width = right - 64.0 - 76.0 - left;
+            name_and_more(ui, pos2(left, y), width, name, &about);
         }
     });
 }
@@ -925,9 +922,9 @@ fn half_hour(ui: &mut Ui, snap: &Snapshot) {
         }
     }
     section(ui, "Last 30 minutes", &about.join(", "), |ui| {
-        let size = vec2(ui.available_width(), 76.0);
+        let size = vec2(ui.available_width(), 52.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        graph(ui, snap, rect.shrink2(vec2(theme::PAD, 14.0)));
+        graph(ui, snap, rect.shrink2(vec2(theme::PAD, 8.0)));
         let c = snap.cache;
         let rate = hit_rate(c).map_or(String::new(), |r| format!(" Hit rate {r} %."));
         let help = format!(

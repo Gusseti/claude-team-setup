@@ -43,7 +43,7 @@ pub(crate) fn show(ui: &mut Ui, st: &mut State, snap: &Snapshot, shared: &Shared
         let (title, about) = headline(snap);
         theme::head(ui, &title, &about, |_| {});
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(22.0);
+        ui.add_space(8.0);
         for e in st.error.iter().chain(lanes.note.iter()) {
             theme::note(ui, e, p.late, e, "", false);
         }
@@ -177,20 +177,20 @@ fn about(l: &Lane, snap: &Snapshot) -> String {
 }
 
 fn row(ui: &mut Ui, st: &mut State, l: &Lane, i: usize, snap: &Snapshot, shared: &Shared) {
-    const BUTTON: f32 = 88.0;
+    const BUTTON: f32 = 64.0;
     let p = theme::palette(ui);
     let (words, bad) = state(l);
     let (weight, ink) = match bad {
         true => (Weight::Semi, p.late),
         false => (Weight::Regular, p.mut_),
     };
-    let room = ui.available_width() - 2.0 * theme::PAD - BUTTON - 10.0;
+    let room = ui.available_width() - 2.0 * theme::PAD - BUTTON - 8.0;
     let words = line(ui, &words, 15.0, weight, ink, room.min(340.0));
     let help = match &l.failure {
         Some(why) => (why.clone(), p.late),
         None => (about(l, snap), p.mut_),
     };
-    let room = BUTTON + 10.0 + words.size().x;
+    let room = BUTTON + 8.0 + words.size().x;
     let name = database(l.name);
     theme::row_colored(ui, &name, (&help.0, help.1), room, |ui, _| {
         let up = matches!(l.status, Status::Idle | Status::Held);
@@ -218,7 +218,7 @@ fn row(ui: &mut Ui, st: &mut State, l: &Lane, i: usize, snap: &Snapshot, shared:
 /// The CPU of a database over the last 30 minutes, with its log.
 fn load(ui: &mut Ui, st: &mut State, l: &Lane) {
     const GRAPH: f32 = 180.0;
-    const BUTTON: f32 = 104.0;
+    const BUTTON: f32 = 80.0;
     let most = l.cpu_history.iter().copied().fold(0.0, f32::max);
     let help = match l.cpu_history.is_empty() {
         true => String::new(),
@@ -228,7 +228,7 @@ fn load(ui: &mut Ui, st: &mut State, l: &Lane) {
         ui,
         &database(l.name),
         &help,
-        GRAPH + BUTTON + 10.0,
+        GRAPH + BUTTON + 8.0,
         |ui, _| {
             match &l.log {
                 Some(log) => {
@@ -250,9 +250,9 @@ fn load(ui: &mut Ui, st: &mut State, l: &Lane) {
 /// Bars scaled to the largest sample, at least one core.
 fn history(ui: &mut Ui, samples: &[f32], width: f32) {
     let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
     if samples.is_empty() {
-        let none = line(ui, "not used", 14.0, Weight::Regular, p.mut_, width);
+        let none = line(ui, "not used", 12.0, Weight::Regular, p.mut_, width);
         put(ui, rect.right_center(), Align2::RIGHT_CENTER, none);
         return;
     }

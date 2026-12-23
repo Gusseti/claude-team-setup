@@ -104,10 +104,10 @@ pub fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
     a.lerp_to_gamma(b, share)
 }
 
-pub const BOX_RADIUS: u8 = 16;
-pub const BUTTON_RADIUS: u8 = 14;
+pub const BOX_RADIUS: u8 = 10;
+pub const BUTTON_RADIUS: u8 = 8;
 /// The height of everything that can be pressed.
-pub const PRESS: f32 = 44.0;
+pub const PRESS: f32 = 28.0;
 
 /// The weights the pages use; egui draws one weight per font family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,19 +197,19 @@ pub fn apply(ctx: &egui::Context) {
         let p = of(theme == Theme::Dark);
         ctx.style_mut_of(theme, |style| {
             style.text_styles = [
-                (TextStyle::Small, FontId::proportional(14.0)),
-                (TextStyle::Body, FontId::proportional(15.0)),
-                (TextStyle::Button, Weight::Semi.font(15.0)),
-                (TextStyle::Heading, Weight::Bold.font(18.0)),
-                (TextStyle::Monospace, FontId::monospace(13.0)),
+                (TextStyle::Small, FontId::proportional(12.0)),
+                (TextStyle::Body, FontId::proportional(13.0)),
+                (TextStyle::Button, Weight::Semi.font(13.0)),
+                (TextStyle::Heading, Weight::Bold.font(14.0)),
+                (TextStyle::Monospace, FontId::monospace(12.0)),
             ]
             .into();
 
             let sp = &mut style.spacing;
             sp.item_spacing = Vec2::new(8.0, 4.0);
-            sp.button_padding = Vec2::new(14.0, 6.0);
-            sp.interact_size.y = 36.0;
-            sp.menu_margin = 8.0.into();
+            sp.button_padding = Vec2::new(10.0, 4.0);
+            sp.interact_size.y = 24.0;
+            sp.menu_margin = 6.0.into();
             sp.scroll.floating = true;
 
             let v = &mut style.visuals;
@@ -245,7 +245,7 @@ pub fn apply(ctx: &egui::Context) {
                 state.weak_bg_fill = fill;
                 state.bg_stroke = Stroke::NONE;
                 state.fg_stroke = Stroke::new(1.5, p.ink);
-                state.corner_radius = 10.into();
+                state.corner_radius = 7.into();
                 state.expansion = 0.0;
             }
             w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);

@@ -299,9 +299,9 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, snap: &Snapshot) -> bool {
         }
         total(ui, &view, snap.config.disk_limit_gb);
         let help = "Where it is, whose it is and when it was written.";
-        theme::row(ui, "Every folder", help, 74.0, |ui, _| {
+        theme::row(ui, "Every folder", help, 60.0, |ui, _| {
             let text = if st.listed { "Hide" } else { "Show" };
-            if Button::new(text).width(74.0).clicked(ui, "folders") {
+            if Button::new(text).width(60.0).clicked(ui, "folders") {
                 st.listed = !st.listed;
                 ui.ctx().request_repaint();
             }
@@ -347,7 +347,7 @@ fn total(ui: &mut egui::Ui, view: &View, limit_gb: f32) {
     );
     let color = if over { p.short } else { p.mut_ };
     let size = format!("{}{more}", fmt_bytes(total));
-    let size = theme::line(ui, &size, 15.0, Weight::Semi, p.ink, 200.0);
+    let size = theme::line(ui, &size, 13.0, Weight::Semi, p.ink, 200.0);
     let room = size.size().x.max(1.0);
     theme::row_colored(ui, "Together", (&help, color), room, |ui, _| {
         ui.add(egui::Label::new(size));
@@ -358,14 +358,14 @@ fn total(ui: &mut egui::Ui, view: &View, limit_gb: f32) {
         left: side,
         right: side,
         top: 0,
-        bottom: 14,
+        bottom: 8,
     };
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         let parts = [
             (view.caches as f32 / whole, cat_colors(p, Cat::Checks)[0]),
             (view.runs as f32 / whole, cat_colors(p, Cat::Tests)[0]),
         ];
-        theme::bar(ui, 10.0, &parts);
+        theme::bar(ui, 5.0, &parts);
     });
 }
 

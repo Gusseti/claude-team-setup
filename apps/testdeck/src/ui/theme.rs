@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Under this width the window is the small one that can stay in a corner.
 pub(crate) const NARROW: f32 = 760.0;
 /// Space between the edge of a box and its text.
-pub(crate) const PAD: f32 = 18.0;
+pub(crate) const PAD: f32 = 12.0;
 
 pub(crate) fn cat_colors(p: &Palette, cat: Cat) -> [Color32; 2] {
     match cat {
@@ -65,7 +65,7 @@ pub(crate) fn layout(
     for (text, size, weight, color) in parts {
         let mut format = egui::TextFormat::simple(weight.font(*size), *color);
         format.line_height = Some((size * 1.4).round());
-        if *size >= 18.0 {
+        if *size >= 16.0 {
             format.extra_letter_spacing = -0.02 * size;
             let share = if *size < 36.0 { 1.15 } else { 1.1 };
             format.line_height = Some((size * share).round());
@@ -83,34 +83,6 @@ pub(crate) fn put(ui: &Ui, pos: egui::Pos2, align: Align2, galley: Arc<Galley>) 
     let rect = align.anchor_size(pos, galley.size());
     ui.painter().galley(rect.min, galley, Color32::PLACEHOLDER);
     rect
-}
-
-/// A name over a smaller line, both cut to `width`, centred on `y`. The text is drawn from `x` to the right, or to the
-/// left when `align` says so.
-pub(crate) fn two_lines(
-    ui: &Ui,
-    x: f32,
-    y: f32,
-    align: Align,
-    width: f32,
-    name: (&str, Color32),
-    small: (&str, Color32),
-) {
-    let top = line(ui, name.0, 16.0, Weight::Semi, name.1, width);
-    if small.0.is_empty() {
-        put(ui, pos2(x, y), Align2([align, Align::Center]), top);
-        return;
-    }
-    // Coloured words are the ones to see.
-    let weight = match small.1 == palette(ui).mut_ {
-        true => Weight::Regular,
-        false => Weight::Semi,
-    };
-    let bottom = line(ui, small.0, 14.0, weight, small.1, width);
-    let start = y - (top.size().y + bottom.size().y) / 2.0;
-    let middle = start + top.size().y;
-    put(ui, pos2(x, start), Align2([align, Align::Min]), top);
-    put(ui, pos2(x, middle), Align2([align, Align::Min]), bottom);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,8 +131,8 @@ pub(crate) fn focus_ring(ui: &Ui, r: &Response, radius: impl Into<CornerRadius>)
 
 /// The small square that shows a category's colour.
 pub(crate) fn swatch(ui: &Ui, middle: egui::Pos2, color: Color32) {
-    let r = Rect::from_center_size(middle, vec2(12.0, 12.0));
-    ui.painter().rect_filled(r, 4.0, color);
+    let r = Rect::from_center_size(middle, vec2(9.0, 9.0));
+    ui.painter().rect_filled(r, 3.0, color);
 }
 
 /// How a button looks.
@@ -226,14 +198,14 @@ impl<'a> Button<'a> {
         let galley = line(
             ui,
             self.text,
-            15.0,
+            13.0,
             Weight::Semi,
             Color32::PLACEHOLDER,
             600.0,
         );
-        let gap = self.icon.map_or(0.0, |_| 27.0);
+        let gap = self.icon.map_or(0.0, |_| 19.0);
         let content = galley.size().x + gap;
-        let size = vec2((content + 36.0).max(self.width), PRESS);
+        let size = vec2((content + 22.0).max(self.width), PRESS);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let sense = match self.enabled {
             true => Sense::click(),
@@ -259,7 +231,7 @@ impl<'a> Button<'a> {
         ui.painter().rect_filled(rect, BUTTON_RADIUS, fill);
         let left = rect.center().x - content / 2.0;
         if let Some(i) = self.icon {
-            icon(ui, i, pos2(left + 9.0, rect.center().y), 18.0, ink);
+            icon(ui, i, pos2(left + 7.0, rect.center().y), 14.0, ink);
         }
         let at = pos2(left + gap, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, ink);
@@ -273,11 +245,17 @@ impl<'a> Button<'a> {
     }
 }
 
+pub(crate) const TOGGLE: egui::Vec2 = vec2(34.0, 20.0);
+
 /// A switch; `name` is what a screen reader says.
 pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
     let p = palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(52.0, 32.0), Sense::hover());
-    let mut r = ui.interact(rect, Id::NULL.with(("switch", name)), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(TOGGLE, Sense::hover());
+    let mut r = ui.interact(
+        rect.expand(2.0),
+        Id::NULL.with(("switch", name)),
+        Sense::click(),
+    );
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
@@ -286,10 +264,10 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
     r.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), state, name));
     let way = ui.ctx().animate_bool_responsive(r.id, state);
     let painter = ui.painter();
-    painter.rect_filled(rect, 16.0, mix(p.off, p.btn, way));
-    let knob = pos2(rect.left() + 16.0 + 20.0 * way, rect.center().y);
-    painter.circle_filled(knob, 12.0, mix(Color32::WHITE, p.on, way));
-    focus_ring(ui, &r, 16);
+    painter.rect_filled(rect, 10.0, mix(p.off, p.btn, way));
+    let knob = pos2(rect.left() + 10.0 + 14.0 * way, rect.center().y);
+    painter.circle_filled(knob, 8.0, mix(Color32::WHITE, p.on, way));
+    focus_ring(ui, &r, 12);
     r
 }
 
@@ -321,11 +299,11 @@ pub(crate) fn select(
             ui.painter().add(Shape::line(points, Stroke::new(2.0, ink)));
         };
         let r = egui::ComboBox::from_id_salt(id)
-            .selected_text(text(shown, 15.0, Weight::Semi, ink))
+            .selected_text(text(shown, 13.0, Weight::Semi, ink))
             .width(width)
             .icon(chevron)
             .show_ui(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 36.0;
+                ui.spacing_mut().interact_size.y = 24.0;
                 items(ui);
             })
             .response;
@@ -335,81 +313,76 @@ pub(crate) fn select(
     .inner
 }
 
-/// The top of a page: the sentence, the line under it, and controls at the right edge, or under it in a narrow window.
+/// The top of a page: the sentence with the muted words after it, and controls at the right edge, or under it in a
+/// narrow window.
 pub(crate) fn head(ui: &mut Ui, title: &str, about: &str, controls: impl FnOnce(&mut Ui)) {
     let p = palette(ui);
-    let narrow = ui.available_width() < NARROW - 32.0;
-    let (size, small) = if narrow { (25.0, 15.0) } else { (32.0, 16.0) };
-    let words = |ui: &mut Ui, width: f32| {
-        let title = wrapped(ui, title, size, Weight::Bold, p.ink, width);
-        let about = wrapped(ui, about, small, Weight::Regular, p.mut_, width);
-        let height = title.size().y + 5.0 + about.size().y;
-        let (rect, r) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, title.text()));
-        let top = title.size().y;
-        put(ui, rect.min, Align2::LEFT_TOP, title);
-        put(ui, rect.min + vec2(0.0, top + 5.0), Align2::LEFT_TOP, about);
+    let full = ui.available_width();
+    let narrow = full < NARROW - 32.0;
+    let words = |ui: &mut Ui, width: f32, least: f32| {
+        let parts = [
+            (title, 17.0, Weight::Bold, p.ink),
+            ("  ", 13.0, Weight::Regular, p.mut_),
+            (about, 13.0, Weight::Regular, p.mut_),
+        ];
+        let galley = layout(ui, &parts, width, usize::MAX);
+        let size = vec2(width, galley.size().y.max(least));
+        let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
+        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, title));
+        put(ui, rect.left_center(), Align2::LEFT_CENTER, galley);
     };
-    ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
+    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
     if narrow {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        words(ui, ui.available_width());
+        words(ui, full, 0.0);
         let mut under = ui.available_rect_before_wrap();
-        under.min.y += 14.0;
+        under.min.y += 8.0;
         let mut row = ui.new_child(UiBuilder::new().max_rect(under));
-        row.spacing_mut().item_spacing.y = 12.0;
+        row.spacing_mut().item_spacing.y = 8.0;
         let used = row.horizontal_wrapped(controls).response.rect;
         // A page without controls has no empty line.
         if used.width() > 1.0 {
-            ui.add_space(14.0 + used.height());
+            ui.add_space(8.0 + used.height());
         }
         return;
     }
     // The controls first: the words get what is left.
-    let start = ui.cursor().min;
-    let full = ui.available_width();
-    let row = Rect::from_min_size(start, vec2(full, 64.0));
+    let row = Rect::from_min_size(ui.cursor().min, vec2(full, PRESS));
     let mut right = ui.new_child(
         UiBuilder::new()
             .max_rect(row)
             .layout(Layout::right_to_left(Align::Center)),
     );
     controls(&mut right);
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let used = match right.min_rect().width() {
-        w if w < 1.0 => 0.0,
-        w => w + 14.0,
-    };
-    words(ui, full - used);
-    let below = row.bottom() - ui.min_rect().bottom();
-    if below > 0.0 {
-        ui.add_space(below);
+    match right.min_rect().width() {
+        w if w < 1.0 => words(ui, full, 0.0),
+        w => words(ui, full - w - 14.0, PRESS),
     }
 }
 
-/// The heading of a group: its name and, muted, what there is to say about it.
-pub(crate) fn title(ui: &mut Ui, name: &str, about: &str) {
+/// The name of a group and, muted, what there is to say about it, on one line.
+pub(crate) fn heading(ui: &Ui, name: &str, about: &str, width: f32) -> Arc<Galley> {
     let p = palette(ui);
-    let width = ui.available_width();
     let parts = [
-        (name, 18.0, Weight::Bold, p.ink),
-        ("  ", 15.0, Weight::Regular, p.mut_),
-        (about, 15.0, Weight::Regular, p.mut_),
+        (name, 14.0, Weight::Bold, p.ink),
+        ("  ", 12.0, Weight::Regular, p.mut_),
+        (about, 12.0, Weight::Regular, p.mut_),
     ];
     let parts = if about.is_empty() {
         &parts[..1]
     } else {
         &parts[..]
     };
-    let galley = layout(ui, parts, width - 4.0, 1);
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 27.0), Sense::hover());
+    layout(ui, parts, width, 1)
+}
+
+/// The heading over a box; its words start where those of the rows do.
+pub(crate) fn title(ui: &mut Ui, name: &str, about: &str) {
+    let width = ui.available_width();
+    let galley = heading(ui, name, about, width - 2.0 * PAD);
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
     r.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
-    put(
-        ui,
-        rect.left_top() + vec2(2.0, 0.0),
-        Align2::LEFT_TOP,
-        galley,
-    );
+    let at = rect.left_center() + vec2(PAD, 0.0);
+    put(ui, at, Align2::LEFT_CENTER, galley);
 }
 
 /// A box on the page; its rows fill it from edge to edge.
@@ -429,7 +402,7 @@ pub(crate) fn group(ui: &mut Ui, name: &str, about: &str, rows: impl FnOnce(&mut
     ui.spacing_mut().item_spacing.y = 0.0;
     title(ui, name, about);
     boxed(ui, rows);
-    ui.add_space(22.0);
+    ui.add_space(10.0);
 }
 
 /// The line between two rows of a box.
@@ -469,20 +442,20 @@ pub(crate) fn row_colored(
     } else {
         beside
     };
-    let name_text = wrapped(ui, name, 15.0, Weight::Semi, p.ink, width);
+    let name_text = wrapped(ui, name, 13.0, Weight::Semi, p.ink, width);
     let help_text =
-        (!help.0.is_empty()).then(|| wrapped(ui, help.0, 14.0, Weight::Regular, help.1, width));
+        (!help.0.is_empty()).then(|| wrapped(ui, help.0, 12.0, Weight::Regular, help.1, width));
     let words = name_text.size().y + help_text.as_ref().map_or(0.0, |h| h.size().y);
     let height = if stacked {
-        words + 16.0 + PRESS + 8.0
+        words + 10.0 + PRESS + 6.0
     } else {
-        (words + 16.0).max(60.0)
+        (words + 10.0).max(PRESS + 8.0)
     };
     let (rect, _) = ui.allocate_exact_size(vec2(full, height), Sense::hover());
     if !first {
         divider(ui, rect);
     }
-    let inner = rect.shrink2(vec2(PAD, 8.0));
+    let inner = rect.shrink2(vec2(PAD, 5.0));
     let top = if stacked {
         inner.top()
     } else {
@@ -508,7 +481,7 @@ pub(crate) fn row_colored(
         (at, Layout::right_to_left(Align::Center))
     };
     let mut right = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-    right.spacing_mut().item_spacing.x = 10.0;
+    right.spacing_mut().item_spacing.x = 8.0;
     control(&mut right, id);
 }
 
@@ -518,7 +491,7 @@ pub(crate) fn value_row(ui: &mut Ui, name: &str, help: &str, value: &str) {
     let galley = line(
         ui,
         value,
-        15.0,
+        13.0,
         Weight::Semi,
         p.ink,
         ui.available_width() / 2.0,
@@ -531,7 +504,7 @@ pub(crate) fn value_row(ui: &mut Ui, name: &str, help: &str, value: &str) {
 /// A row with a switch; true when it was pressed.
 pub(crate) fn switch_row(ui: &mut Ui, name: &str, help: &str, on: &mut bool) -> bool {
     let mut changed = false;
-    row(ui, name, help, 52.0, |ui, _| {
+    row(ui, name, help, TOGGLE.x, |ui, _| {
         changed = toggle(ui, on, name).changed();
     });
     changed
@@ -549,14 +522,14 @@ pub(crate) fn note(
 ) -> bool {
     let p = palette(ui);
     let full = ui.available_width();
-    let width = full - 44.0 - if open { 46.0 } else { 18.0 };
+    let width = full - 28.0 - if open { 32.0 } else { PAD };
     let parts = [
-        (bold, 15.0, Weight::Semi, p.ink),
-        (" ", 15.0, Weight::Regular, p.mut_),
-        (rest, 15.0, Weight::Regular, p.mut_),
+        (bold, 13.0, Weight::Semi, p.ink),
+        (" ", 13.0, Weight::Regular, p.mut_),
+        (rest, 13.0, Weight::Regular, p.mut_),
     ];
     let galley = layout(ui, &parts, width, usize::MAX);
-    let height = (galley.size().y + 16.0).max(46.0);
+    let height = (galley.size().y + 10.0).max(32.0);
     let (rect, _) = ui.allocate_exact_size(vec2(full, height), Sense::hover());
     let sense = if open { Sense::click() } else { Sense::hover() };
     let r = ui.interact(rect, Id::NULL.with(("note", id)), sense);
@@ -565,19 +538,19 @@ pub(crate) fn note(
     let share = if open && r.hovered() { 0.22 } else { 0.15 };
     ui.painter()
         .rect_filled(rect, BOX_RADIUS, mix(p.sur, color, share));
-    swatch(ui, pos2(rect.left() + 24.0, rect.center().y), color);
+    swatch(ui, pos2(rect.left() + 16.0, rect.center().y), color);
     put(
         ui,
-        pos2(rect.left() + 44.0, rect.center().y),
+        pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
         galley,
     );
     if open {
-        let at = pos2(rect.right() - 24.0, rect.center().y);
-        icon(ui, Icon::Next, at, 20.0, p.ink);
+        let at = pos2(rect.right() - 16.0, rect.center().y);
+        icon(ui, Icon::Next, at, 14.0, p.ink);
     }
     focus_ring(ui, &r, BOX_RADIUS);
-    ui.add_space(14.0);
+    ui.add_space(8.0);
     r.clicked()
 }
 
@@ -586,13 +559,13 @@ pub(crate) fn empty(ui: &mut Ui, title: &str, about: &str) {
     let p = palette(ui);
     boxed(ui, |ui| {
         let width = ui.available_width() - 48.0;
-        let title = wrapped(ui, title, 18.0, Weight::Bold, p.ink, width);
-        let about = wrapped(ui, about, 15.0, Weight::Regular, p.mut_, width);
-        let words = title.size().y + 8.0 + about.size().y;
+        let title = wrapped(ui, title, 14.0, Weight::Bold, p.ink, width);
+        let about = wrapped(ui, about, 13.0, Weight::Regular, p.mut_, width);
+        let words = title.size().y + 4.0 + about.size().y;
         let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), words + 68.0), Sense::hover());
-        let top = pos2(rect.center().x, rect.top() + 34.0);
-        let below = top + vec2(0.0, title.size().y + 8.0);
+            ui.allocate_exact_size(vec2(ui.available_width(), words + 36.0), Sense::hover());
+        let top = pos2(rect.center().x, rect.top() + 18.0);
+        let below = top + vec2(0.0, title.size().y + 4.0);
         put(ui, top, Align2::CENTER_TOP, title);
         put(ui, below, Align2::CENTER_TOP, about);
     });
@@ -602,16 +575,16 @@ pub(crate) fn empty(ui: &mut Ui, title: &str, about: &str) {
 pub(crate) fn code(ui: &mut Ui, text: &str) -> Response {
     let p = palette(ui);
     let width = ui.available_width();
-    let mut format = egui::TextFormat::simple(egui::FontId::monospace(13.0), p.ink);
-    format.line_height = Some(20.0);
+    let mut format = egui::TextFormat::simple(egui::FontId::monospace(12.0), p.ink);
+    format.line_height = Some(17.0);
     format.valign = Align::Center;
     let mut job = egui::text::LayoutJob::single_section(text.to_string(), format);
-    job.wrap.max_width = width - 24.0;
+    job.wrap.max_width = width - 20.0;
     let galley = ui.painter().layout_job(job);
-    let size = vec2(width, galley.size().y + 20.0);
+    let size = vec2(width, galley.size().y + 12.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 12.0, p.sunk);
-    put(ui, rect.min + vec2(12.0, 10.0), Align2::LEFT_TOP, galley);
+    ui.painter().rect_filled(rect, 8.0, p.sunk);
+    put(ui, rect.min + vec2(10.0, 6.0), Align2::LEFT_TOP, galley);
     r
 }
 

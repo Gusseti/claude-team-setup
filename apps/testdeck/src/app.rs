@@ -58,26 +58,30 @@ impl App {
         }
     }
 
-    /// The bar: the name, the pages and, when there is room, the test load.
+    /// The bar: the name, the pages and the controls of the page, which go under them in a narrow window.
     fn bar(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui);
         let narrow = ui.available_width() < theme::NARROW - 32.0;
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let word = theme::line(ui, tray::TITLE, 21.0, Weight::Extra, p.ink, 200.0);
-        let word_size = word.size();
-        if narrow {
-            let size = vec2(word_size.x, 28.0);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            theme::put(ui, rect.min, Align2::LEFT_TOP, word);
-            ui.horizontal(|ui| self.nav(ui, 15.0, 20.0));
-            return;
-        }
         ui.horizontal(|ui| {
-            let size = vec2(word_size.x + 30.0, theme::PRESS);
+            let word = theme::line(ui, tray::TITLE, 16.0, Weight::Extra, p.ink, 200.0);
+            let size = vec2(word.size().x + 16.0, theme::PRESS);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, word);
-            self.nav(ui, 16.0, 24.0);
+            self.nav(ui, 13.0, if narrow { 12.0 } else { 16.0 });
+            if !narrow {
+                self.controls(ui);
+            }
         });
+        if narrow {
+            self.controls(ui);
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        if let Some(pages) = &self.pages {
+            pages.controls(ui, self.page);
+        }
     }
 
     fn nav(&mut self, ui: &mut Ui, size: f32, gap: f32) {
@@ -98,10 +102,10 @@ impl App {
             theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, galley);
             if on || r.hovered() {
                 let mut line = rect;
-                line.set_top(rect.bottom() - 6.0);
-                line.set_bottom(rect.bottom() - 3.0);
+                line.set_top(rect.bottom() - 4.0);
+                line.set_bottom(rect.bottom() - 2.0);
                 let color = if on { p.btn } else { p.line };
-                ui.painter().rect_filled(line, 1.5, color);
+                ui.painter().rect_filled(line, 1.0, color);
             }
             theme::focus_ring(ui, &r, 8);
             if r.clicked() {
@@ -135,13 +139,17 @@ impl eframe::App for App {
             let look = core.shared.lock().config.look;
             crate::style::set_look(ui.ctx(), look);
         }
+        if let (Some(core), None) = (&self.core, &self.pages) {
+            let (shared, history) = (core.shared.clone(), core.history.clone());
+            self.pages = Some(ui::TestdeckApp::new(shared, history));
+        }
         let p = theme::palette(ui);
         let narrow = ui.available_width() < theme::NARROW;
-        let side = if narrow { 16 } else { 28 };
+        let side = if narrow { 10 } else { 14 };
         let margin = egui::Margin {
             left: side,
             right: side,
-            top: if narrow { 10 } else { 14 },
+            top: 6,
             bottom: 0,
         };
         let bar = egui::Frame::new().fill(p.bg).inner_margin(margin);
@@ -150,10 +158,7 @@ impl eframe::App for App {
             .show_separator_line(false)
             .frame(bar)
             .show(ui, |ui| self.bar(ui));
-        let margin = egui::Margin {
-            top: if narrow { 10 } else { 14 },
-            ..margin
-        };
+        let margin = egui::Margin { top: 4, ..margin };
         let page = egui::Frame::new().fill(p.bg).inner_margin(margin);
         let mut retry = false;
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
@@ -163,11 +168,8 @@ impl eframe::App for App {
             }
             let Some(core) = &self.core else { return };
             let broker_error = core.broker_error.lock().ok().and_then(|e| e.clone());
-            let (shared, history) = (core.shared.clone(), core.history.clone());
+            let Some(app) = &mut self.pages else { return };
             let page = self.page;
-            let app = self
-                .pages
-                .get_or_insert_with(|| ui::TestdeckApp::new(shared, history));
             app.show(ui, page, broker_error.as_deref());
             if let Some(p) = app.take_page() {
                 self.page = p;

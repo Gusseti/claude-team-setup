@@ -7,6 +7,9 @@ use crate::scheduler::Ticket;
 use crate::state::{Done, FinishedJob, Outcome, Shared};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, UiBuilder};
 
+/// The height of the question before a job is stopped: two lines.
+const ASK: f32 = 40.0;
+
 enum Job<'a> {
     Running(&'a RunRow),
     /// With its place in the queue, from 0.
@@ -64,7 +67,7 @@ pub(super) fn show(
         ..Default::default()
     };
     ui.painter().rect_filled(area, top, p.sur);
-    let inner = Rect::from_min_max(area.min + vec2(18.0, 20.0), area.max - vec2(18.0, 18.0));
+    let inner = Rect::from_min_max(area.min + vec2(12.0, 10.0), area.max - vec2(12.0, 12.0));
     let mut ui = ui.new_child(UiBuilder::new().id_salt("detail").max_rect(inner));
     let ui = &mut ui;
     ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -73,26 +76,26 @@ pub(super) fn show(
         (st.picked, st.opened, st.asking) = (None, false, None);
         ui.ctx().request_repaint();
     }
-    ui.add_space(12.0);
+    ui.add_space(8.0);
     let Some(job) = job(st, snap) else {
         let width = inner.width();
-        let title = wrapped(ui, "No job to show", 18.0, Weight::Bold, p.ink, width);
+        let title = wrapped(ui, "No job to show", 14.0, Weight::Bold, p.ink, width);
         let about = "Its progress, cores and buttons show here.";
-        let about = wrapped(ui, about, 15.0, Weight::Regular, p.mut_, width);
+        let about = wrapped(ui, about, 13.0, Weight::Regular, p.mut_, width);
         let middle = pos2(inner.center().x, inner.center().y - 20.0);
         put(ui, middle, Align2::CENTER_BOTTOM, title);
         put(ui, middle + vec2(0.0, 6.0), Align2::CENTER_TOP, about);
         return;
     };
     let buttons = match &job {
-        Job::Running(r) if st.asking == Some(r.ticket) => 38.0 + theme::PRESS,
+        Job::Running(r) if st.asking == Some(r.ticket) => ASK + theme::PRESS,
         Job::Running(_) => theme::PRESS,
-        Job::Waiting(..) => 2.0 * theme::PRESS + 8.0,
+        Job::Waiting(..) => 2.0 * theme::PRESS + 6.0,
         Job::Finished(..) => 0.0,
     };
     let start = ui.cursor().top();
     let bottom = match buttons {
-        b if b > 0.0 => (inner.bottom() - b - 14.0).max(start + 60.0),
+        b if b > 0.0 => (inner.bottom() - b - 8.0).max(start + 60.0),
         _ => inner.bottom(),
     };
     let words = Rect::from_min_max(pos2(inner.left(), start), pos2(inner.right(), bottom));
@@ -109,9 +112,9 @@ pub(super) fn show(
                 Job::Finished(d, j) => ended(ui, d, j, snap),
             }
         });
-    let at = Rect::from_min_max(pos2(inner.left(), bottom + 14.0), inner.max);
+    let at = Rect::from_min_max(pos2(inner.left(), bottom + 8.0), inner.max);
     let mut ui = ui.new_child(UiBuilder::new().id_salt("acts").max_rect(at));
-    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
     match job {
         Job::Running(r) => stop(&mut ui, st, r.ticket, shared),
         Job::Waiting(i, q) => order(&mut ui, st, i, q.ticket, snap.queue.len(), shared),
@@ -123,8 +126,8 @@ fn name(ui: &mut Ui, name: &str, who: &str) {
     let p = theme::palette(ui);
     let width = ui.available_width();
     for (text, size, weight, color, after) in [
-        (name, 21.0, Weight::Bold, p.ink, 4.0),
-        (who, 15.0, Weight::Regular, p.mut_, 14.0),
+        (name, 16.0, Weight::Bold, p.ink, 2.0),
+        (who, 13.0, Weight::Regular, p.mut_, 8.0),
     ] {
         let galley = wrapped(ui, text, size, weight, color, width);
         let size = vec2(width, galley.size().y);
@@ -138,16 +141,16 @@ fn name(ui: &mut Ui, name: &str, who: &str) {
 fn big(ui: &mut Ui, text: (&str, f32, Color32), about: &str, fill: Option<(f32, Color32)>) {
     let p = theme::palette(ui);
     let width = ui.available_width();
-    let text = wrapped(ui, text.0, text.1, Weight::Extra, text.2, width - 36.0);
-    let about = wrapped(ui, about, 15.0, Weight::Regular, p.ink, width - 36.0);
+    let text = wrapped(ui, text.0, text.1, Weight::Extra, text.2, width - 24.0);
+    let about = wrapped(ui, about, 13.0, Weight::Regular, p.ink, width - 24.0);
     let top = text.size().y + 1.0;
-    let size = vec2(width, 32.0 + top + about.size().y);
+    let size = vec2(width, 18.0 + top + about.size().y);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, theme::BOX_RADIUS, p.sunk);
     if let Some((share, color)) = fill {
         theme::fill(ui, rect, theme::BOX_RADIUS.into(), share, color);
     }
-    let at = rect.min + vec2(18.0, 16.0);
+    let at = rect.min + vec2(12.0, 9.0);
     put(ui, at, Align2::LEFT_TOP, text);
     put(ui, at + vec2(0.0, top), Align2::LEFT_TOP, about);
 }
@@ -157,10 +160,10 @@ fn facts(ui: &mut Ui, rows: &[(&str, String)]) {
     ui.add_space(8.0);
     let width = ui.available_width();
     for (i, (label, value)) in rows.iter().enumerate() {
-        let label = wrapped(ui, label, 15.0, Weight::Regular, p.mut_, width * 0.5);
+        let label = wrapped(ui, label, 13.0, Weight::Regular, p.mut_, width * 0.5);
         let room = width - label.size().x - 20.0;
-        let value = wrapped(ui, value, 15.0, Weight::Semi, p.ink, room);
-        let height = label.size().y.max(value.size().y) + 15.0;
+        let value = wrapped(ui, value, 13.0, Weight::Semi, p.ink, room);
+        let height = label.size().y.max(value.size().y) + 7.0;
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         if i > 0 {
             let stroke = Stroke::new(1.0, p.line);
@@ -177,8 +180,8 @@ fn failed(ui: &mut Ui, title: &str, files: &[String]) {
         return;
     }
     let p = theme::palette(ui);
-    ui.add_space(16.0);
-    ui.label(theme::text(title, 16.0, Weight::Bold, p.late));
+    ui.add_space(10.0);
+    ui.label(theme::text(title, 14.0, Weight::Bold, p.late));
     for f in files {
         ui.add_space(6.0);
         theme::code(ui, f);
@@ -218,17 +221,17 @@ fn running(ui: &mut Ui, r: &RunRow, snap: &Snapshot, alone: bool) {
         .share
         .map(|s| (s, tint(p, p.sunk, r.named.cat, far.guess)));
     let text = if files { &far.big } else { &so_far };
-    big(ui, (text, 40.0, p.ink), &about, fill);
+    big(ui, (text, 24.0, p.ink), &about, fill);
     if r.stalled {
         ui.add_space(12.0);
         let minutes = snap.config.stall_minutes;
         let text = format!("Stuck? It did no work and wrote nothing for {minutes} min.");
-        ui.label(theme::text(text, 15.0, Weight::Semi, p.short));
+        ui.label(theme::text(text, 13.0, Weight::Semi, p.short));
     }
     if r.idle && !r.stalled {
         ui.add_space(12.0);
         let text = "It did almost nothing for 2 minutes, so others use its place. It counts again when it works.";
-        ui.label(theme::text(text, 15.0, Weight::Regular, p.mut_));
+        ui.label(theme::text(text, 13.0, Weight::Regular, p.mut_));
     }
     failed(ui, "Failed so far", progress.map_or(&[], |p| &p.failing));
     let mut rows = Vec::new();
@@ -255,7 +258,7 @@ fn waiting(ui: &mut Ui, i: usize, q: &QueueRow) {
     let p = theme::palette(ui);
     name(ui, &q.named.name, &q.requester);
     let place = format!("Place {}", i + 1);
-    big(ui, (&place, 40.0, p.ink), &plain_why(&q.why), None);
+    big(ui, (&place, 24.0, p.ink), &plain_why(&q.why), None);
     let mut rows = vec![("Has waited", clock(q.waited))];
     if q.why.starts_with("Needs") {
         rows.push(("Why", q.why.trim_end_matches('.').to_string()));
@@ -285,7 +288,7 @@ fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, snap: &Snapshot) {
         _ => (&*words, ago),
     };
     let color = if bad { p.late } else { p.ink };
-    big(ui, (head, 30.0, color), &about, None);
+    big(ui, (head, 20.0, color), &about, None);
     failed(ui, "Failed", &job.failing_suites);
     let mut rows = vec![("Took", clock(job.duration_secs))];
     // All there is to say about a failure without a list of files.
@@ -310,10 +313,10 @@ fn stop(ui: &mut Ui, st: &mut State, ticket: Ticket, shared: &Shared) {
     }
     let p = theme::palette(ui);
     let ask = "Stop this job and all it started?";
-    let galley = wrapped(ui, ask, 15.0, Weight::Semi, p.ink, width);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+    let galley = wrapped(ui, ask, 13.0, Weight::Semi, p.ink, width);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, ASK), Sense::hover());
     put(ui, rect.left_center(), Align2::LEFT_CENTER, galley);
-    let half = (width - 8.0) / 2.0;
+    let half = (width - 6.0) / 2.0;
     ui.horizontal(|ui| {
         if Button::new("Keep")
             .width(half)
@@ -331,7 +334,7 @@ fn stop(ui: &mut Ui, st: &mut State, ticket: Ticket, shared: &Shared) {
 
 fn order(ui: &mut Ui, st: &mut State, i: usize, ticket: Ticket, n: usize, shared: &Shared) {
     let width = ui.available_width();
-    let half = (width - 8.0) / 2.0;
+    let half = (width - 6.0) / 2.0;
     ui.horizontal(|ui| {
         for (text, up, can) in [("Move up", true, i > 0), ("Move down", false, i + 1 < n)] {
             let button = Button::new(text).width(half).enabled(can);

@@ -71,7 +71,7 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, script_seen: Option<u32>) 
                 let help = why.map_or(String::new(), |why| {
                     format!("{why} Update claude-team-setup and run its install.sh.")
                 });
-                let word = theme::line(ui, word, 15.0, Weight::Semi, color, 200.0);
+                let word = theme::line(ui, word, 13.0, Weight::Semi, color, 200.0);
                 theme::row(ui, &s.name, &help, word.size().x, |ui, _| {
                     ui.add(egui::Label::new(word));
                 });

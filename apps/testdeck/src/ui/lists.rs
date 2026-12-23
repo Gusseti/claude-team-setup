@@ -62,7 +62,7 @@ fn editor(ui: &mut Ui, id: &str, text: &mut String, rows: usize) -> egui::Respon
             let edit = egui::TextEdit::multiline(text)
                 .id(egui::Id::NULL.with(id))
                 .font(egui::TextStyle::Monospace)
-                .margin(egui::Margin::same(10))
+                .margin(egui::Margin::same(8))
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY);
             ui.add(edit)
