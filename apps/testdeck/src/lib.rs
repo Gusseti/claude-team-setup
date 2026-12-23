@@ -26,6 +26,7 @@ pub mod progress;
 pub mod removal;
 pub mod scheduler;
 pub mod scripts;
+pub mod staging;
 pub mod state;
 pub mod style;
 pub mod summary;
@@ -182,6 +183,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         leftovers::auto_remove(&s, &temp, &jobs);
     });
     lanes::spawn_poller(shared.clone());
+    let s = shared.clone();
+    std::thread::spawn(move || staging::watch(&s));
     let broker_error = Arc::new(Mutex::new(None));
     let (s, err) = (shared.clone(), broker_error.clone());
     std::thread::spawn(move || {

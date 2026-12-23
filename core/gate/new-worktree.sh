@@ -8,7 +8,8 @@
 # - Junctions for root/server/client/admin/tests node_modules point at the shared install in $SRC (default TEAM_SHARED_INSTALL_WORKTREE),
 #   created with PowerShell New-Item -ItemType Junction, only when the source exists and the target is missing.
 # - Refuses when the worktree folder already exists (prints what is there). Never deletes anything.
-#   NEVER remove a worktree with `git worktree remove`: it follows the junctions and wipes the shared install.
+#   NEVER remove a worktree with `git worktree remove`: it follows the junctions and wipes the shared install. Slipway
+#   removes a finished one by itself.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/config.sh"; team_need TEAM_SHARED_INSTALL_WORKTREE
@@ -40,5 +41,5 @@ for pkg in "" server client admin tests landing; do
     && echo "junction ${pkg:-root} -> $s"
 done
 n=$(git -C "$REPO" worktree list | wc -l)
-[ "$n" -gt 25 ] && echo "WARNING: $n worktrees exist. Merged ones must be removed with ~/.claude/gate/clean-worktrees.sh --apply."
+[ "$n" -gt 25 ] && echo "WARNING: $n worktrees exist. The Cleanup page of Slipway says why each one stays."
 echo "READY: $WT on $branch (base $base)"

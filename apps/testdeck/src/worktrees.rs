@@ -263,7 +263,7 @@ pub struct Keeper<'a> {
 }
 
 /// Runs a program without a window and returns its exit code and output. It is ended after `time`.
-fn run(mut cmd: Command, time: Duration) -> Result<(i32, String), String> {
+pub(crate) fn run(mut cmd: Command, time: Duration) -> Result<(i32, String), String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
     #[cfg(windows)]
     {
@@ -297,7 +297,7 @@ fn run(mut cmd: Command, time: Duration) -> Result<(i32, String), String> {
     ))
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<(i32, String), String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<(i32, String), String> {
     let mut cmd = Command::new("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
         .args(args)

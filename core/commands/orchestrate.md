@@ -39,7 +39,7 @@ A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent
    - A red that `origin/staging` has too, in files you do not touch: tell the Master, do not repair it twice. Wait for that fix, merge staging again and land.
    - Merge staging again only when the guard says the head is stale. When the full check had passed and only clean staging merges came after it, no second full check (owner): merge, push, `No-review` again on path S, `check-receipt.sh --delta <PR> '<quick checks>'`, then `land.sh <PR> --close <issue>` without a check command.
    - A migration or `.env` path is refused by the script: run `check-receipt.sh` with the same commands on the final head, follow the project's migration rules, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=merge -f sha=<checked head>` and close the issues. Never merge a real `.env` file, a secret or production data.
-7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Save nothing else. Send the report, then `bash ~/.claude/gate/clean-worktrees.sh --apply <names>`.
+7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Save nothing else. Send the report. Leave the worktrees: Slipway removes them.
 
 ## The PR
 

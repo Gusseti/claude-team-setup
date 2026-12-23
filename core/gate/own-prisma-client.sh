@@ -24,7 +24,7 @@
 # Real-DB tests: run `bash ~/.claude/gate/jt.sh --rdb <tests>` from this worktree's tests/ as usual. Server code and
 # tests resolve @prisma/client from <worktree>/server/node_modules, now the own copy, and the real-DB harness builds
 # its template schema from this worktree's own migrations.
-# Clean up: clean-worktrees.ps1 unlinks the inner junctions (marker file) before it deletes the worktree; never delete
+# Clean up: Slipway unlinks the inner junctions (marker file) before it deletes the worktree; never delete
 # the folder by hand. Disk: about 100 MB per worktree.
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
