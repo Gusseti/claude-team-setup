@@ -848,7 +848,7 @@ impl AppState {
         let env = c.env(now);
         if let Some(config) = &c.config_path {
             let list = crate::priority::read(&config.with_file_name(crate::priority::FILE));
-            for q in c.sched.queue.iter_mut().filter(|q| !q.req.own_priority) {
+            for q in c.sched.queue.iter_mut() {
                 q.req.priority = crate::priority::of(&list, &q.req);
             }
         }
@@ -1923,7 +1923,7 @@ mod tests {
             requester: "test".into(),
             team: String::new(),
             priority: 0,
-            own_priority: false,
+            first: false,
             log_glob: None,
             shell_pid: None,
             win_pid,

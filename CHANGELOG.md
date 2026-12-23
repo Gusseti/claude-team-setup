@@ -6,6 +6,9 @@
 - **Testdeck is now Slipway, and has a command line, owner 2026-12-23** ("start the work on the slipway project!"). It becomes the one program agents use to test, check and land their work.
   - The window, tray, icon, messages and texts say Slipway. The exe, the data folder, the port, `TESTDECK_*` and the script names stay, because running scripts use them.
   - `slipway status` (Git Bash and PowerShell) says what runs, what waits and what holds it, and whether another team fits. The dispatch rule asks it instead of `curl` and a JSON field.
+- **Only Slipway decides priority, workers and the way into the queue, owner 2026-12-23.** A job can no longer bring its own priority number, take more workers than it was granted, or go around the queue with a variable.
+  - `TD_PRIORITY` and `TESTDECK_DISABLE` are gone. The order comes from `priorities.txt` and the window. The quick checks of a landing still go in front (`TD_FIRST`, set by `check-receipt.sh`).
+  - `jt.sh --maxWorkers=N` (also `-w N`) lowers the grant and never raises it. Inside a gate the gate still divides its own workers.
 - **Testdeck removes finished worktrees and temp leftovers, owner 2026-12-23** ("let testdeck deal with deleting workfolders"). `apps/testdeck/README.md`, "What it removes by itself", has the rules.
   - The Cleanup page lists every worktree with its size and why it stays; unsaved or unmerged work goes only by a button that asks once more.
   - The size limit for jest caches works while tests run: only the caches of running and waiting jobs stay.

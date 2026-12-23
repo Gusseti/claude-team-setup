@@ -12,8 +12,8 @@
 #                            pid, and (Slipway 1.0) the phase ("lane-wait", "run") and the DB lane; "" keeps a value
 #   td_release [exit code]   releases the ticket and stops the heartbeats
 #   td_status                prints the broker status as one line
-# Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
-# TD_PRIORITY (integer; without it Slipway reads its priorities.txt), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
+# Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TD_KIND, TD_COMMAND, TD_FIRST=1 (one of the quick
+# checks of a landing, set by check-receipt.sh), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
 # thread, else the Claude session). Slipway 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
 # worker count may change while it runs: testdeck-runner.js).
@@ -115,9 +115,8 @@ td_up() {
 }
 
 td_acquire() {
-  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb pr="" cmd req tm tip told="" paths
+  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb cmd req tm tip told="" paths
   local cwd=$PWD tmp="${TMPDIR:-/tmp}" sep=/
-  [ -n "${TESTDECK_DISABLE:-}" ] && return 1
   command -v curl >/dev/null 2>&1 || return 1
   [ -n "$kind" ] || kind=$(_td_kind)
   if command -v cygpath >/dev/null 2>&1; then
@@ -128,7 +127,6 @@ td_acquire() {
   fi
   # Windows pid with the builtin read: an external `cat` may be rewritten by a hook in agent shells.
   { read -r w < "/proc/$$/winpid"; } 2>/dev/null
-  if [[ ${TD_PRIORITY:-} =~ ^(-?)0*([0-9]{1,4})$ ]]; then pr=",\"priority\":${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; fi
   if [ -n "${TD_COMMAND:-}" ]; then cmd=$TD_COMMAND; else _td_cmdline cmd; fi
   req=$(_td_requester)
   _td_esc tm "${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"
@@ -140,7 +138,7 @@ td_acquire() {
     _td_esc lg "$tmp${sep}jt-$$-*${sep}jest.log"
     lg="\"$lg\""
   fi
-  body="{\"kind\":\"$kind\",\"cwd\":\"$cwd\",\"command\":\"$cmd\",\"requester\":\"$req\",\"team\":\"$tm\"$pr,\"shell_pid\":$$,\"win_pid\":${w:-null},\"log_glob\":$lg"
+  body="{\"kind\":\"$kind\",\"cwd\":\"$cwd\",\"command\":\"$cmd\",\"requester\":\"$req\",\"team\":\"$tm\",\"shell_pid\":$$,\"win_pid\":${w:-null},\"log_glob\":$lg"
   # RAM requeue (docs/PHASE2.md): TD_REQUEUE_OK=1 = this caller can rerun its command; TD_REQUEUE_OF = the ticket
   # this request replaces (it goes to the queue head).
   [ -n "${TD_REQUEUE_OK:-}" ] && body+=",\"requeue_ok\":true"
@@ -148,6 +146,7 @@ td_acquire() {
   # Slipway 1.0 job facts (T5): the window shows the label, a DB-lane job gets its lane warmed while it queues, and
   # the admission reserves cores for no more workers than the job will use.
   if [ -n "${TD_LABEL:-}" ]; then _td_esc lb "$TD_LABEL"; body+=",\"label\":\"$lb\""; fi
+  [ -n "${TD_FIRST:-}" ] && body+=",\"first\":true"
   [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
   [ -n "${TD_ELASTIC:-}" ] && body+=",\"elastic\":true"
   case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac

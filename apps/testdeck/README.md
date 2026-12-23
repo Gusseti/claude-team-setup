@@ -9,7 +9,7 @@ need no change. Without Slipway they use the file queue.
 
 ## The command `slipway`
 
-`slipway <command>` works in Git Bash and in PowerShell; `slipway` alone lists the commands. `install.sh` puts it in
+`slipway <command>` works in Git Bash and in PowerShell 7; `slipway` alone lists the commands. `install.sh` puts it in
 `~/.local/bin`; each command is a file `core/gate/slipway-<command>.sh` or `.mjs`. Exit codes: 0 good, 1 stopped or not
 good, 2 wrong use, 5 the app does not answer.
 
@@ -108,7 +108,8 @@ hunt = -1
 ```
 
 The name is a batch, a checkout, a folder in the path, or a thread id, as a whole word (`B109` does not fit `b1096-link`).
-A job that sets `TD_PRIORITY` keeps its own number.
+Nobody else sets a priority (owner 2026-12-23): Slipway ignores a number a job brings. Only the quick checks of a landing
+(`check-receipt.sh`) count as at least 9 by themselves. A worker count a caller names only lowers what Slipway grants.
 
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or

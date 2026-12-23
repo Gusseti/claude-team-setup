@@ -23,7 +23,11 @@ case "$out" in *"install: refused"*) post resume; echo "the scripts were not ins
 cp -p "$D/testdeck.exe" "$D/testdeck.exe.before-swap"; cp -p "$D/history.db" "$D/history.db.before-swap"
 powershell.exe -NoProfile -Command 'Stop-Process -Name testdeck -Force; Wait-Process -Name testdeck -Timeout 10 -ErrorAction SilentlyContinue' 2>&1 | head -3
 bash install.sh --testdeck --apply 2>&1 | tail -4 | cut -c1-200
-explorer.exe "$(cygpath -w "$D/testdeck.exe")"
+# Hidden, in the tray: a window that opens by itself takes the focus from whatever is on the screen. Explorer passes no
+# options on, a shortcut does.
+lnk="$(cygpath -w "$D/start-hidden.lnk")"
+LNK="$lnk" EXE="$(cygpath -w "$D/testdeck.exe")" powershell.exe -NoProfile -Command '$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); $l.TargetPath=$env:EXE; $l.Arguments="--hidden"; $l.Save()'
+explorer.exe "$lnk"
 n=0; until curl -s --max-time 2 $Q/health | grep -q testdeck; do sleep 0.5; n=$((n+1)); [ $n -gt 60 ] && { echo "the new one does not answer"; exit 1; }; done
 post resume; echo " $(date +%T) new Slipway answers"
 sleep 25; curl -s $Q/status | python -c "

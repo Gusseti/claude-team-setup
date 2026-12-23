@@ -1,11 +1,13 @@
 //! The priority file of the one who hands out the work: `priorities.txt` in Slipway's data folder, read at every
 //! admission. One line per rule, `<name> = <number>`; the first line that fits decides, a higher number goes first, and
-//! a job no line fits has 0. The name is that of a batch, a checkout or a folder, or a thread id. `TD_PRIORITY` of the
-//! client wins over the file.
+//! a job no line fits has 0. The name is that of a batch, a checkout or a folder, or a thread id. No client names a
+//! number (owner 2026-12-23): only the quick checks of a landing go in front by themselves.
 use crate::scheduler::Request;
 use std::path::Path;
 
 pub const FILE: &str = "priorities.txt";
+/// The quick checks of a landing (`Request::first`) have at least this: they take minutes, and a red one saves the rest.
+pub const FIRST: i32 = 9;
 
 /// The rules of the file, names in lower case. No file and a line that is no rule count as nothing.
 pub fn read(path: &Path) -> Vec<(String, i32)> {
@@ -23,6 +25,14 @@ pub fn read(path: &Path) -> Vec<(String, i32)> {
 
 /// The priority of a request by the first rule that fits.
 pub fn of(rules: &[(String, i32)], req: &Request) -> i32 {
+    let ruled = by_rule(rules, req);
+    if req.first {
+        return ruled.max(FIRST);
+    }
+    ruled
+}
+
+fn by_rule(rules: &[(String, i32)], req: &Request) -> i32 {
     if rules.is_empty() {
         return 0;
     }

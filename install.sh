@@ -82,7 +82,7 @@ guard() {
   # T7: the slot folders above are Slipway's mirrors of its grants (1.0: up to 12), which it may stop writing; its own
   # list of running jobs is what counts, so a broker that answers is asked as well.
   local st=""
-  if [ -z "${TESTDECK_DISABLE:-}" ] && command -v curl >/dev/null 2>&1; then
+  if command -v curl >/dev/null 2>&1; then
     st="$(curl -s --connect-timeout 1 --max-time 3 "http://127.0.0.1:${TESTDECK_PORT:-47123}/status" 2>/dev/null)"
   fi
   case "$st" in *'"running":[]'*) ;; *'"running":['*) held="$held testdeck(running jobs)" ;; esac

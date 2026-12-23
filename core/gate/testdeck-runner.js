@@ -15,7 +15,7 @@ const Emittery = (() => { const m = near('emittery'); return m.default || m; })(
 
 const ASK_MS = 1500;
 const ticket = Number(process.env.TD_TICKET) || 0;
-const port = Number(process.env.TESTDECK_PORT) || 47123;
+const port = Number(process.env.TESTDECK_PORT || 47123);
 
 // The worker count Slipway gives this run now; undefined when it does not answer.
 const askWorkers = (left, busy) => new Promise((resolve) => {

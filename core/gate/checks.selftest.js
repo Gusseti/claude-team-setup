@@ -9,7 +9,7 @@ import('./checks.mjs').then(({ parse, plan, plain, faults }) => {
     ],
     repair: { 'max-lines': 'split the file' },
   }));
-  const typed = ['cd tests && TD_PRIORITY=5 bash ~/.claude/gate/jt.sh meta/', 'cd client && bash ~/.claude/gate/heavy.sh npm run typecheck', 'cd tests && bash ~/.claude/gate/jt.sh meta/ other/', 'cd client && npm run typecheck && node x'];
+  const typed = ['cd tests && bash ~/.claude/gate/jt.sh meta/', 'cd client && bash ~/.claude/gate/heavy.sh npm run typecheck', 'cd tests && bash ~/.claude/gate/jt.sh meta/ other/', 'cd client && npm run typecheck && node x'];
   const names = (p) => p.need.map((c) => c.name);
   const client = plan(list, ['client/src/a.ts'], typed);
   assert.deepStrictEqual(names(client), ['guards', 'client types', 'browser']);

@@ -44,7 +44,7 @@ LANES_IDLE="$(dirname "${BASH_SOURCE[0]}")/lanes-idle.sh"
 # lane, and writes the ticket into the lane lock, so the DB lanes page can name the job. 0.1.x ignores both.
 TD_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
 td_phase() {
-  [ -n "${TD_TICKET:-}" ] && [ -z "${TESTDECK_DISABLE:-}" ] && [ -r "$TD_CLIENT" ] || return 0
+  [ -n "${TD_TICKET:-}" ] && [ -r "$TD_CLIENT" ] || return 0
   declare -F td_started >/dev/null || . "$TD_CLIENT"
   td_started "" "" "$1" "${2:-}"
 }

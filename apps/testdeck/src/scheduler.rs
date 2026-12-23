@@ -113,9 +113,9 @@ pub struct Request {
     #[serde(default)]
     pub team: String,
     pub priority: i32,
-    /// The client named the priority itself (`TD_PRIORITY`), so the priority file does not change it.
+    /// One of the quick checks a landing runs before everything else (`check-receipt.sh`).
     #[serde(default)]
-    pub own_priority: bool,
+    pub first: bool,
     pub log_glob: Option<String>,
     /// MSYS pid of the holding shell; written to the mirrored slot dir for the `kill -0` check of old scripts.
     pub shell_pid: Option<u32>,
@@ -1218,7 +1218,7 @@ mod tests {
             requester: "test".into(),
             team: String::new(),
             priority: 0,
-            own_priority: false,
+            first: false,
             log_glob: None,
             shell_pid: None,
             win_pid: None,

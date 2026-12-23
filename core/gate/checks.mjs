@@ -9,7 +9,7 @@
 //   { "checks": [ { "name", "cmd", "quick": true|false, "when": [<regex on a changed path>, ...], "covers": <regex> } ],
 //     "repair": { "<regex on the output>": "<what to run or do>" } }
 // "quick" checks take seconds to a minute and run before everything else. Without "when" a check always runs. "covers" names other
-// ways to type the same check; it must match the whole command, read without heavy.sh and TD_PRIORITY.
+// ways to type the same check; it must match the whole command, read without heavy.sh.
 // Self-check: node checks.selftest.js
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ export function parse(text) {
 }
 
 /** A command without what changes nothing about its result: the queue and its priority. */
-export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bTD_PRIORITY=\d+ /g, '').replace(/\bbash \S*heavy\.sh /g, '');
+export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bbash \S*heavy\.sh /g, '');
 
 export function plan(list, changed, typed) {
   const need = list.checks.filter((c) => changed.some((f) => c.when.some((r) => r.test(f))));
