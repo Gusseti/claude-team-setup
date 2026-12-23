@@ -7,10 +7,12 @@
 // A merge passes when:
 //   1. a PR comment is a review verdict APPROVE (or APPROVE WITH NITS) that names the current head, or
 //   2. the last verdict is an APPROVE of an older commit and the head adds nothing of its own on top of it: only
-//      merges of the base branch (the PR's own changed lines are the same at both commits), or
+//      merges of the base branch (merging the base into the older commit gives exactly the files of the head), or
 //   3. a waiver comment names the head: `No-review (head <sha>): <reason>` (Master docs PRs, dependabot), or
-//   4. the last waiver names an older commit, the head adds only merges of the base branch on top of it (as in 2), and no
-//      comment with REQUEST CHANGES came after it (the Master, 2026-12-23). `No-check` below follows the same rule.
+//   4. the last waiver names an older commit without a verdict REQUEST CHANGES, and the head adds only merges of the base branch
+//      on top of it (as in 2; the Master, 2026-12-23).
+//   A request for changes after a waiver ends it, in a comment or in a GitHub review, whatever commit it names. `No-check`
+//   below follows the same rule.
 // It is refused when a verdict REQUEST CHANGES names the head or the last reviewed commit, or when nothing covers the head.
 //
 // A verdict comment holds the word review or verdict, a verdict word, and the reviewed commit, written as one of:
@@ -46,7 +48,7 @@
 // changes also changed on origin/<base> after the PR's merge base, because its receipt never ran with that change. The
 // batch merges origin/<base> into its branch and runs a delta check (check-receipt.sh --delta). No commit cap: a busy
 // base moves dozens of commits an hour. It follows the check-receipt mode (TEAM_MERGE_GUARD_CHECK); a comparison that
-// cannot run (no fetch) passes and says so.
+// cannot run (no fetch) is refused: a landing beside this one may just have moved the base.
 //
 // Production and risky files (owner 2026-12-16; no mode, the two questions below are always asked):
 //   - a PR whose base is main, master, prod or production is a release: refused on a developer's computer, and on the
@@ -112,25 +114,32 @@ function parseWaiver(body, head, word = 'No-review') {
   return m && head.startsWith(m[1].toLowerCase()) ? m[2].trim() : null;
 }
 
+/** Does this text ask for changes? It needs no word "review" and no commit: to end a waiver is the safe answer. A check receipt lists test names, so it never asks. */
+const asksChanges = (text) => !/^(?:Delta c|C)heck: /.test(text) && (/\b(?:request[\s_]+changes|changes[\s_]+requested)\b/i.test(text) || /\bREQUEST(?:S|ED)\s+CHANGES\b/.test(text));
+
 /**
- * The last waiver comment when it names an older commit: { ok, reason }, or null without one. It holds while the head adds
- * nothing of its own on top of that commit (`sameChange` of judge()) and no comment asked for changes after it.
+ * The waiver of a PR that counts, the one of the head before one of an older commit: { ok, why, reason }, or null without one.
+ * It ends when a comment or a GitHub review asked for changes after it. One of an older commit holds while the head adds
+ * nothing of its own on top of that commit (`sameChange` of judge()).
  */
-function olderWaiver(comments, head, sameChange, word = 'No-review') {
-  let w = null;
-  for (const c of comments || []) {
-    const text = String(c.body || '');
-    if (/\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) && /review|verdict/i.test(text) && !/^Check: /.test(text)) {
-      if (w) w.ended = true;
-      continue;
-    }
-    const sha = first(new RegExp(`^${word}\\b[^\\n:]*?(${SHA})[^\\n:]*:\\s*\\S`, 'mi'), text);
-    if (sha) w = { sha: sha.toLowerCase(), why: parseWaiver(text, sha.toLowerCase(), word) };
+function waiverOf(pr, head, sameChange, word = 'No-review') {
+  const said = (pr.comments || []).map((c) => ({ at: String(c.createdAt || ''), text: String(c.body || '') })).map((c) => ({ ...c, asks: asksChanges(c.text) }));
+  const reviews = (pr.reviews || []).filter((r) => r.state !== 'DISMISSED' && (r.state === 'CHANGES_REQUESTED' || asksChanges(String(r.body || '')))).map((r) => ({ at: String(r.submittedAt || ''), asks: true }));
+  const list = [];
+  // By time; at the same second the request for changes comes last, so it counts.
+  for (const c of [...said, ...reviews].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.asks - b.asks))) {
+    if (c.asks) { for (const w of list) w.ended = 'a REQUEST CHANGES came after it'; continue; }
+    const sha = (first(new RegExp(`^${word}\\b[^\\n:]*?(${SHA})[^\\n:]*:\\s*\\S`, 'mi'), c.text) || '').toLowerCase();
+    if (sha) list.push({ sha, why: parseWaiver(c.text, sha, word), ended: '' });
   }
+  const w = list.filter((x) => !x.ended && head.startsWith(x.sha)).pop() || list.pop();
   if (!w) return null;
   const at = w.sha.slice(0, 9);
-  if (!w.ended && sameChange(w.sha, head)) return { ok: true, why: w.why, reason: `head ${head.slice(0, 9)} adds only merges of the base on top of ${at}, which has the comment ${word}: ${w.why}` };
-  return { ok: false, reason: `the ${word} of ${at} does not count for the head ${head.slice(0, 9)}: ${w.ended ? 'a REQUEST CHANGES came after it' : 'the head has changes of its own after it, or it is no commit of this PR'}. ` };
+  const short = head.slice(0, 9);
+  if (!w.ended && head.startsWith(w.sha)) return { ok: true, why: w.why, reason: `${word === 'No-check' ? 'check waiver' : 'waiver'} for head ${short}: ${w.why}` };
+  if (!w.ended && word === 'No-review' && said.map((c) => parseVerdict(c.text)).some((v) => v && v.verdict === 'changes' && (v.sha.startsWith(w.sha) || w.sha.startsWith(v.sha)))) w.ended = `a verdict REQUEST CHANGES names ${at} too`;
+  if (!w.ended && sameChange(w.sha, head)) return { ok: true, why: w.why, reason: `head ${short} adds only merges of the base on top of ${at}, which has the comment ${word}: ${w.why}` };
+  return { ok: false, reason: `the ${word} of ${at} does not count for the head ${short}: ${w.ended || 'the head has changes of its own after it, or it is no commit of this PR'}. ` };
 }
 
 /** The commit a check receipt comment covers ("Check: PASS (head <sha>)", posted by gate/check-receipt.sh), else null. */
@@ -146,26 +155,19 @@ function parseCheck(body) {
 function judgeCheck(pr, sameChange = () => false, nonText = () => null) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
-  const checked = [];
-  let waiver = null;
-  for (const c of pr.comments || []) {
-    waiver = parseWaiver(c.body, head, 'No-check') || waiver;
-    const sha = parseCheck(c.body);
-    if (sha) checked.push(sha);
-  }
+  const checked = (pr.comments || []).map((c) => parseCheck(c.body)).filter(Boolean);
   if (checked.some((sha) => head.startsWith(sha))) return { ok: true, reason: `head ${short} has a check receipt` };
   const last = checked.length ? checked[checked.length - 1] : null;
-  const older = waiver ? null : olderWaiver(pr.comments, head, sameChange, 'No-check');
-  if (older && older.ok) waiver = older.why;
-  if (waiver && /^text-only\b/i.test(waiver)) {
+  const waiver = waiverOf(pr, head, sameChange, 'No-check');
+  if (waiver && waiver.ok && /^text-only\b/i.test(waiver.why)) {
     const bad = last ? nonText(last, head) : null;
     if (bad && !bad.length) return { ok: true, reason: `text-only waiver for head ${short}: only .md files changed after the checked ${last.slice(0, 9)}` };
     const what = !last ? 'no full receipt covers an earlier commit of this PR' : bad ? `files other than .md changed after the checked ${last.slice(0, 9)}: ${bad.slice(0, 5).join(', ')}` : `git could not compare ${last.slice(0, 9)} with the head`;
     return { ok: false, reason: `the text-only waiver for head ${short} does not hold: ${what}. Run the full combined check on the head: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ...` };
   }
-  if (waiver) return { ok: true, reason: older ? older.reason : `check waiver for head ${short}: ${waiver}` };
+  if (waiver && waiver.ok) return { ok: true, reason: waiver.reason };
   if (last && sameChange(last, head)) return { ok: true, reason: `head ${short} adds only merges of the base on top of the checked ${last.slice(0, 9)}` };
-  const how = `${older ? older.reason : ''}`
+  const how = `${waiver ? waiver.reason : ''}`
     + `Run the full combined check (not --delta) on the head from its worktree: bash ~/.claude/gate/check-receipt.sh <PR> '<command>' ..., `
     + `or, for a PR that needs no check, post the comment "No-check (head ${short}): <reason>".`;
   return { ok: false, reason: `${last ? `no check receipt covers the head ${short}: it has changes of its own after the last checked commit ${last.slice(0, 9)}` : `no check receipt names a commit of this PR (head ${short})`}. ${how}` };
@@ -180,18 +182,18 @@ function judgeReviewers(pr, names, sameChange = () => false) {
   const short = head.slice(0, 9);
   const res = names.map((n) => [n, new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')]);
   const latest = new Map();
-  let waiver = null;
+  let ruling = null;
   for (const c of pr.comments || []) {
-    waiver = parseWaiver(c.body, head) || parseWaiver(c.body, head, 'Ruling') || waiver;
+    ruling = parseWaiver(c.body, head, 'Ruling') || ruling;
     const v = parseVerdict(c.body);
     if (!v) continue;
     const text = String(c.body).slice(0, 800);
     const who = res.map(([n, re]) => [n, text.search(re)]).filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1])[0];
     if (who) latest.set(who[0], { sha: v.sha, verdict: /\bREQUEST(?:S|ED)?\s+CHANGES\b/.test(text) ? 'changes' : v.verdict });
   }
-  if (waiver) return { ok: true, reason: `waiver or ruling for head ${short}: ${waiver}` };
-  const older = olderWaiver(pr.comments, head, sameChange);
-  if (older && older.ok) return older;
+  if (ruling) return { ok: true, reason: `ruling for head ${short}: ${ruling}` };
+  const waiver = waiverOf(pr, head, sameChange);
+  if (waiver && waiver.ok) return waiver;
   const how = `or, when the orchestrator ruled its open points below the blocking bar (orchestrate.md, "One fix round"), post the comment "Ruling (head ${short}): <reason>".`;
   for (const [n, v] of latest) {
     const at = v.sha.slice(0, 9);
@@ -233,22 +235,15 @@ async function checkSetup(cwd) {
 function judge(pr, sameChange = () => false) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
-  const verdicts = [];
-  let waiver = null;
-  for (const c of pr.comments || []) {
-    waiver = parseWaiver(c.body, head) || waiver;
-    const v = parseVerdict(c.body);
-    if (v) verdicts.push(v);
-  }
+  const verdicts = (pr.comments || []).map((c) => parseVerdict(c.body)).filter(Boolean);
   const onHead = verdicts.filter((v) => head.startsWith(v.sha));
   if (onHead.some((v) => v.verdict === 'changes')) return { ok: false, reason: `a review verdict REQUEST CHANGES names the head ${short}: fix it and get a delta review of the new head` };
   if (onHead.length) return { ok: true, reason: `head ${short} has an approving verdict` };
-  if (waiver) return { ok: true, reason: `waiver for head ${short}: ${waiver}` };
-  const older = olderWaiver(pr.comments, head, sameChange);
-  if (older && older.ok) return older;
+  const waiver = waiverOf(pr, head, sameChange);
+  if (waiver && waiver.ok) return waiver;
   const last = verdicts.length ? verdicts[verdicts.length - 1].sha : null;
   const lastShort = last ? last.slice(0, 9) : 'none';
-  const how = `${older ? older.reason : ''}Get a delta review of ${last ? `${lastShort}..${short}` : short} and post its verdict as a PR comment `
+  const how = `${waiver ? waiver.reason : ''}Get a delta review of ${last ? `${lastShort}..${short}` : short} and post its verdict as a PR comment `
     + `("Review: <model>, reviewed head ${short}. Verdict: APPROVE."), or, for a PR that needs no review, post the comment `
     + `"No-review (head ${short}): <reason>". Then merge again.`;
   if (!last) return { ok: false, reason: `no review verdict comment names a commit of this PR (head ${short}). ${how}` };
@@ -259,16 +254,17 @@ function judge(pr, sameChange = () => false) {
   return { ok: false, reason: `no review verdict covers the head ${short}: it has changes of its own after the last reviewed commit ${lastShort}. ${how}` };
 }
 
-/** True when `reviewed` is an ancestor of `head` and the PR's own changed lines against `baseRef` are the same at both. */
+/**
+ * True when `head` adds only clean merges of `baseRef` on top of `reviewed`: merging the base into the reviewed commit gives
+ * exactly the files of the head. Compared as trees, so nothing that changes how git shows a diff can hide a change.
+ */
 function sameOwnChange(cwd, baseRef, reviewed, head) {
-  const git = (args, input) => execFileSync('git', args, { cwd, encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
     git(['merge-base', '--is-ancestor', reviewed, head]);
-    // --verbatim: without it a change of spaces alone is no change.
-    const id = (sha) => git(['patch-id', '--verbatim'], git(['diff', '-U0', '--no-color', `${baseRef}...${sha}`])).split(/\s+/)[0] || 'empty';
-    return id(reviewed) === id(head);
+    return git(['merge-tree', '--write-tree', reviewed, git(['merge-base', baseRef, head])]) === git(['rev-parse', `${head}^{tree}`]);
   } catch {
-    return false;
+    return false; // also a conflict: somebody solved it by hand
   }
 }
 
@@ -393,7 +389,7 @@ function releaseRefusal(pr, setup, ok) {
 /** { ok, reason } for the stale-head question, from upstreamOverlap(). */
 function judgeStale(files, base, head) {
   const short = String(head || '').slice(0, 9);
-  if (files === null) return { ok: true, reason: `stale head not checked: git could not compare ${short} with origin/${base}` };
+  if (files === null) return { ok: false, reason: `stale head not checked: git could not fetch or compare ${short} with origin/${base}. Run the merge again from a checkout of the repository.` };
   if (!files.length) return { ok: true, reason: `no file of head ${short} changed on origin/${base} after its merge base` };
   // No check reads a .md file, so an overlap of only .md files asks for no re-check (owner 2026-11-30, learn B493).
   if (files.every((f) => /\.md$/i.test(f))) return { ok: true, reason: `only .md files of head ${short} changed on origin/${base} after its merge base (${files.slice(0, 5).join(', ')})` };
@@ -406,17 +402,26 @@ function readPr(number, repo, cwd) {
   if (number) args.push(String(number));
   if (repo) args.push('-R', repo);
   args.push('--json', 'number,url,state,headRefOid,baseRefName,comments,body,author,reviews');
-  return JSON.parse(execFileSync('gh', args, { cwd: cwd || process.cwd(), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
+  return JSON.parse(execFileSync('gh', args, { cwd: cwd || process.cwd(), encoding: 'utf8', timeout: 15000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
-/** Fetches the base branch and the PR head; false when it cannot. */
-function fetchPr(cwd, pr) {
-  try {
-    execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
+/**
+ * Fetches the base branch and the PR head, once per PR; false when it cannot. All worktrees share the ref of the base, and two
+ * fetches at the same moment fail with "cannot lock ref", so it tries again. The hook has 60 seconds and one that runs out of
+ * time stops nothing, so `each` try and the `whole` have a limit (milliseconds).
+ */
+function fetchPr(cwd, pr, each = 10000, whole = 25000) {
+  const end = Date.now() + whole;
+  for (let i = 0; pr.fetched === undefined; i += 1) {
+    try {
+      execFileSync('git', ['fetch', '-q', 'origin', `+refs/heads/${pr.baseRefName}:refs/remotes/origin/${pr.baseRefName}`, `+refs/pull/${pr.number}/head:refs/merge-guard/pr-${pr.number}`], { cwd, stdio: 'ignore', timeout: Math.max(1, Math.min(each, end - Date.now())) });
+      pr.fetched = true;
+    } catch {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200 + Math.random() * 500);
+      if (i >= 4 || Date.now() >= end) pr.fetched = false;
+    }
   }
+  return pr.fetched;
 }
 
 /** The `sameChange` of judge() and judgeCheck(), wired to a checkout of the PR's repository (fetches the base and the PR head first). */
@@ -455,7 +460,7 @@ async function checkIn(cwd, pr) {
   if (mode === 'off') out.push({ ok: true, mode, what: 'check', reason: 'check receipt not asked for (off)' });
   else add('check', mode, judgeCheck(pr, same, nonTextIn(cwd, pr)));
   if (names.length && rmode !== 'off') add('reviewers', rmode, judgeReviewers(pr, names, same));
-  // One fetch of the base and the PR head for the two questions below; without it each passes and says so.
+  // Without a fetch the question about added files passes and says so; the one about a stale head is then refused.
   const fetched = (mode !== 'off' || bmode !== 'off') && fetchPr(cwd, pr);
   if (bmode !== 'off') add('body', bmode, judgeBody(pr.body, fetched ? addedFiles(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null));
   if (mode !== 'off') add('stale', mode, judgeStale(fetched ? upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null, pr.baseRefName, pr.headRefOid));
@@ -577,4 +582,4 @@ async function judgeTarget(target, input, cwd, GUARDED) {
 }
 
 if (require.main === module) main();
-module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos, hook };
+module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, fetchPr, mergeTargets, ownerIn, guardedRepos, hook };

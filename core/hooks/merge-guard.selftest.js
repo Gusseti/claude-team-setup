@@ -1,13 +1,14 @@
 // Self-check for merge-guard.js: node merge-guard.selftest.js (no network; builds one throwaway git repository).
 const assert = require('assert');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
-const { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, mergeTargets, ownerIn, guardedRepos } = require('./merge-guard.js');
+const { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, fetchPr, mergeTargets, ownerIn, guardedRepos } = require('./merge-guard.js');
 
 const HEAD = '164e178098769fd3ab0d1937a441125422ae8594';
-const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body) => ({ body })) });
+const pr = (...bodies) => ({ headRefOid: HEAD, comments: bodies.map((body, i) => ({ body, createdAt: `2026-12-01T10:00:0${i}Z` })) });
 const v = (verdict, sha) => ({ verdict, sha });
 
 // Verdict comment shapes seen on real PRs (2026-11-23 and 24).
@@ -76,7 +77,27 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   assert.strictEqual(ask(pr(text, 'Review: Opus. Verdict: REQUEST CHANGES, the lock is missing.'), on(WAIVED)).ok, false, 'also one that names no commit');
   assert.strictEqual(ask(pr(text, NO, text), on(WAIVED)).ok, true, 'a new waiver after it counts again');
   assert.strictEqual(ask(pr(`${NO}\n${text}`), on(WAIVED)).ok, false, 'a request for changes that holds the line is no waiver');
+  // The words of a request for changes, and the ones that are none.
+  for (const no of ['REQUEST CHANGES: the lock is missing', 'CHANGES REQUESTED', 'REQUEST_CHANGES', 'Request changes', 'Verdict: changes requested.']) assert.strictEqual(ask(pr(text, no), on(WAIVED)).ok, false, no);
+  for (const other of ['The user requested changes to the colours, for another PR', 'Delta check: PASS (head 164e17809)\n- PASS: request changes flow.test.ts']) assert.strictEqual(ask(pr(text, other), on(WAIVED)).ok, true, other);
+  // A request for changes given as a GitHub review ends it too, by time; at the same second it counts as later.
+  const gh = (state, body, submittedAt) => ({ ...pr('an older comment', text), reviews: [{ author: { login: 'x' }, state, body, submittedAt, commit: { oid: HEAD } }] });
+  for (const [state, body] of [['CHANGES_REQUESTED', ''], ['COMMENTED', 'Verdict: REQUEST CHANGES']]) {
+    for (const [at, ok] of [['2026-12-01T10:00:00Z', true], ['2026-12-01T10:00:01Z', false], ['2026-12-01T10:00:02Z', false]]) assert.strictEqual(ask(gh(state, body, at), on(WAIVED)).ok, ok, `${state} at ${at}`);
+  }
+  for (const [state, body] of [['APPROVED', ''], ['COMMENTED', 'a question'], ['DISMISSED', 'Verdict: REQUEST CHANGES']]) assert.strictEqual(ask(gh(state, body, '2026-12-01T10:00:02Z'), on(WAIVED)).ok, true, state);
+  // The rule is the same for a waiver of the head itself.
+  const onHead = text.replace(WAIVED, '164e17809');
+  assert.strictEqual(ask(pr(NO, onHead)).ok, true);
+  assert.strictEqual(ask(pr(onHead, NO)).ok, false, 'a request for changes on an older commit after it');
+  assert.match(ask(pr(onHead, 'Verdict: REQUEST CHANGES')).reason, new RegExp(`${word} of 164e17809 does not count .*REQUEST CHANGES came after it`));
+  assert.strictEqual(ask(pr(onHead, NO, onHead)).ok, true);
+  assert.strictEqual(ask(pr(onHead, text), () => false).ok, true, 'the waiver of the head counts before a later one of an older commit');
 }
+// A waiver never replaces a review of the same commit that asked for changes: refused on that commit, so also after a merge of the base.
+const NO_SAME = `Review: Opus, reviewed head ${WAIVED}. Verdict: REQUEST CHANGES.`;
+assert.match(judge(pr(NO_SAME, NO_REVIEW), on(WAIVED)).reason, /does not count .*REQUEST CHANGES names 52c5f1470 too/);
+assert.strictEqual(judge(pr(NO_SAME.replace(WAIVED, '164e17809'), NO_REVIEW.replace(WAIVED, '164e17809'))).ok, false);
 assert.strictEqual(judge(pr(NO_CHECK), () => true).ok, false, 'one waiver does not stand for the other');
 assert.strictEqual(judgeCheck(pr(NO_REVIEW), () => true).ok, false);
 assert.strictEqual(judgeCheck(pr(receipt('1111111'), `No-check (head ${WAIVED}): text-only`), on(WAIVED), () => ['src/a.ts']).ok, false, 'an older text-only waiver is asked the same question');
@@ -134,7 +155,7 @@ assert.strictEqual(judgeReviewers(pr('Review: Opussum, reviewed head 52c5f1470. 
 assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 164e17809): round 2, the open point is below the blocking bar; Opus approved the head'), WHO).ok, true);
 assert.strictEqual(judgeReviewers(pr(terraNo, opusOk, 'Ruling (head 52c5f1470): round 2'), WHO).ok, false, 'a ruling for another commit');
 assert.strictEqual(judgeReviewers(pr(terraNo, 'No-review (head 164e17809): docs only'), WHO).ok, true);
-assert.strictEqual(judgeReviewers(pr(terraNo, NO_REVIEW), WHO, on(WAIVED)).ok, true, 'the waiver of an older commit counts here too');
+assert.strictEqual(judgeReviewers(pr(terraNo.replace(WAIVED, '1111111'), NO_REVIEW), WHO, on(WAIVED)).ok, true, 'the waiver of an older commit counts here too');
 assert.strictEqual(judgeReviewers(pr(NO_REVIEW, terraNo), WHO, on(WAIVED)).ok, false);
 assert.strictEqual(judgeReviewers(pr(terraNo, 'Ruling (head 52c5f1470): round 2'), WHO, on(WAIVED)).ok, false, 'a ruling names the head');
 assert.strictEqual(judge(pr('Ruling (head 164e17809): round 2')).ok, false, 'a ruling does not replace the approving verdict of the first question');
@@ -267,6 +288,26 @@ try {
   assert.strictEqual(sameOwnChange(repo, 'base', reviewed, late), false, 'a commit after the verdict is seen');
   assert.strictEqual(sameOwnChange(repo, 'base', late, reviewed), false, 'the reviewed commit must be an ancestor of the head');
   assert.strictEqual(sameOwnChange(repo, 'base', 'deadbeef00', late), false, 'an unknown commit is not a pass');
+  // Changes that a diff read as text does not show, and merges as land.sh makes them (merge-tree, then commit-tree).
+  git('checkout', '-q', '-b', 'base-c', 'base');
+  const lines = (at) => Array.from({ length: 40 }, (_, i) => (i === at ? '  check();\n' : '') + (i % 20 ? `  line${i}\n` : 'function f() {\n')).join('');
+  write('code.js', lines(-1)); write('old.txt', lines(-1)); fs.writeFileSync(path.join(repo, 'latin.txt'), Buffer.from([0x61, 0x0a]));
+  git('add', '-A'); git('commit', '-q', '-m', 'base c');
+  git('checkout', '-q', '-b', 'pr-c');
+  write('code.js', lines(5)); fs.writeFileSync(path.join(repo, 'latin.txt'), Buffer.from([0x61, 0xe6, 0x0a])); git('mv', 'old.txt', 'new.txt');
+  git('add', '-A'); git('commit', '-q', '-m', 'pr c');
+  const c1 = git('rev-parse', 'HEAD');
+  write('code.js', lines(25)); git('add', '-A'); git('commit', '-q', '-m', 'the added line in another function');
+  assert.strictEqual(sameOwnChange(repo, 'base-c', c1, git('rev-parse', 'HEAD')), false, 'an added line that moved');
+  write('code.js', lines(5)); fs.writeFileSync(path.join(repo, 'latin.txt'), Buffer.from([0x61, 0xf8, 0x0a])); git('add', '-A'); git('commit', '-q', '-m', 'one byte');
+  assert.strictEqual(sameOwnChange(repo, 'base-c', c1, git('rev-parse', 'HEAD')), false, 'one byte of a file that is not UTF-8');
+  let top3 = c1;
+  for (const n of [1, 2, 3]) {
+    git('checkout', '-q', 'base-c'); write('old.txt', `${lines(-1)}end ${n}\n`); git('add', '-A'); git('commit', '-q', '-m', `base c${n}`);
+    top3 = git('commit-tree', git('merge-tree', '--write-tree', top3, 'base-c'), '-p', top3, '-p', 'base-c', '-m', 'm');
+    assert.strictEqual(sameOwnChange(repo, 'base-c', c1, top3), true, `${n} clean merge(s), with a base change in a file the PR renamed`);
+  }
+  git('checkout', '-q', 'pr');
   // Stale head (learn B505): base 2 changed only b.txt, which the PR does not touch; base 3 changes a.txt, which it does.
   assert.deepStrictEqual(upstreamOverlap(repo, 'base', reviewed), [], 'a base change in a file the PR does not touch is no overlap');
   git('checkout', '-q', 'base');
@@ -279,7 +320,8 @@ try {
   git('merge', '-q', '--no-edit', '-X', 'ours', 'base');
   assert.deepStrictEqual(upstreamOverlap(repo, 'base', git('rev-parse', 'HEAD')), [], 'after a merge of the base the overlap is gone');
   assert.strictEqual(judgeStale([], 'staging', late).ok, true);
-  assert.strictEqual(judgeStale(null, 'staging', late).ok, true, 'a comparison that cannot run never blocks');
+  assert.match(judgeStale(null, 'staging', late).reason, /stale head not checked/);
+  assert.strictEqual(judgeStale(null, 'staging', late).ok, false, 'a comparison that cannot run is no pass');
   assert.strictEqual(upstreamOverlap(repo, 'base', 'deadbeef00'), null, 'an unknown head gives null');
   assert.strictEqual(judgeStale(['notes.md', 'changes/x.md'], 'staging', late).ok, true, 'an overlap of only .md files asks for no re-check');
   assert.strictEqual(judgeStale(['notes.md', 'a.txt'], 'staging', late).ok, false);
@@ -391,6 +433,27 @@ try {
     assert.match(ask(2, risky, 'boss', 'developer').reason, /own computer/);
     assert.strictEqual(ask(1, free, 'boss', 'developer').ok, true);
     assert.strictEqual(ask(99, risky, 'kim', 'developer', ok(risky)).ok, false, 'a fetch that fails is no pass');
+    // Another fetch holds the lock of the shared ref for a second: tried again. One fetch per PR: the second question needs no remote.
+    git('push', '-q', 'origin', `${risky}:refs/heads/staging`); git('update-ref', 'refs/remotes/origin/staging', free);
+    const lock = path.join(repo, '.git/refs/remotes/origin/staging.lock');
+    fs.writeFileSync(lock, '');
+    spawn(process.execPath, ['-e', 'setTimeout(() => require("fs").unlinkSync(process.argv[1]), 1000)', lock], { stdio: 'ignore' });
+    const locked = { number: 2, baseRefName: 'staging' };
+    assert.strictEqual(fetchPr(repo, locked), true, 'a locked ref is tried again');
+    assert.strictEqual(git('rev-parse', 'origin/staging'), risky);
+    git('remote', 'set-url', 'origin', path.join(w, 'gone'));
+    assert.strictEqual(fetchPr(repo, locked), true, 'one fetch per PR');
+    assert.strictEqual(fetchPr(repo, { number: 2, baseRefName: 'staging' }), false);
+    // A server that takes the connection and never answers: every try ends, and all together too. In a process of its own, so a hang is a red.
+    const deaf = net.createServer(() => {});
+    await new Promise((done) => { deaf.listen(0, '127.0.0.1', done); });
+    git('remote', 'set-url', 'origin', `git://127.0.0.1:${deaf.address().port}/x`);
+    const t0 = Date.now();
+    const said = execFileSync(process.execPath, ['-e', 'process.stdout.write(String(require(process.argv[1]).fetchPr(process.argv[2], { number: 2, baseRefName: "staging" }, 300, 1000)))', path.join(__dirname, 'merge-guard.js'), repo], { encoding: 'utf8', timeout: 20000 });
+    deaf.close();
+    assert.strictEqual(said, 'false', 'out of time is no pass');
+    assert.ok(Date.now() - t0 < 15000);
+    assert.ok(/each = 10000, whole = 25000/.test(fetchPr.toString()), 'far below the 60 seconds of the hook');
   } finally {
     fs.rmSync(w, { recursive: true, force: true });
   }
