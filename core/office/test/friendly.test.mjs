@@ -6,6 +6,8 @@ test('commandKind: the real work of a command line wins', () => {
   const cases = {
     'cd "/x y" && S=/tmp/a; bash ~/x/jt.sh tests/cart.test.ts | tail -5': 'test',
     'npm test': 'test',
+    'slipway test tests/cart.test.ts': 'test',
+    'bash ~/.claude/gate/slipway.sh check 5': 'test',
     'npx jest --watch': 'test',
     'grep -rn "npx jest" docs | head': 'search', // only mentions a test
     'sed -n 1,40p jest.config.js': 'read',

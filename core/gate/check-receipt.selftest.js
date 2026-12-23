@@ -53,6 +53,15 @@ try {
   r = check(lists, '--fresh', '--delta', '5', `cd tests && bash ${fwd('gate/jt.sh')} two.test.ts`);
   assert.deepStrictEqual(r.ran, ['plain: two.test.ts'], 'a delta check runs what is typed');
 
+  // A typed `slipway test` counts as the jt.sh run it starts: not put inside heavy.sh, and red without totals.
+  write('bin/slipway', '#!/usr/bin/env bash\nshift; exec bash "$(dirname "$0")/../gate/jt.sh" "$@"\n'); fs.chmodSync(fwd('bin/slipway'), 0o755);
+  write('gate/heavy.sh', '#!/usr/bin/env bash\necho "heavy: $*" >> "$LOG"\nexec "$@"\n');
+  r = check(lists, '--fresh', '--delta', '5', 'slipway test tests/two.test.ts');
+  assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: tests/two.test.ts']], r.out);
+  write('bin/slipway', '#!/usr/bin/env bash\necho nothing ran\n');
+  r = check(lists, '--fresh', '--delta', '5', 'slipway test tests/two.test.ts');
+  assert.strictEqual(r.rc, 1, r.out); assert.match(r.out, /no jest totals/);
+
   for (const [why, more, args, say] of [
     ['a list that breaks', { F_LIST_FAILS: '1' }, ['5'], /the list broke[\s\S]*could not list the related tests/],
     ['the removed option', lists, ['--with-related', '5'], /--with-related is gone: a full check runs the related tests by itself/],

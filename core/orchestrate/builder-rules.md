@@ -7,7 +7,7 @@ Read this before your first edit. The project's rules for your kind of work are 
 1. Find the callers, the tests and the code that already does the job. Before you rename, move, delete or change the meaning of something shared, grep its name in the whole repository, tests and docs too, and handle every hit.
 2. Write the failing test first and see it fail for the right reason: the wrong behaviour, not an import error. A run that proves a failure sets `TESTDECK_NO_CACHE=1`.
 3. Make the smallest change that turns it green. Match the code around you. Edit only the files in your brief.
-4. Run the test files you wrote or changed, once, and the linter on the files you touched. Nothing wider: no full suite, no type check, no build. The lead does that.
+4. Run `slipway test`, once, and the linter on the files you touched. Nothing wider: no full suite, no type check, no build. The lead does that.
 5. Go through "Before you commit", commit, push, report.
 
 ## Expected results

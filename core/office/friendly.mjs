@@ -111,7 +111,7 @@ export function topicOf(text) {
 const READERS = /^(?:grep|egrep|rg|cat|sed|head|tail|less|ls|find|awk|wc|cut|sort|diff|jq|echo|printf)$/;
 const KINDS = [ // the first hit in the whole command wins
   ['finish', /\b(?:land\.sh|gh pr merge)\b/],
-  ['test', /\b(?:jt\.sh|rdb-lock(?:\.sh)?|check-receipt(?:\.\w+)?|(?:npm|pnpm|yarn)(?: run)? test|npx (?:jest|vitest|playwright)|jest|vitest|pytest|go test|cargo test|node --test|selftest\.sh)(?![\w-])/],
+  ['test', /\b(?:jt\.sh|rdb-lock(?:\.sh)?|check-receipt(?:\.\w+)?|slipway(?:\.sh)? (?:test|check)|(?:npm|pnpm|yarn)(?: run)? test|npx (?:jest|vitest|playwright)|jest|vitest|pytest|go test|cargo test|node --test|selftest\.sh)(?![\w-])/],
   ['check', /\b(?:tsc|typecheck|eslint|lint|prettier|check-[\w-]+\.sh)\b/],
   ['build', /\b(?:heavy\.sh|next build|run build|docker build|cargo build|make)\b/],
   ['finish', /\bgit merge\b/],
