@@ -78,8 +78,8 @@ what would go, without removing anything: `cargo run --release --example removal
 Every 5 minutes (`staging.rs`) Slipway asks which commit is deployed on staging and whether the start page opens. It only
 reads. It says something only when it is wrong: an address gives no good answer twice in a row, or the same old commit is
 deployed for 45 minutes while the integration branch has a newer one. Then comes one message of Windows, `slipway status`
-shows the reason, and one message says when it is good again. When the branch cannot be read from GitHub either, the network
-of the PC is the fault and nothing is said.
+shows the reason, and one message says when it is good again. When GitHub does not answer either, the
+network of the PC is the fault: no message, only a line in `slipway status`.
 The addresses are `TEAM_VERSION_URL` and `TEAM_STAGING_PAGE` in `team-setup.env`; without the first the watch is off. An
 address whose host does not say staging, or says prod, is never asked.
 

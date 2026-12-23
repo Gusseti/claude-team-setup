@@ -2,10 +2,10 @@
 //! only on staging, and says something only when it is wrong: one toast then, one when it is good again, and a line in
 //! `slipway status` in between. The addresses come from team-setup.env; without `TEAM_VERSION_URL` it is off.
 //! `slipway land` waits for the deploy of its own merge itself.
-use crate::lanes::setup_value;
+use crate::lanes::{setup_value, windows_path};
 use crate::state::AppState;
-use crate::worktrees::{git, run, Repo};
-use std::path::Path;
+use crate::worktrees::{git, run};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -20,7 +20,8 @@ const OLD_ROUNDS: u32 = 9;
 struct Site {
     version: String,
     page: Option<String>,
-    repo: Repo,
+    repo: PathBuf,
+    branch: String,
 }
 
 impl Site {
@@ -38,11 +39,12 @@ impl Site {
                 ));
             }
         }
-        let repo = Repo::read(text)?;
+        let repo = get("TEAM_REPO").ok_or("it is not watched: TEAM_REPO is not set")?;
         Ok(Some(Self {
             version,
             page,
-            repo,
+            repo: windows_path(&repo),
+            branch: get("TEAM_INTEGRATION_BRANCH").unwrap_or_else(|| "staging".into()),
         }))
     }
 }
@@ -53,13 +55,15 @@ fn is_staging(url: &str) -> bool {
     let host = url
         .strip_prefix("https://")
         .and_then(|rest| rest.split(['/', '?', '#', '\\']).next());
-    host.is_some_and(|h| h.contains("staging") && !h.contains("prod") && !h.contains('@'))
+    host.is_some_and(|h| {
+        h.contains("staging") && !h.contains("prod") && !h.contains(['@', '{', '['])
+    })
 }
 
 /// The answer of an address, or why there is none. A redirect is an answer and is not followed.
 fn ask(url: &str) -> Result<String, String> {
     let mut curl = Command::new("curl");
-    curl.args(["-q", "-fsS", "--proto", "=https", "--max-time"])
+    curl.args(["-q", "-g", "-fsS", "--proto", "=https", "--max-time"])
         .arg(ANSWER_TIME.as_secs().to_string())
         .args(["--url", url]);
     match run(curl, ANSWER_TIME + Duration::from_secs(5))? {
@@ -83,7 +87,11 @@ fn deployed(answer: &str) -> Result<String, String> {
 /// The newest commit of the branch on the server, without changing the checkout.
 fn newest(repo: &Path, branch: &str) -> Result<String, String> {
     let name = format!("refs/heads/{branch}");
-    match git(repo, &["ls-remote", "origin", &name])? {
+    // A sign-in window every 5 minutes, or a hanging connection that outlives git, is worse than no answer.
+    let quiet = ["-c", "credential.interactive=never"];
+    let slow = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"];
+    let ask = ["ls-remote", "origin", &name];
+    match git(repo, &[&quiet[..], &slow[..], &ask[..]].concat())? {
         (0, out) => out
             .split_whitespace()
             .next()
@@ -93,74 +101,117 @@ fn newest(repo: &Path, branch: &str) -> Result<String, String> {
     }
 }
 
-/// What the rounds before said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Version,
+    Page,
+    OldCommit,
+    /// The watch itself cannot see: only `slipway status` says it.
+    Watch,
+}
+
+/// What the rounds before said, and what is wrong now.
 #[derive(Default)]
 struct Watch {
     version_bad: u32,
     page_bad: u32,
+    branch_bad: u32,
     /// The deployed commit that is not the newest one, and for how many rounds.
     old: Option<(String, u32)>,
+    wrong: Vec<(Kind, String)>,
+}
+
+/// One more bad round, or none.
+fn count(before: &mut u32, bad: bool) -> bool {
+    *before = if bad { *before + 1 } else { 0 };
+    *before >= BAD_ROUNDS
 }
 
 impl Watch {
-    /// One round: the newest commit of the branch, the deployed one and the start page. What is wrong, if anything.
+    /// One round: the newest commit of the branch, the deployed one and the start page (None: not watched).
     fn round(
         &mut self,
-        newest: &str,
+        newest: Result<String, String>,
         version: Result<String, String>,
-        page: Result<(), String>,
-    ) -> Option<String> {
-        let mut wrong = Vec::new();
-        self.page_bad = if page.is_ok() { 0 } else { self.page_bad + 1 };
-        self.version_bad = if version.is_ok() {
-            0
-        } else {
-            self.version_bad + 1
-        };
-        match version {
-            Err(why) if self.version_bad >= BAD_ROUNDS => {
-                wrong.push(format!("the version address {why}"))
+        page: Option<Result<(), String>>,
+    ) {
+        let blind = count(&mut self.branch_bad, newest.is_err());
+        if newest.is_err() && version.is_err() && !matches!(page, Some(Ok(()))) {
+            // Nothing answers, GitHub neither: the network of this PC. What was wrong before stays, and the count of
+            // bad answers starts again, so the first round after a sleep starts no alarm.
+            (self.version_bad, self.page_bad) = (0, 0);
+            self.wrong.retain(|(kind, _)| *kind != Kind::Watch);
+            if blind {
+                let why = "it cannot be looked at: neither it nor GitHub answers this PC";
+                self.wrong.push((Kind::Watch, why.into()));
             }
-            Err(_) => {}
-            Ok(commit) if newest.starts_with(&commit) => self.old = None,
-            Ok(commit) => {
-                let rounds = match &self.old {
-                    Some((before, n)) if *before == commit => n + 1,
-                    _ => 0,
-                };
+            return;
+        }
+        let mut wrong = Vec::new();
+        if count(&mut self.version_bad, version.is_err()) {
+            let why = version.as_ref().err().map(String::as_str);
+            let why = format!("the version address {}", why.unwrap_or_default());
+            wrong.push((Kind::Version, why));
+        }
+        if let (Ok(commit), Ok(newest)) = (version, &newest) {
+            let rounds = match &self.old {
+                Some((before, n)) if *before == commit => n + 1,
+                _ => 0,
+            };
+            if newest.starts_with(&commit) {
+                self.old = None;
+            } else {
                 if rounds >= OLD_ROUNDS {
-                    wrong.push(format!(
-                        "{commit} has been deployed for {} minutes while the branch is at {}",
-                        u64::from(rounds) * EVERY.as_secs() / 60,
-                        newest.get(..8).unwrap_or(newest)
-                    ));
+                    let minutes = u64::from(rounds) * EVERY.as_secs() / 60;
+                    let newest = newest.get(..8).unwrap_or(newest);
+                    let why = format!("{commit} has been deployed for {minutes} minutes while the branch is at {newest}");
+                    wrong.push((Kind::OldCommit, why));
                 }
                 self.old = Some((commit, rounds));
             }
+        } else {
+            // An old commit stays old until an answer says otherwise.
+            let before = self.wrong.iter().find(|(k, _)| *k == Kind::OldCommit);
+            wrong.extend(before.cloned());
         }
-        if let (Err(why), true) = (page, self.page_bad >= BAD_ROUNDS) {
-            wrong.push(format!("the start page {why}"));
+        let page = page.unwrap_or(Ok(()));
+        if count(&mut self.page_bad, page.is_err()) {
+            wrong.extend(
+                page.err()
+                    .map(|e| (Kind::Page, format!("the start page {e}"))),
+            );
         }
-        (!wrong.is_empty()).then(|| wrong.join("; "))
+        if let (true, Err(why)) = (blind, newest) {
+            let why = format!("its newest commit is not known: {why}");
+            wrong.push((Kind::Watch, why));
+        }
+        self.wrong = wrong;
     }
-}
 
-/// Asks once. Err: this PC cannot say (no network), so the answer of the last round stays.
-fn look(site: &Site, watch: &mut Watch) -> Result<Option<String>, String> {
-    // First what is not staging: when that does not answer, the network of this PC is what is wrong.
-    let newest = newest(&site.repo.main, &site.repo.base)?;
-    let version = ask(&site.version).and_then(|a| deployed(&a));
-    let page = site.page.as_deref().map_or(Ok(()), |p| ask(p).map(|_| ()));
-    Ok(watch.round(&newest, version, page))
-}
+    fn text(&self) -> Option<String> {
+        let all: Vec<&str> = self.wrong.iter().map(|(_, why)| why.as_str()).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
 
-/// Keeps the new answer. The toast to show, only when it turned from good to wrong or back.
-fn note(s: &AppState, wrong: Option<String>) -> Option<(&'static str, String)> {
-    let before = std::mem::replace(&mut s.lock().staging, wrong.clone());
-    match (before, wrong) {
-        (None, Some(why)) => Some(("Staging needs a look", why)),
-        (Some(_), None) => Some(("Staging is good again", String::new())),
-        _ => None,
+    /// The toast after a round: something is wrong that was not wrong before, or all is good again.
+    fn news(&self, before: &[(Kind, String)]) -> Option<(&'static str, String)> {
+        let loud = |all: &[(Kind, String)]| -> Vec<Kind> {
+            let kinds = all.iter().map(|(k, _)| *k);
+            kinds.filter(|k| *k != Kind::Watch).collect()
+        };
+        let (before, now) = (loud(before), loud(&self.wrong));
+        if now.iter().any(|k| !before.contains(k)) {
+            return Some(("Staging needs a look", self.text().unwrap_or_default()));
+        }
+        (now.is_empty() && !before.is_empty()).then(|| ("Staging is good again", String::new()))
+    }
+
+    /// Asks once.
+    fn look(&mut self, site: &Site) {
+        let newest = newest(&site.repo, &site.branch);
+        let version = ask(&site.version).and_then(|a| deployed(&a));
+        let page = site.page.as_deref().map(|p| ask(p).map(|_| ()));
+        self.round(newest, version, page);
     }
 }
 
@@ -168,21 +219,22 @@ fn note(s: &AppState, wrong: Option<String>) -> Option<(&'static str, String)> {
 pub fn watch(s: &AppState) {
     let mut watch = Watch::default();
     loop {
+        let before = watch.wrong.clone();
         let text = s.lanes.config_file().map(std::fs::read_to_string);
-        let wrong = match text.map(|t| Site::read(&t.unwrap_or_default())) {
-            None | Some(Ok(None)) => Ok(None),
-            Some(Err(why)) => Ok(Some(why)),
-            Some(Ok(Some(site))) => look(&site, &mut watch),
-        };
-        match wrong {
-            Ok(wrong) => {
-                if let Some((title, body)) = note(s, wrong) {
-                    eprintln!("slipway: {title}: {body}");
+        match text.map(|t| Site::read(&t.unwrap_or_default())) {
+            None | Some(Ok(None)) => watch = Watch::default(),
+            Some(Err(why)) => {
+                watch = Watch::default();
+                watch.wrong.push((Kind::Watch, why));
+            }
+            Some(Ok(Some(site))) => {
+                watch.look(&site);
+                if let Some((title, body)) = watch.news(&before) {
                     crate::notify::toast(title, &body);
                 }
             }
-            Err(e) => eprintln!("slipway: staging was not looked at: {e}"),
         }
+        s.lock().staging = watch.text();
         std::thread::sleep(EVERY);
     }
 }
@@ -190,7 +242,6 @@ pub fn watch(s: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{AppState, Deps};
 
     const NEW: &str = "99bdfddbb4c01122334455667788990011223344";
 
@@ -216,6 +267,7 @@ mod tests {
             "https://staging.prod.example.com/",
             "https://staging@host/",
             "http://staging.example.com/",
+            "https://{api.example.com,x.staging}/",
             "--config staging",
             "",
         ] {
@@ -225,12 +277,11 @@ mod tests {
 
     #[test]
     fn it_is_off_without_an_address_and_says_so_when_one_is_not_staging() {
-        let base =
-            "TEAM_REPO=\"C:/r\"\nTEAM_SHARED_INSTALL_WORKTREE=\"w\"\nTEAM_INTEGRATION_BRANCH=\"next\"\n";
+        let base = "TEAM_REPO=\"C:/r\"\nTEAM_INTEGRATION_BRANCH=\"next\"\n";
         assert!(Site::read(base).unwrap().is_none());
         let on = format!("{base}TEAM_VERSION_URL=\"https://staging.example.com/version\"\n");
         let site = Site::read(&on).unwrap().unwrap();
-        assert_eq!((site.repo.base.as_str(), site.page), ("next", None));
+        assert_eq!((site.branch.as_str(), site.page), ("next", None));
         let page = format!("{on}TEAM_STAGING_PAGE=\"https://app.example.com/\"\n");
         let why = Site::read(&page).err().unwrap();
         assert!(why.contains("https://app.example.com/"), "{why}");
@@ -251,57 +302,119 @@ mod tests {
         }
     }
 
-    #[test]
-    fn one_bad_answer_is_nothing_and_the_second_in_a_row_is_wrong() {
-        let mut w = Watch::default();
-        assert_eq!(w.round(NEW, bad(), bad()), None);
-        assert_eq!(w.round(NEW, ok("99bdfddb"), Ok(())), None);
-        assert_eq!(
-            w.round(NEW, bad(), Ok(())),
-            None,
-            "counted from the start again"
-        );
-        let why = w.round(NEW, bad(), bad()).unwrap();
-        assert_eq!(why, "the version address does not answer (curl 28)");
-        let why = w.round(NEW, ok("99bdfddb"), bad()).unwrap();
-        assert_eq!(why, "the start page does not answer (curl 28)");
-        assert_eq!(w.round(NEW, ok("99bdfddb"), Ok(())), None);
+    /// A round, then what `slipway status` says and the title of the toast.
+    fn round(
+        w: &mut Watch,
+        newest: Result<String, String>,
+        version: Result<String, String>,
+        page: Result<(), String>,
+    ) -> (String, &'static str) {
+        let before = w.wrong.clone();
+        w.round(newest, version, Some(page));
+        let news = w.news(&before).map_or("", |(title, _)| title);
+        (w.text().unwrap_or_default(), news)
+    }
+    const LOOK: &str = "Staging needs a look";
+    const GOOD: &str = "Staging is good again";
+    const GONE: &str = "the version address does not answer (curl 28)";
+    const PAGE: &str = "the start page does not answer (curl 28)";
+    const OLD: &str = "aaaaaaaa has been deployed for 45 minutes while the branch is at 99bdfddb";
+
+    fn quiet() -> (String, &'static str) {
+        (String::new(), "")
     }
 
-    #[test]
-    fn an_old_commit_is_wrong_after_45_minutes_unless_a_deploy_came() {
+    /// A watch that told about an old commit.
+    fn old() -> Watch {
         let mut w = Watch::default();
         for _ in 0..OLD_ROUNDS {
-            assert_eq!(w.round(NEW, ok("aaaaaaaa"), Ok(())), None);
+            assert_eq!(round(&mut w, ok(NEW), ok("aaaaaaaa"), Ok(())), quiet());
         }
-        let mut other = Watch {
-            old: w.old.clone(),
-            ..Watch::default()
-        };
-        let why = w.round(NEW, ok("aaaaaaaa"), Ok(())).unwrap();
         assert_eq!(
-            why,
-            "aaaaaaaa has been deployed for 45 minutes while the branch is at 99bdfddb"
+            round(&mut w, ok(NEW), ok("aaaaaaaa"), Ok(())),
+            (OLD.into(), LOOK)
         );
-        assert_eq!(w.round(NEW, ok("99bdfddb"), Ok(())), None);
-        assert_eq!(w.old, None);
-        // Another old commit: deploys go on, only behind the merges.
-        assert_eq!(other.round(NEW, ok("bbbbbbbb"), Ok(())), None);
-        // An answer that is missing in between does not start the count again.
-        assert_eq!(other.round(NEW, bad(), Ok(())), None);
-        assert_eq!(other.old, Some(("bbbbbbbb".into(), 0)));
+        w
     }
 
     #[test]
-    fn it_tells_once_when_it_goes_wrong_and_once_when_it_is_good_again() {
-        let s = AppState::new(Default::default(), None, Deps::fake());
-        assert_eq!(note(&s, None), None);
-        let told = note(&s, Some("the start page is gone".into())).unwrap();
-        assert_eq!(told.1, "the start page is gone");
-        assert_eq!(note(&s, Some("something else".into())), None);
-        assert_eq!(s.lock().staging.as_deref(), Some("something else"));
-        assert_eq!(note(&s, None).unwrap().0, "Staging is good again");
-        assert_eq!(note(&s, None), None);
+    fn one_bad_answer_is_nothing_and_the_second_in_a_row_is_told_once() {
+        let mut w = Watch::default();
+        assert_eq!(round(&mut w, ok(NEW), bad(), bad()), quiet());
+        assert_eq!(round(&mut w, ok(NEW), ok("99bdfddb"), Ok(())), quiet());
+        assert_eq!(round(&mut w, ok(NEW), bad(), Ok(())), quiet());
+        assert_eq!(round(&mut w, ok(NEW), bad(), bad()), (GONE.into(), LOOK));
+        let both = format!("{GONE}; {PAGE}");
+        assert_eq!(round(&mut w, ok(NEW), bad(), bad()), (both.clone(), LOOK));
+        assert_eq!(round(&mut w, ok(NEW), bad(), bad()), (both, ""));
+        assert_eq!(
+            round(&mut w, ok(NEW), ok("99bdfddb"), bad()),
+            (PAGE.into(), "")
+        );
+        assert_eq!(
+            round(&mut w, ok(NEW), ok("99bdfddb"), Ok(())),
+            (String::new(), GOOD)
+        );
+        assert_eq!(round(&mut w, ok(NEW), ok("99bdfddb"), Ok(())), quiet());
+    }
+
+    #[test]
+    fn an_old_commit_stays_wrong_until_an_answer_names_another() {
+        let mut w = old();
+        assert_eq!(round(&mut w, ok(NEW), bad(), Ok(())), (OLD.into(), ""));
+        assert_eq!(round(&mut w, bad(), ok("aaaaaaaa"), Ok(())).1, "");
+        assert_eq!(
+            round(&mut w, ok(NEW), bad(), Ok(())),
+            (OLD.into(), ""),
+            "one bad answer since"
+        );
+        let outage = round(&mut w, ok(NEW), bad(), Ok(()));
+        assert_eq!(
+            outage,
+            (format!("{GONE}; {OLD}"), LOOK),
+            "an outage on top is told"
+        );
+        // Another old commit: deploys go on, only behind the merges.
+        assert_eq!(
+            round(&mut w, ok(NEW), ok("bbbbbbbb"), Ok(())),
+            (String::new(), GOOD)
+        );
+        assert_eq!(
+            round(&mut old(), ok(NEW), ok("99bdfddb"), Ok(())),
+            (String::new(), GOOD)
+        );
+    }
+
+    #[test]
+    fn without_a_network_nothing_is_told_and_nothing_is_forgotten() {
+        let mut w = Watch::default();
+        assert_eq!(round(&mut w, ok(NEW), bad(), bad()), quiet());
+        assert_eq!(round(&mut w, bad(), bad(), bad()), quiet());
+        let (text, news) = round(&mut w, bad(), bad(), bad());
+        assert_eq!(
+            (text.contains("cannot be looked at"), news),
+            (true, ""),
+            "{text}"
+        );
+        assert_eq!(
+            round(&mut w, ok(NEW), bad(), bad()),
+            quiet(),
+            "the first round after it"
+        );
+        let mut w = old();
+        assert_eq!(round(&mut w, bad(), bad(), bad()), (OLD.into(), ""));
+    }
+
+    #[test]
+    fn a_branch_that_cannot_be_read_hides_no_outage() {
+        let mut w = Watch::default();
+        assert_eq!(round(&mut w, bad(), ok("99bdfddb"), bad()), quiet());
+        let (text, news) = round(&mut w, bad(), ok("99bdfddb"), bad());
+        assert_eq!(news, LOOK);
+        assert!(text.starts_with(PAGE), "{text}");
+        assert!(text.contains("its newest commit is not known"), "{text}");
+        let (text, news) = round(&mut w, bad(), ok("99bdfddb"), Ok(()));
+        assert_eq!(news, GOOD, "{text}");
     }
 
     #[test]
