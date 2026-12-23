@@ -14,6 +14,13 @@ need no change. Without Slipway they use the file queue.
 good, 2 wrong use, 5 the app does not answer.
 
 - `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
+- `slipway land <pr> --close <issue>`: full check, merge, deploy, close, without the agent. `slipway land --help` has the options.
+  - `core/gate/land.sh` does the work and `core/hooks/merge-guard.js` keeps the rules; the app only gives the turn
+    (`POST /landing`, `landing.rs`), so one landing at a time takes the integration branch in and merges. The full check and the
+    wait for the deploy are outside the turn. A landing whose process ends gives its turn back.
+  - When only the integration branch moved on, it merges that in, pushes, runs the quick checks and goes on. A conflict, a red, a
+    missing review or a missing PR line stops it with one line; the last two before the full check.
+  - Without the app nothing lands. Tests still run.
 
 ## The old name
 

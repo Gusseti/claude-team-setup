@@ -20,7 +20,7 @@ try {
   write('list.js', 'const fs = require("fs"); const i = process.argv.indexOf("--split");\nif (!process.argv.includes("--list") || process.env.F_LIST_FAILS) { console.error("the list broke"); process.exit(1); }\nfor (const k of ["rdb", "plain"]) fs.writeFileSync(process.argv[i + 1] + "/" + k + ".txt", (process.env["F_" + k] || "").split(" ").filter(Boolean).map((l) => l + "\\n").join(""));\n');
   write('gitconfig', '[user]\n name = t\n email = t@t\n[core]\n autocrlf = false\n');
 
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_DISABLE: '1', LOG: fwd('log') };
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0', LOG: fwd('log') };
   for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
   Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TEAM_GH_REPO: 'o/r', TEAM_INTEGRATION_BRANCH: 'staging', TEAM_TMP_DIR: fwd('tmp'), TEAM_DIFF_GUARDS: 'off', TEAM_SYMBOL_TESTS_MODE: 'off', TEAM_RED_FIRST_MODE: 'off', TEAM_RELATED_RUN_DIR: 'tests', TEAM_RELATED_TESTS_CMD: `node ${fwd('list.js')} --base origin/staging` });
   const git = (...a) => execFileSync('git', a, { cwd: fwd('repo'), encoding: 'utf8', env }).trim();

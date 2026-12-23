@@ -2,6 +2,7 @@
 # slipway.sh: the one command agents use: slipway <command> [options]. Each command is a file beside this one,
 # slipway-<command>.sh or .mjs, and its line in the help is the first comment in it that starts with "slipway <command>".
 # Exit codes of all commands: 0 good, 1 stopped or not good, 2 wrong use, 5 the Slipway app does not answer.
+# land alone also has 3: merged, but not live.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 help() {

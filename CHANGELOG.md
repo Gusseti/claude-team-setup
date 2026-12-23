@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **`slipway land <pr> --close <issue>` lands a PR to the end, 2026-12-23.** It takes the integration branch in, runs the full check, merges, waits for the deploy and closes the issues. When the integration branch moves on meanwhile, it merges it in and runs only the quick checks; before, the agent did that by hand and started again.
+  - One landing at a time has the turn, given by the Slipway app. Without the app nothing lands (exit 5), also through `land.sh`.
+  - It works from any folder, needs a clean worktree that holds the pushed head, and never pushes to main, a release branch, the integration branch or a fork.
+  - `land.sh` is the same script with the old arguments. The quick checks must now have passed on the head that merges, also when a receipt or a `No-check` of an earlier commit covers it.
 - **A full check runs the related tests by itself, 2026-12-23.** `check-receipt.sh` asks the project's command (`TEAM_RELATED_TESTS_CMD`) for the tests of the change, runs them, and adds the test files the PR adds or changes that nothing else runs. The caller types only what this does not reach, and a call without a typed command is allowed.
   - Before, it ran what was typed and compared that with the list afterwards. That comparison is gone, with `--with-related` (an old call stops with one line), `--direct`, and the keys `TEAM_RELATED_TESTS_DIRECT`, `_MODE`, `TEAM_RELATED_RUN_CMD`, `TEAM_RELATED_RDB_PATTERN` and `_GREP`. `TEAM_RELATED_TESTS_CMD` must take `--list --split <folder>`.
 - **A `No-review` or `No-check` stays good over a clean merge of the integration branch, 2026-12-23.** The merge guard asks the same comparison as for a review; a change of its own, a conflict solved by hand or a later REQUEST CHANGES ends it. That comparison now also sees a change of spaces alone, for a review too.

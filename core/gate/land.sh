@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# land.sh: the last steps of a PR in one command: combined check, merge into the integration branch, wait for the deploy,
+# land.sh: the last steps of a PR in one command: take the integration branch in, combined check, merge, wait for the deploy,
 # close the issues. An orchestrator starts it once in the background and is woken once, with one summary line, instead of
-# spending a turn on each step (owner 2026-12-16, token cost: these turns need no judgement).
-# usage (from the worktree of the PR branch, after the push, the review verdict or waiver and the final PR body):
+# spending a turn on each step (owner 2026-12-16, token cost: these turns need no judgement). `slipway land` is this script.
+# usage (after the push, the review verdict or waiver and the final PR body; it finds the worktree of the PR branch itself):
 #   bash ~/.claude/gate/land.sh <pr> [--close <issue>]... [--note '<text for the closing comment>']
-#        [--no-wait] [--dry-run] [-- '<check command>' ['<check command>' ...]]
-#   The check commands go to check-receipt.sh --all as they are: this is the one full check of a PR, and one call names every
-#   red (owner). Without them a receipt must already cover the head.
+#        [--no-wait] [--dry-run] [--full-check] [-- '<check command>' ['<check command>' ...]]
+#   --full-check     run the one full check of the PR, unless a receipt already covers the head. Without it and without check
+#                    commands a receipt must already cover the head.
+#   The check commands go to check-receipt.sh --all as they are; one call names every red (owner). Without --full-check they
+#   always run.
 #   --close <issue>  close it after the deploy, with "Merged in #<pr>" and the note. The PR body
 #                    must name the issue. Leave out an issue that still needs a live check or that the PR fixes only partly.
 #   --no-wait        do not wait for the deploy (issues are closed right after the merge).
@@ -18,6 +20,13 @@
 #   - not during a release freeze;
 #   - hooks/merge-guard.js judges the PR before the check (a missing review stops it before the long run) and again before the
 #     merge, and the merge names the checked head, so a commit pushed meanwhile stops it.
+# The integration branch moved on: before the full check, and when the guard calls the head stale, it merges that branch into
+# the PR branch and pushes. The guard carries the review and the receipt over such a merge; the quick checks of
+# check-receipt.sh must pass on the head that merges. It stops at a conflict, and never pushes to main, master, production,
+# a release branch, the integration branch or a fork, nor a commit of yours that is not pushed yet.
+# One landing at a time: the Slipway app gives the turn (POST /landing). The full check and the wait for the deploy are
+# outside it. No app, no landing.
+# After every stop the worktree is as it was, except for such a merge that was already pushed; the last line then says so.
 # Deploy wait, machine keys (none set: no wait, the summary says so):
 #   TEAM_VERSION_URL     an address that answers with the deployed commit; it must hold the merge or a later commit.
 #   TEAM_LAND_RAILWAY    "<project> <environment> <service> [<service> ...]": the newest deployment of each service must be live
@@ -25,37 +34,62 @@
 #   TEAM_LAND_WAIT_MIN   minutes before it gives up (default 30).
 # Last line, always one of:
 #   LAND: DONE ...                  exit 0
-#   LAND: STOPPED at <step>: ...    exit 1, nothing merged
+#   LAND: STOPPED at <step>: ...    exit 1, nothing merged (2: wrong use, 5: the Slipway app does not answer)
 #   LAND: MERGED, NOT LIVE: ...     exit 3, merged, the deploy failed or did not show in time; no issue closed
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/config.sh"
-stop() { echo "LAND: STOPPED at $1: $2"; exit 1; }
-pr=""; closes=(); note=""; wait_deploy=1; dry=0; cmds=()
+. "$here/testdeck-client.sh"
+taken=""   # said in the last line once the integration branch was merged in and pushed
+stop() { echo "LAND: STOPPED at $1: $2${taken:+ ($taken)}"; exit "${3:-1}"; }
+pr=""; closes=(); note=""; wait_deploy=1; dry=0; full=0; cmds=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --close) shift; case "${1:-}" in ""|*[!0-9]*) stop arguments "--close takes an issue number" ;; esac; closes+=("$1") ;;
+    --close) shift; case "${1:-}" in ""|*[!0-9]*) stop arguments "--close takes an issue number" 2 ;; esac; closes+=("$1") ;;
     --note) shift; note="${1:-}" ;;
-    --with-related) echo "land: stopped: --with-related is gone: a full check runs the related tests by itself" >&2; exit 2 ;;
+    --with-related) stop arguments "--with-related is gone: a full check runs the related tests by itself" 2 ;;
+    --full-check) full=1 ;;
     --no-wait) wait_deploy=0 ;;
     --dry-run) dry=1 ;;
     --) shift; cmds=("$@"); break ;;
-    [0-9]*) case "$1" in *[!0-9]*) stop arguments "'$1' is not a PR number" ;; esac; pr="$1" ;;
-    *) stop arguments "unknown argument '$1' (check commands go after --)" ;;
+    [0-9]*) case "$1" in *[!0-9]*) stop arguments "'$1' is not a PR number" 2 ;; esac; pr="$1" ;;
+    *) stop arguments "unknown argument '$1' (check commands go after --)" 2 ;;
   esac
   shift
 done
-[ -n "$pr" ] || stop arguments "no PR number"
+[ -n "$pr" ] || stop arguments "no PR number" 2
 [ -n "$TEAM_GH_REPO" ] || stop config "TEAM_GH_REPO is not set"
 guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 [ -r "$guard" ] || stop config "hooks/merge-guard.js is missing"
 
+# ---- the turn --------------------------------------------------------------------------------------------------------------
+winpid="$(cat "/proc/$$/winpid" 2>/dev/null || echo $$)"; turn=""
+# landing <more JSON>: what the app answers
+landing() { _td_post /landing "{\"pr\":$pr,\"win_pid\":$winpid$1}" 30; }
+give_back() { [ -z "$turn" ] || landing ',"done":true' >/dev/null; turn=""; }
+no_app="the Slipway app does not answer, or is older than this command, so nothing lands. Start it from the Start menu, then start this again"
+# take_turn: waits until this landing has the turn. Asked again it is the same turn, with the same number.
+take_turn() {
+  local r now wait="" silent=0 said=""
+  while :; do
+    r="$(landing "$wait")"; _td_get now "$r" status
+    case "$now" in
+      yours) _td_get turn "$r" turn; return ;;
+      waiting)
+        silent=0; wait=',"wait":true'; _td_get now "$r" holder
+        [ "$said" = "$now" ] || echo "waiting for the turn: #$now is landing"; said="$now" ;;
+      *) silent=$((silent + 1)); [ $silent -lt 4 ] || stop slipway "$no_app" 5; sleep "${TEAM_LAND_POLL_SECS:-20}" ;;
+    esac
+  done
+}
+case "$(landing ',"done":true')" in *'"status":"ok"'*) ;; *) stop slipway "$no_app" 5 ;; esac
+
 # ---- questions before the check ---------------------------------------------------------------------------------------
-info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,headRefOid,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
-field() { printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(String(j[process.argv[1]]??""))' "$1"; }
-state="$(field state)"; base="$(field baseRefName)"; head="$(field headRefOid)"; body="$(field body)"
+info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,body 2>/dev/null)" || stop read "could not read PR #$pr of $TEAM_GH_REPO"
+{ read -r state; read -r draft; read -r base; read -r head; read -r branch; read -r fork; body="$(cat)"; } < <(printf '%s' "$info" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));
+  for (const k of ["state","isDraft","baseRefName","headRefOid","headRefName","isCrossRepository","body"]) console.log(String(j[k]??""))')
 [ "$state" = OPEN ] || stop state "PR #$pr is $state"
-[ "$(field isDraft)" = false ] || stop state "PR #$pr is a draft"
+[ "$draft" = false ] || stop state "PR #$pr is a draft"
 case "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" in main|master|prod|production|release|release/*) stop base "PR #$pr goes to $base; a release is never landed by this script" ;; esac
 [ "$base" = "$TEAM_INTEGRATION_BRANCH" ] || stop base "PR #$pr goes to $base, not to $TEAM_INTEGRATION_BRANCH"
 [ -n "$head" ] || stop read "PR #$pr has no head commit"
@@ -67,31 +101,103 @@ for n in "${closes[@]}"; do
 done
 frozen() { bash "$here/freeze.sh" status 2>/dev/null | grep -q '^freeze: ON'; }
 if frozen; then stop freeze "a release freeze is on"; fi
-# Before the long check only the missing receipt may be open: a missing verdict, body line or a stale head stops here.
-judge() { node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1; }
-verdict="$(judge)"; jrc=$?
-if [ $jrc -ne 0 ]; then
-  other="$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | grep -vE '^REFUSE #[0-9]+ check: ' | head -2)"
+# The worktree of the PR branch: the check and the merge of $base happen there, wherever this was started.
+wt="$(git -C "${TEAM_REPO:-.}" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0==b{print w}')"
+[ -n "$wt" ] && cd "$wt" || stop worktree "no worktree has the branch $branch of PR #$pr"
+# clean_worktree: it holds the head of the PR and nothing else, so nobody's open work is merged or pushed.
+clean_worktree() {
+  local at; at="$(git rev-parse HEAD)"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || stop worktree "$wt has changes that are not committed"
+  ! git rev-parse -q --verify MERGE_HEAD >/dev/null || stop worktree "$wt has a merge that is not finished"
+  [ "$at" != "$head" ] || return 0
+  if git merge-base --is-ancestor "$head" HEAD 2>/dev/null; then stop worktree "$wt has commits that are not pushed: push them first"; fi
+  stop worktree "$wt is at ${at:0:9}, PR #$pr at ${head:0:9}: pull first"
+}
+clean_worktree
+# ask_guard: sets verdict; only a missing receipt and a stale head may be open after it.
+guard_says() { printf '%s\n' "$verdict" | grep -E -- "$1" | head -1; }
+ask_guard() {
+  local other
+  verdict="$(node "$guard" --check "$pr" "$TEAM_GH_REPO" 2>&1)" && return
+  other="$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | grep -vE '^REFUSE #[0-9]+ (check|stale): ' | head -2)"
+  [ -n "$other" ] || [ -n "$(guard_says '^REFUSE')" ] || other="it ended without an answer: $(printf '%s\n' "$verdict" | tail -1)"
   [ -z "$other" ] || stop "merge guard" "$other"
-  [ "${#cmds[@]}" -gt 0 ] || stop "merge guard" "$(printf '%s\n' "$verdict" | grep '^REFUSE' | head -1)"
+}
+no_receipt() { guard_says '^REFUSE #[0-9]+ check: '; }
+ask_guard
+covered="$(guard_says '^PASS #[0-9]+ check: ' | grep -v '(off)$')"
+if [ $full = 1 ] && [ -n "$covered" ]; then
+  echo "no full check: $covered${cmds[*]:+; the given check commands do not run}"; full=0; cmds=()
 fi
+[ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ] || [ -z "$(no_receipt)" ] || stop "merge guard" "$(no_receipt)"
 if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr at ${head:0:9} may go to the check"; exit 0; fi
 
-# ---- the check ----------------------------------------------------------------------------------------------------------
-if [ "${#cmds[@]}" -gt 0 ]; then
-  out="$(mktemp)"; trap 'rm -f "$out"' EXIT
-  if ! bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" --all "$pr" "${cmds[@]}" > "$out" 2>&1; then
-    tail -n 40 "$out"; stop check "the combined check of ${head:0:9} did not pass (its last lines are above)"
-  fi
+# ---- the integration branch, and the check -------------------------------------------------------------------------------
+behind() { git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" || stop fetch "could not fetch origin/$base"; ! git merge-base --is-ancestor "origin/$base" "$head"; }
+may_push() {
+  [ "$fork" = false ] || return 1
+  case "$(printf '%s' "$branch" | tr 'A-Z' 'a-z')" in ""|main|master|prod|production|release|release/*) return 1 ;; esac
+  [ "$branch" != "$TEAM_INTEGRATION_BRANCH" ]
+}
+# take_in: merges origin/$base into the PR branch and pushes. The merge is made beside the worktree, which moves only after the push.
+take_in() {
+  local new tree rc i=0
+  may_push || stop "$base" "the head is stale, and this script never pushes to the branch $branch$([ "$fork" = false ] || echo " of a fork"): merge origin/$base by hand"
+  clean_worktree
+  tree="$(git merge-tree --write-tree --name-only --no-messages "$head" "origin/$base")"; rc=$?
+  [ $rc -le 1 ] || stop "$base" "git could not merge origin/$base"
+  [ $rc = 0 ] || stop conflict "origin/$base conflicts in $(printf '%s\n' "$tree" | tail -n +2 | tr '\n' ' ')- merge it by hand, push, and start this again"
+  new="$(git commit-tree "$tree" -p "$head" -p "origin/$base" -m "Merge remote-tracking branch 'origin/$base' into $branch")" || stop "$base" "could not write the merge of origin/$base"
+  git push -q origin "$new:refs/heads/$branch" || stop push "could not push the merge of origin/$base to $branch"
+  taken="origin/$base was merged into $branch and pushed as ${new:0:9}"; head="$new"; echo "$taken"
+  git merge -q --ff-only "$new" || stop worktree "$wt could not take the pushed merge: pull there"
+  until gh pr view "$pr" -R "$TEAM_GH_REPO" --json headRefOid 2>/dev/null | grep -q "$new"; do
+    i=$((i + 1)); [ $i -lt 20 ] || stop read "GitHub does not show ${new:0:9} as the head of PR #$pr yet: start this again"
+    sleep "${TEAM_LAND_POLL_SECS:-3}"
+  done
+}
+out="$(mktemp)"; trap 'give_back; rm -f "$out"' EXIT
+checked=""   # the head on which the full or the quick checks passed in this call
+# check <word> <arguments of check-receipt.sh>
+check() {
+  local what="$1"; shift
+  bash "${TEAM_LAND_RECEIPT:-$here/check-receipt.sh}" "$@" > "$out" 2>&1 || { tail -n 40 "$out"; stop check "the $what check of ${head:0:9} did not pass (its last lines are above)"; }
+  checked="$head"
+}
+# settle: goes on only when the guard accepts the head and the quick checks passed on it. The passes of a full check on
+# this head are kept, so they cost nothing then; after a merge of $base, also one of an earlier call, they run.
+settle() {
+  local round=0
+  while :; do
+    ask_guard
+    [ -z "$(no_receipt)" ] || stop "merge guard" "$(no_receipt)"
+    if [ -n "$(guard_says '^REFUSE')" ]; then
+      behind && [ $round -lt 3 ] || stop "merge guard" "$(guard_says '^REFUSE')"
+      round=$((round + 1)); take_in
+    elif [ "$checked" = "$head" ]; then return
+    else check quick --quick "$pr"; fi
+  done
+}
+if [ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ]; then
+  if behind && may_push; then take_in; ask_guard; fi
+  check combined --all "$pr" "${cmds[@]}"
   grep -E '^(Check: |- )' "$out" | head -20
 fi
-verdict="$(judge)" || stop "merge guard" "$(printf '%s\n' "$verdict" | grep -E '^(REFUSE|merge-guard:)' | head -2)"
-if frozen; then stop freeze "a release freeze is on"; fi
+settle   # before the turn too, so the turn is short
+while :; do
+  take_turn; mine="$turn"
+  settle
+  if frozen; then stop freeze "a release freeze is on"; fi
+  take_turn; [ "$turn" != "$mine" ] || break   # another number: the app was started anew, and another PR may have landed
+done
 
 # ---- merge ----------------------------------------------------------------------------------------------------------------
 merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || stop merge "$merge"
 case "$merge" in ""|*[!0-9a-f]*) stop merge "GitHub gave no merge commit: $merge" ;; esac
+give_back
 echo "merged #$pr as ${merge:0:9}"
+# ends <last line>
+ends() { if printf '%s\n' "$files" | grep -qE '(^|/)package-lock\.json$'; then echo "packages changed: run slipway packages --renew"; fi; echo "$1"; }
 
 # ---- wait for the deploy -------------------------------------------------------------------------------------------------
 # holds <commit>: the commit is the merge or comes after it
@@ -123,8 +229,8 @@ services_live() {
 live="not waited for the deploy"; t0=$SECONDS; pending=""; bad=""
 if [ "$wait_deploy" = 1 ] && [ -n "${TEAM_VERSION_URL:-}${TEAM_LAND_RAILWAY:-}" ]; then
   until services_live && version_live; do
-    [ -z "$bad" ] || { echo "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; $bad. No issue closed."; exit 3; }
-    [ $((SECONDS - t0)) -lt $(( ${TEAM_LAND_WAIT_MIN:-30} * 60 )) ] || { echo "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; after ${TEAM_LAND_WAIT_MIN:-30} minutes $pending. No issue closed."; exit 3; }
+    [ -z "$bad" ] || { ends "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; $bad. No issue closed."; exit 3; }
+    [ $((SECONDS - t0)) -lt $(( ${TEAM_LAND_WAIT_MIN:-30} * 60 )) ] || { ends "LAND: MERGED, NOT LIVE: PR #$pr merged as ${merge:0:9}; after ${TEAM_LAND_WAIT_MIN:-30} minutes $pending. No issue closed."; exit 3; }
     sleep "${TEAM_LAND_POLL_SECS:-20}"
   done
   live="live on $base after $(( (SECONDS - t0) / 60 )) min"
@@ -137,4 +243,4 @@ for n in "${closes[@]}"; do
     done_="$done_ #$n"
   else left="$left #$n"; fi
 done
-echo "LAND: DONE PR #$pr merged as ${merge:0:9}; $live; closed:${done_:- none}${left:+; could not close:$left}"
+ends "LAND: DONE PR #$pr merged as ${merge:0:9}; $live; closed:${done_:- none}${left:+; could not close:$left}"
