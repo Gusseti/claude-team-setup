@@ -42,7 +42,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/config.sh"
 . "$here/testdeck-client.sh"
 # A connection that hangs would keep the turn for ever: git gives up after a minute without data and never asks for a password,
-# and every call of gh and of the guard has two minutes.
+# and every call of gh, railway and the guard has two minutes.
 export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60
 gh() { timeout -k 10 120 gh "$@"; }
 taken=""   # said in the last line once the integration branch was merged in and pushed
@@ -205,37 +205,41 @@ settle() {
     else check quick --quick "$pr"; fi
   done
 }
+late=""
 if [ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ]; then
   if behind && may_push; then
-    if [ "$(cat "$redone" 2>/dev/null)" = "$head" ]; then echo "origin/$base moved on and is taken in at the end, so what passed on ${head:0:9} is kept. When the red comes from $base and is repaired there, merge origin/$base by hand first"
+    if [ "$(cat "$redone" 2>/dev/null)" = "$head" ]; then late=1; echo "origin/$base moved on and is taken in at the end, so what passed on ${head:0:9} is kept. When the red comes from $base and is repaired there, merge origin/$base by hand first"
     else take_in; ask_guard; fi
   fi
   check combined --all "$pr" "${cmds[@]}"
   grep -E '^(Check: |- )' "$out" | head -20
+  if [ -n "$late" ] && behind; then take_in; fi
 fi
 settle   # before the turn too, so the turn is short
 while :; do
   take_turn; mine="$turn"
   settle
   if frozen; then stop freeze "a release freeze is on"; fi
+  # The merge names the head, not the base, so somebody could have pointed the PR at another branch meanwhile.
+  now="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json baseRefName 2>/dev/null)" || stop read "could not read PR #$pr again"
+  case "$now" in *"\"baseRefName\":\"$base\""*) ;; *) stop base "PR #$pr does not go to $base any more" ;; esac
   take_turn; [ "$turn" != "$mine" ] || break   # another number: the app was started anew, and another PR may have landed
 done
-# The merge names the head, not the base, so somebody could have pointed the PR at another branch meanwhile.
-now="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json baseRefName 2>/dev/null)" || stop read "could not read PR #$pr again"
-case "$now" in *"\"baseRefName\":\"$base\""*) ;; *) stop base "PR #$pr does not go to $base any more" ;; esac
 
 # ---- merge ----------------------------------------------------------------------------------------------------------------
 # merged_as: the merge commit when GitHub says that this head is merged
 merged_as() { gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,headRefOid,mergeCommit 2>/dev/null | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); if (j.state==="MERGED" && j.headRefOid===process.argv[1]) process.stdout.write(j.mergeCommit.oid)' "$head" 2>/dev/null; }
-merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || {
-  rc=$?; said="$merge"; merge="$(merged_as)"
-  if [ -z "$merge" ] && { [ $rc = 124 ] || [ $rc = 137 ]; }; then   # no answer: GitHub may still be at it
-    for i in 1 2 3; do sleep "${TEAM_LAND_POLL_SECS:-20}"; merge="$(merged_as)"; [ -z "$merge" ] || break; done
-    said="GitHub did not answer the merge call and does not show PR #$pr as merged: look at the PR, then start this again"
-  fi
+rc=0; merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || rc=$?
+if [ $rc != 0 ] || [[ ! "$merge" =~ ^[0-9a-f]+$ ]]; then
+  # Only a 4xx is a clear no. After anything else GitHub may have merged, or still be at it: ask the PR itself.
+  said="$merge"; merge="$(merged_as)"
+  for i in 1 2 3; do
+    [ -z "$merge" ] && [[ "$said" != *"HTTP 4"* ]] || break
+    sleep "${TEAM_LAND_POLL_SECS:-20}"; merge="$(merged_as)"
+  done
+  case $rc in 0) said="GitHub gave no merge commit: $said" ;; 124|137) said="GitHub did not answer the merge call and does not show PR #$pr as merged: look at the PR, then start this again" ;; esac
   [ -n "$merge" ] || stop merge "$said"
-}
-case "$merge" in ""|*[!0-9a-f]*) stop merge "GitHub gave no merge commit: $merge" ;; esac
+fi
 give_back
 echo "merged #$pr as ${merge:0:9}"
 # ends <last line>
@@ -258,7 +262,7 @@ services_live() {
   [ -n "${TEAM_LAND_RAILWAY:-}" ] || return 0
   local p e s st c line; read -r p e s <<< "$TEAM_LAND_RAILWAY"
   for s in $s; do
-    line="$(railway deployment list -p "$p" -e "$e" -s "$s" --limit 1 --json 2>/dev/null | node -e 'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"))[0];process.stdout.write(d.status+" "+((d.meta||{}).commitHash||""))}catch{}')"
+    line="$(timeout -k 10 120 railway deployment list -p "$p" -e "$e" -s "$s" --limit 1 --json 2>/dev/null | node -e 'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"))[0];process.stdout.write(d.status+" "+((d.meta||{}).commitHash||""))}catch{}')"
     st="${line%% *}"; c="${line#* }"
     if ! holds "$c"; then pending="$s shows ${c:0:9}"; return 1; fi
     case "$st" in

@@ -78,8 +78,8 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   assert.strictEqual(ask(pr(text, NO, text), on(WAIVED)).ok, true, 'a new waiver after it counts again');
   assert.strictEqual(ask(pr(`${NO}\n${text}`), on(WAIVED)).ok, false, 'a request for changes that holds the line is no waiver');
   // The words of a request for changes, and the ones that are none.
-  for (const no of ['REQUEST CHANGES: the lock is missing', 'CHANGES REQUESTED', 'REQUEST_CHANGES', 'Request changes', 'Verdict: changes requested.']) assert.strictEqual(ask(pr(text, no), on(WAIVED)).ok, false, no);
-  for (const other of ['The user requested changes to the colours, for another PR', 'Delta check: PASS (head 164e17809)\n- PASS: request changes flow.test.ts']) assert.strictEqual(ask(pr(text, other), on(WAIVED)).ok, true, other);
+  for (const no of ['REQUEST CHANGES: the lock is missing', 'CHANGES REQUESTED', 'REQUEST_CHANGES', 'Request changes', 'Verdict: changes requested.', 'REQUEST-CHANGES', 'Requested changes: the lock']) assert.strictEqual(ask(pr(text, no), on(WAIVED)).ok, false, no);
+  for (const other of ['Review: Opus, reviewed head 164e17809. All changes requested are in. Verdict: APPROVE.', 'The user requested changes to the colours, for another PR', 'Delta check: PASS (head 164e17809)\n- PASS: request changes flow.test.ts']) assert.strictEqual(ask(pr(text, other), on(WAIVED)).ok, true, other);
   // A request for changes given as a GitHub review ends it too, by time; at the same second it counts as later.
   const gh = (state, body, submittedAt) => ({ ...pr('an older comment', text), reviews: [{ author: { login: 'x' }, state, body, submittedAt, commit: { oid: HEAD } }] });
   for (const [state, body] of [['CHANGES_REQUESTED', ''], ['COMMENTED', 'Verdict: REQUEST CHANGES']]) {
@@ -88,6 +88,7 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   for (const [state, body] of [['APPROVED', ''], ['COMMENTED', 'a question'], ['DISMISSED', 'Verdict: REQUEST CHANGES']]) assert.strictEqual(ask(gh(state, body, '2026-12-01T10:00:02Z'), on(WAIVED)).ok, true, state);
   // The rule is the same for a waiver of the head itself.
   const onHead = text.replace(WAIVED, '164e17809');
+  assert.strictEqual(ask(pr(`${word} (head 164e17809): test-only, the changes requested in the review`), () => false).ok, true, 'the reason of a waiver asks for nothing');
   assert.strictEqual(ask(pr(NO, onHead)).ok, true);
   assert.strictEqual(ask(pr(onHead, NO)).ok, false, 'a request for changes on an older commit after it');
   assert.match(ask(pr(onHead, 'Verdict: REQUEST CHANGES')).reason, new RegExp(`${word} of 164e17809 does not count .*REQUEST CHANGES came after it`));
@@ -355,6 +356,22 @@ try {
   assert.deepStrictEqual(after('a name git quotes'), ['owned/b.txt', 'owned/ø.md']);
   write('owned/pic.bin', Buffer.from([0, 1, 3]));
   assert.ok(after('binary').includes('owned/pic.bin'), 'a changed binary file is seen');
+  // A conflict solved by hand by keeping one whole side: git's own tree may hold that same side, so the names must count.
+  write('owned/gone.txt', 'one\n'); write('owned/kept.txt', 'one\n'); write('src.bin', Buffer.from([0, 1]));
+  git('add', '-A'); git('commit', '-q', '-m', 'three more files');
+  git('checkout', '-q', '-B', 'base2'); git('checkout', '-q', '-B', 'pr2');
+  write('owned/pic.bin', Buffer.from([0, 7])); write('owned/gone.txt', 'two\n'); write('src.bin', Buffer.from([0, 7])); git('rm', '-q', 'owned/kept.txt');
+  git('add', '-A'); git('commit', '-q', '-m', 'the PR');
+  const seen = git('rev-parse', 'HEAD');
+  git('checkout', '-q', 'base2');
+  write('owned/pic.bin', Buffer.from([0, 8])); write('owned/kept.txt', 'two\n'); write('src.bin', Buffer.from([0, 8])); write('owned/clean.txt', 'x\n'); git('rm', '-q', 'owned/gone.txt');
+  git('add', '-A'); git('commit', '-q', '-m', 'the base');
+  git('checkout', '-q', 'pr2');
+  assert.throws(() => git('merge', '-q', '--no-edit', 'base2'));
+  write('owned/pic.bin', Buffer.from([0, 7])); write('owned/gone.txt', 'two\n'); write('src.bin', Buffer.from([0, 7])); write('owned/kept.txt', 'two\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'solved by hand');
+  assert.deepStrictEqual(nonTextSince(repo, 'base2', seen, git('rev-parse', 'HEAD'), owned).sort(), ['owned/gone.txt', 'owned/kept.txt', 'owned/pic.bin'], 'a binary and a deleted file that somebody solved by hand end the approval');
+  assert.ok(nonTextSince(repo, 'base2', seen, git('rev-parse', 'HEAD')).includes('src.bin'), 'and the text-only waiver');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -25,12 +25,15 @@ cat > "$T/bin/gh" <<'X'
 echo "gh $*" >> "$LOG"
 case "$1 $2" in
   "pr view")
-    [ ! -e "$DONE" ] || F_STATE=MERGED; [ ! -e "$BASE" ] || F_BASE="$(cat "$BASE")"
+    [ ! -e "$DONE" ] || F_STATE=MERGED
+    [ "${*##*--json }" != baseRefName ] || F_BASE="${F_LAST_BASE:-staging}"   # the last look before the merge
     at="${F_HEAD:-$(git -C "$ORIGIN" rev-parse "${F_BRANCH:-pr}")}"; git -C "$ORIGIN" update-ref refs/pull/5/head "$at"
     printf '{"number":5,"url":"https://github.com/o/r/pull/5","author":{"login":"o"},"reviews":[],"comments":[%s],"state":"%s","isDraft":%s,"baseRefName":"%s","headRefName":"%s","isCrossRepository":%s,"headRefOid":"%s","body":"%s","mergeCommit":{"oid":"%s"}}' \
       "$(paste -sd, "$COMMENTS")" "${F_STATE:-OPEN}" "${F_DRAFT:-false}" "${F_BASE:-staging}" "${F_BRANCH:-pr}" "${F_FORK:-false}" "$at" "${F_BODY:-Refs #7, #81\nReview path: S}" "$F_MERGE" ;;
   "api --paginate") printf '%s\n' ${F_FILES:-a.ts b.md} ;;
   "api -X") [ -z "${F_ARRIVES:-}" ] || touch "$DONE"; [ -z "${F_HANGS:-}" ] || exec sleep 20
+    [ -z "${F_502:-}" ] || { (sleep 1; touch "$DONE") > /dev/null 2>&1 & echo "gh: Bad Gateway (HTTP 502)"; exit 1; }
+    [ -z "${F_WARNS:-}" ] || { touch "$DONE"; echo "a new release of gh is there"; }
     [ -z "${F_MERGE_FAILS:-}" ] || { echo "Head branch was modified"; exit 1; }; echo "$F_MERGE" ;;
 esac
 X
@@ -78,12 +81,12 @@ chmod +x "$T"/bin/*
 say() { printf '{"author":{"login":"o"},"body":"%s"}\n' "$1" >> "$COMMENTS"; }
 moves() { (cd "$ORIGIN" && sed -i "s/^$1\$/$2/" a.txt && git commit -qam "staging: $1") >/dev/null; }
 export -f say moves; export ORIGIN="$T/origin" COMMENTS="$T/comments" DOWN="$T/down"; : > "$COMMENTS"
-export DONE="$T/done" BASE="$T/base" REAL_TIMEOUT="$(command -v timeout)"
+export DONE="$T/done" REAL_TIMEOUT="$(command -v timeout)"
 export PATH="$T/bin:$PATH" LOG="$T/log" RECEIPT="$T/has-receipt" F_MERGE="$merge" F_LIVE="$merge" F_VERSION="$later"
 for v in $(compgen -v TEAM_); do unset "$v"; done
 export TEAM_SETUP_ENV="$T/none.env" TEAM_GH_REPO=o/r TEAM_LAND_GUARD="$T/guard.js" TEAM_LAND_RECEIPT="$T/receipt.sh"
 export TEAM_VERSION_URL=https://x/version TEAM_LAND_RAILWAY="proj staging api web" TEAM_LAND_POLL_SECS=0.1 TEAM_LAND_WAIT_MIN=0 TEAM_REPORTS_DIR="$T/reports"
-L() { : > "$LOG"; rm -f "$RECEIPT" "$DONE" "$BASE"; out="$(cd "$T/repo" && env "${E[@]}" bash "$T/gate/land.sh" "$@" 2>&1)"; rc=$?; last="$(printf '%s\n' "$out" | tail -1)"; }
+L() { : > "$LOG"; rm -f "$RECEIPT" "$DONE"; out="$(cd "$T/repo" && env "${E[@]}" bash "$T/gate/land.sh" "$@" 2>&1)"; rc=$?; last="$(printf '%s\n' "$out" | tail -1)"; }
 merged() { grep -q '^gh api -X PUT' "$LOG"; }
 
 E=(A=1); L 5 --close 7 --note "All of it." -- 'run tests'
@@ -99,6 +102,8 @@ E=(F_CHECK_FAILS=1); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STO
 E=(A=1); L 5; [ $rc = 1 ] && [[ "$last" == *"no check receipt"* ]] && ! merged; ok "land: no commands and no receipt is refused" $?
 E=(A=1); L 5 --close 8 -- t; [ $rc = 1 ] && [[ "$last" == *"does not name #8"* ]] && ! merged; ok "land: an issue the PR body does not name (#8 against #81) is refused" $?
 E=("F_HANGS=api -X" F_ARRIVES=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: the merge call hangs but GitHub did merge: it says so and goes on" $?
+E=(F_502=1 TEAM_LAND_POLL_SECS=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: GitHub answers 502 and merges a second later: it looks again and goes on" $?
+E=(F_WARNS=1); L 5 --close 7 -- t; [ $rc = 0 ] && [[ "$last" == "LAND: DONE PR #5 merged as ${merge:0:9};"*"closed: #7" ]]; ok "land: a warning beside the merge commit is no failure" $?
 E=("F_HANGS=api -X"); L 5 --close 7 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge: GitHub did not answer the merge call"* ]] && ! grep -q 'issue close' "$LOG"; ok "land: the merge call hangs and GitHub did not merge: it stops and says so" $?
 [ "$(grep -c '^timeout 0 never 1 60: ' "$LOG")" -ge 6 ] && [ "$(grep -c '^gh ' "$LOG")" = "$(grep -c '^timeout .* gh ' "$LOG")" ]; ok "land: every gh call has a time limit, and git waits neither for a password nor for a dead connection" $?
 E=(F_HANGS=guard.js); L 5 -- t; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at merge guard: it did not answer"* ]] && ! merged; ok "land: a merge guard that hangs stops it" $?
@@ -123,7 +128,7 @@ export GH_STAND_IN="$(win "$T/bin/gh")" NODE_OPTIONS="--require $(win "$T/gh.js"
 unset TEAM_LAND_GUARD; start="$(git -C "$ORIGIN" rev-parse staging)"
 # new: staging and the PR as at the start, with a self review of the PR
 new() {
-  rm -f "$DOWN" "$DONE" "$BASE" "$T/repo/.git/land-red-head"; : > "$COMMENTS"; say "No-review (head $own): self (no critical area)"
+  rm -f "$DOWN" "$DONE" "$T/repo/.git/land-red-head"; : > "$COMMENTS"; say "No-review (head $own): self (no critical area)"
   (cd "$ORIGIN" && git reset -q --hard "$start" && git branch -qf pr "$own" && git branch -qf main "$own")
   (cd "$T/repo" && git reset -q --hard && git switch -q -f -C pr "$own" && git fetch -q origin)
 }
@@ -163,11 +168,12 @@ new; E=("${G[@]}" 'F_DURING=moves 15 x; touch "$LOCKED"'); S 5
 new; moves 15 x; E=("${G[@]}" "ONCE=$T/once"); S 5
 [ $rc = 0 ] && [ -e "$T/once" ] && [ "$(git -C "$ORIGIN" show "$(git -C "$ORIGIN" merge-tree --write-tree staging pr):b.txt" | tail -1)" = landed ]; ok "slipway land: a landing in the middle of the merge of staging is not undone" $?
 
-new; E=('F_TURN=[ $n != 2 ] || echo main > "$BASE"'); S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at base: PR #5 does not go to staging any more" ]] && ! merged; ok "slipway land: a base that somebody changed meanwhile stops it" $?
+new; E=(F_LAST_BASE=main); S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at base: PR #5 does not go to staging any more" ]] && ! merged; ok "slipway land: a base that somebody changed meanwhile stops it" $?
 # A conflict in a .md file only: the guard asks for no merge there, and GitHub would refuse the merge.
 new; (cd "$T/repo" && echo mine > n.md && git add n.md && git commit -qm n && git push -q origin pr); say "No-review (head $(here)): self"
 E=('F_DURING=(cd "$ORIGIN" && echo theirs > n.md && git add n.md && git commit -qm n)'); S 5; first="$last"; one=$rc; merged; two=$?; E=(A=1); S 5
 [ $one$two$rc = 111 ] && [[ "$first" == "LAND: STOPPED at conflict: origin/staging conflicts in n.md "* ]] && [ "$last" = "$first" ] && ! merged; ok "slipway land: a conflict in a .md file after the check is named, also at the second start" $?
+new; E=(F_CHECK_FAILS=1); S 5; (cd "$ORIGIN" && echo x >> b.txt && git commit -qam "staging: another file"); E=(A=1); S 5; [ $rc = 0 ] && [ "$(steps)" = "back all quick turn merge back railway " ] && git -C "$ORIGIN" merge-base --is-ancestor staging pr && grep -q "sha=$(tip)" "$LOG"; ok "slipway land: after a red, staging is taken in at the end also when it changed no file of the PR" $?
 new; E=(F_CHECK_FAILS=1); S 5; moves 15 x; E=(A=1); S 5; [ $rc = 0 ] && [ "$(steps)" = "back all quick turn merge back railway " ] && grep -q 'taken in at the end' <<< "$out" && grep -q "sha=$(tip)" "$LOG"; ok "slipway land: after a red it takes staging in at the end, so the passes of the head are kept" $?
 
 new; E=(A=1); moves 5 other; S 5; [ $rc = 1 ] && [[ "$last" == "LAND: STOPPED at conflict: origin/staging conflicts in a.txt "* ]] && as_found && ! grep -q ^receipt "$LOG"; ok "slipway land: a conflict stops it with the file, before the check" $?

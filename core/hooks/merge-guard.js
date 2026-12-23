@@ -114,8 +114,13 @@ function parseWaiver(body, head, word = 'No-review') {
   return m && head.startsWith(m[1].toLowerCase()) ? m[2].trim() : null;
 }
 
-/** Does this text ask for changes? It needs no word "review" and no commit: to end a waiver is the safe answer. A check receipt lists test names, so it never asks. */
-const asksChanges = (text) => !/^(?:Delta c|C)heck: /.test(text) && (/\b(?:request[\s_]+changes|changes[\s_]+requested)\b/i.test(text) || /\bREQUEST(?:S|ED)\s+CHANGES\b/.test(text));
+/**
+ * Does this text ask for changes? It needs no word "review" and no commit: to end a waiver is the safe answer. A check receipt
+ * lists test names and a waiver gives its reason, so they never ask; an approving verdict asks only in capitals.
+ */
+const asksChanges = (text) => !/^(?:(?:Delta c|C)heck: |No-(?:review|check)\b)/.test(text)
+  && (/\b(?:REQUEST(?:S|ED)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED)\b/.test(text)
+    || (/\b(?:request[\s_-]+changes|changes[\s_-]+requested)\b|^(?:verdict\W+)?requested[\s_-]+changes\b/im.test(text) && (parseVerdict(text) || {}).verdict !== 'approve'));
 
 /**
  * The waiver of a PR that counts, the one of the head before one of an older commit: { ok, why, reason }, or null without one.
@@ -270,20 +275,23 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
 
 /**
  * The files that differ between `head` and a merge of the base into `checked`, so whose own change is not the same, and that
- * `keep` asks for (default: not .md files); null when git cannot tell or `checked` is not an ancestor of `head`.
+ * `keep` asks for (default: not .md files). A file with a conflict counts too: somebody solved it by hand, and for a binary or
+ * a deleted file the tree of git holds one of the two sides, without marks. null when git cannot tell or `checked` is not an ancestor of `head`.
  */
 function nonTextSince(cwd, baseRef, checked, head, keep = (f) => !/\.md$/i.test(f)) {
   const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   const merge = (base) => {
-    try { return git(['merge-tree', '--write-tree', '--name-only', checked, base]); } catch (err) {
-      if (err.status !== 1) throw err; // 1: a conflict; its files are in the tree with the marks in them, so they differ
+    try { return git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', checked, base]); } catch (err) {
+      if (err.status !== 1) throw err; // 1: a conflict
       return err.stdout;
     }
   };
   try {
     git(['merge-base', '--is-ancestor', checked, head]);
+    const [tree, ...conflicts] = merge(git(['merge-base', baseRef, head])).split('\0');
     // No renames: a file moved into an owned folder is a new file there.
-    return git(['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', merge(git(['merge-base', baseRef, head])).split('\n')[0], `${head}^{tree}`]).split('\0').filter((f) => f && keep(f));
+    const differ = git(['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', tree, `${head}^{tree}`]).split('\0');
+    return [...new Set([...differ, ...conflicts])].filter((f) => f && keep(f));
   } catch {
     return null;
   }
