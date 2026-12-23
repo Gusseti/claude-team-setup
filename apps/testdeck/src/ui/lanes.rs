@@ -185,7 +185,7 @@ fn row(ui: &mut Ui, st: &mut State, l: &Lane, i: usize, snap: &Snapshot, shared:
         false => (Weight::Regular, p.mut_),
     };
     let room = ui.available_width() - 2.0 * theme::PAD - BUTTON - 8.0;
-    let words = line(ui, &words, 15.0, weight, ink, room.min(340.0));
+    let words = line(ui, &words, 13.0, weight, ink, room.min(340.0));
     let help = match &l.failure {
         Some(why) => (why.clone(), p.late),
         None => (about(l, snap), p.mut_),

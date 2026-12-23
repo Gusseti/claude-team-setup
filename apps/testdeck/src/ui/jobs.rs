@@ -795,7 +795,7 @@ fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, place: Place) -> Response {
         true => (Weight::Semi, p.late),
         false => (Weight::Regular, p.mut_),
     };
-    let galley = line(ui, &words, 15.0, weight, ink, (right - start) * 0.6);
+    let galley = line(ui, &words, 13.0, weight, ink, (right - start) * 0.6);
     let width = right - start - galley.size().x - 14.0;
     put(ui, pos2(right, y), Align2::RIGHT_CENTER, galley);
     name_and_who(ui, start, y, width, &named.name, &job.requester);
