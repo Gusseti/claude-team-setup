@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Smaller PRs and no second full check, owner 2026-12-23** ("Yes, all six" on the workflow review). A PR has at most 15 changed files (about 30 before): the median from open to merged was 0.5 hours up to 15 files, 1.3 for 16 to 40, 2.1 above that. After a passed full check, clean merges of the integration branch need only the small check.
 - **Quick checks first, owner 2026-12-22** ("Ok do all!" on the speed review). 53 of 301 runs of the cheap guards were red in 48 hours, most of them after the review and the long check had started.
   - `check-receipt.sh --quick <PR>` runs the diff guard, the guards, the type checks and lint a diff needs in one to two minutes, and lists every fault with its repair. A full check and `land.sh` run them first too and stop there. They go in front in the test queue.
   - The project lists its checks in `.claude/team/checks.json`, so a batch types only its test lists.

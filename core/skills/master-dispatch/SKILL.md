@@ -13,7 +13,7 @@ The Master Thread gives out work, keeps the overview and talks to the owner. It 
 - **At most 6 working threads (owner)**, everything counted. Before each launch `curl -s http://127.0.0.1:47123/status` must say `room_for_team: true`. A red staging is repaired at once, also above the limit: run the red suite once on clean `origin/staging` first; when it passes, there is nothing to repair.
 - Order: red staging, bugs by priority, then the rest, unless the owner says otherwise. No search for new work while planned issues are open (owner).
 - Two running batches never share an area (service folder, page, test folder).
-- A batch holds related issues of about 30 changed files together, at most 3 critical ones. A migration goes alone. An issue that two batches left unfinished is split first.
+- A batch holds related issues; each PR of it has at most 15 changed files (owner), at most 3 critical ones. A migration goes alone. An issue that two batches left unfinished is split first.
 - New threads only: a finished thread is not used again.
 
 ## Launch
