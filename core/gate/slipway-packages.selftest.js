@@ -178,6 +178,8 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
   for (const [at, during, begins] of [[1, '1-', 0], [2, '12', 3], [3, '-2', 3], [4, '22', 3], [5, '22', 4]].filter(([n]) => all || n === 3)) {
     again(); await step('swap', { NODE_OPTIONS: `--require ${fwd(path.join(home, 'kill.cjs'))}`, KILL_AT: String(at) });
     assert.strictEqual(seen(), during, `killed after rename ${at}`);
+    r = await step('state', { PACKAGES_OWNER: '1' });   // seen by somebody else while the renewal still lives
+    assert.match(r.out, at < 5 ? /a renewal runs now/ : /the renewal is done, process \d+ only cleans up the old install/);
     put(path.join(`${top}.next`, 'slipway-packages.json'), JSON.stringify({ owner: '999999', started: Date.now() }));   // the process is gone
     r = await step('state');
     assert.match(r.out, at < 5 ? /BROKEN: a renewal stopped half-way\. The old install lies in .*wShared\.old\. Run: slipway packages --renew/ : /up to date/);

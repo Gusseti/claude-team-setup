@@ -208,9 +208,9 @@ function ownClients() {
 
 function state() {
   const p = other();
-  if (p) say(`a renewal runs now (process ${p})`);
-  else if (exists(old)) { say(`BROKEN: a renewal stopped half-way. The old install lies in ${old}. Run: slipway packages --renew`); return 1; }
+  if (!p && exists(old)) { say(`BROKEN: a renewal stopped half-way. The old install lies in ${old}. Run: slipway packages --renew`); return 1; }
   const { commit, stale, fine, notes } = look();
+  if (p) say(stale.length || exists(old) ? `a renewal runs now (process ${p})` : `the renewal is done, process ${p} only cleans up the old install`);
   if (stale.length) say(`STALE: ${stale.map((s) => s.why).join('; ')}. Run: slipway packages --renew`);
   else say(`up to date with ${branch} ${commit.slice(0, 9)} (${fine.join(', ')})`);
   notes.forEach(say);
