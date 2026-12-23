@@ -106,7 +106,7 @@ fn a_job_that_waited_before_a_restart_goes_before_a_newer_one() {
     http(port, "POST", "/pause", Some(("application/json", "{}")));
     let ask = |extra: String| {
         let body = format!(
-            r#"{{"kind":"heavy","cwd":"x","command":"a","requester":"t","win_pid":{}{extra}}}"#,
+            r#"{{"kind":"script","cwd":"x","command":"a","requester":"t","win_pid":{}{extra}}}"#,
             std::process::id()
         );
         let (code, body) = http(port, "POST", "/acquire", Some(("application/json", &body)));
