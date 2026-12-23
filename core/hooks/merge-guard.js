@@ -14,6 +14,8 @@
 //   A request for changes after a waiver ends it, in a comment or in a GitHub review, whatever commit it names. `No-check`
 //   below follows the same rule.
 // It is refused when a verdict REQUEST CHANGES names the head or the last reviewed commit, or when nothing covers the head.
+// The button "Request changes" of GitHub refuses it too, also after an APPROVE, until that review is dismissed or a newer
+// APPROVE covers the head; a waiver does not answer it (the Master, 2026-12-23).
 //
 // A verdict comment holds the word review or verdict, a verdict word, and the reviewed commit, written as one of:
 // "head <sha>", "Head SHA: <sha>", "Head reviewed: <sha>", "verdict on <sha>", "review of <sha>", or a range `a..b`.
@@ -235,12 +237,28 @@ async function checkSetup(cwd) {
 }
 
 /**
- * { ok, reason } for a PR as `gh pr view --json headRefOid,comments` returns it.
+ * Is the PR stopped by the button "Request changes" of GitHub? Until that review is dismissed, or a newer APPROVE (a verdict
+ * comment or the button) covers the head. At the same second the request counts as later.
+ */
+function buttonStops(pr, head, sameChange) {
+  const reviews = pr.reviews || [];
+  const asked = reviews.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.submittedAt || '9').sort().pop();
+  if (!asked) return false;
+  const yes = [
+    ...reviews.filter((r) => r.state === 'APPROVED').map((r) => ({ at: r.submittedAt, sha: String((r.commit || {}).oid || '').toLowerCase() })),
+    ...(pr.comments || []).filter((c) => !asksChanges(c.body)).map((c) => ({ at: c.createdAt, ...parseVerdict(c.body) })).filter((c) => c.verdict === 'approve'),
+  ];
+  return !yes.some((y) => y.sha && y.at > asked && (head.startsWith(y.sha) || sameChange(y.sha, head)));
+}
+
+/**
+ * { ok, reason } for a PR as `gh pr view --json headRefOid,comments,reviews` returns it.
  * `sameChange(reviewedSha, head)` answers whether the head adds nothing of its own on top of the reviewed commit.
  */
 function judge(pr, sameChange = () => false) {
   const head = String(pr.headRefOid || '').toLowerCase();
   const short = head.slice(0, 9);
+  if (buttonStops(pr, head, sameChange)) return { ok: false, reason: `somebody asked for changes on GitHub (the button "Request changes"). The merge waits until that person dismisses it, or until a newer review verdict APPROVE covers the head ${short}` };
   const verdicts = (pr.comments || []).map((c) => parseVerdict(c.body)).filter(Boolean);
   const onHead = verdicts.filter((v) => head.startsWith(v.sha));
   if (onHead.some((v) => v.verdict === 'changes')) return { ok: false, reason: `a review verdict REQUEST CHANGES names the head ${short}: fix it and get a delta review of the new head` };

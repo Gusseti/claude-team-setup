@@ -114,6 +114,9 @@ struct AcquireBody {
     #[serde(default)]
     requeue_ok: bool,
     requeue_of: Option<Ticket>,
+    /// How long the client waited in the Slipway that ran before this one.
+    #[serde(default)]
+    waited_secs: u64,
     suites: Option<u32>,
     max_workers: Option<u32>,
     label: Option<String>,
@@ -152,7 +155,7 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 ram_gb: None,
                 quick: false,
             };
-            (s.acquire(req), true)
+            (s.acquire_again(req, b.waited_secs), true)
         }
         (None, None) => {
             return (

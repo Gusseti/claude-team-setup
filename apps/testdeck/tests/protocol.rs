@@ -96,6 +96,30 @@ fn json(body: &str) -> serde_json::Value {
 }
 
 #[test]
+fn a_job_that_waited_before_a_restart_goes_before_a_newer_one() {
+    let data = scratch("again");
+    let run = spawn(&data, 0, None);
+    let port = listening_port(&run);
+    http(port, "POST", "/pause", Some(("application/json", "{}")));
+    let ask = |extra: String| {
+        let body = format!(
+            r#"{{"kind":"heavy","cwd":"x","command":"a","requester":"t","win_pid":{}{extra}}}"#,
+            std::process::id()
+        );
+        let (code, body) = http(port, "POST", "/acquire", Some(("application/json", &body)));
+        assert_eq!(code, 200, "{body}");
+        json(&body)
+    };
+    assert_eq!(ask(String::new())["position"], 1);
+    // This test process must live a second, else its own age allows no waiting time.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    assert_eq!(ask(String::new())["position"], 2);
+    assert_eq!(ask(r#","waited_secs":0"#.into())["position"], 3);
+    let old = ask(r#","waited_secs":99999"#.into());
+    assert!(old["position"].as_u64().unwrap() <= 2, "{old}");
+}
+
+#[test]
 fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
     let data = scratch("flow");
     let run = spawn(&data, 0, None);

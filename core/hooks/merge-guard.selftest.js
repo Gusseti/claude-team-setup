@@ -83,7 +83,8 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   // A request for changes given as a GitHub review ends it too, by time; at the same second it counts as later.
   const gh = (state, body, submittedAt) => ({ ...pr('an older comment', text), reviews: [{ author: { login: 'x' }, state, body, submittedAt, commit: { oid: HEAD } }] });
   for (const [state, body] of [['CHANGES_REQUESTED', ''], ['COMMENTED', 'Verdict: REQUEST CHANGES']]) {
-    for (const [at, ok] of [['2026-12-01T10:00:00Z', true], ['2026-12-01T10:00:01Z', false], ['2026-12-01T10:00:02Z', false]]) assert.strictEqual(ask(gh(state, body, at), on(WAIVED)).ok, ok, `${state} at ${at}`);
+    // A waiver answers words, not the button: that one waits for a dismissal or an APPROVE.
+    for (const [at, ok] of [['2026-12-01T10:00:00Z', ask === judgeCheck || state === 'COMMENTED'], ['2026-12-01T10:00:01Z', false], ['2026-12-01T10:00:02Z', false]]) assert.strictEqual(ask(gh(state, body, at), on(WAIVED)).ok, ok, `${state} at ${at}`);
   }
   for (const [state, body] of [['APPROVED', ''], ['COMMENTED', 'a question'], ['DISMISSED', 'Verdict: REQUEST CHANGES']]) assert.strictEqual(ask(gh(state, body, '2026-12-01T10:00:02Z'), on(WAIVED)).ok, true, state);
   // The rule is the same for a waiver of the head itself.
@@ -95,6 +96,24 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   assert.strictEqual(ask(pr(onHead, NO, onHead)).ok, true);
   assert.strictEqual(ask(pr(onHead, text), () => false).ok, true, 'the waiver of the head counts before a later one of an older commit');
 }
+// The button "Request changes" on GitHub stops the merge until that review is dismissed or a newer APPROVE covers the head (the Master, 2026-12-23).
+const APPROVE = 'Review: Opus, reviewed head 164e17809. Verdict: APPROVE.';
+const button = (state, submittedAt, oid = HEAD) => ({ author: { login: 'x' }, state, body: '', submittedAt, commit: { oid } });
+const pressed = (comments, ...reviews) => judge({ ...pr(...comments), reviews }, on(WAIVED));
+assert.match(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z')).reason, /asked for changes on GitHub.*dismiss/s);
+assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, 'at the same second it counts as later');
+assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z', '1111111')).ok, false, 'also one given on an older commit');
+assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', undefined)).ok, false, 'one without a time');
+assert.strictEqual(pressed([APPROVE], button('DISMISSED', '2026-12-01T10:00:05Z')).ok, true);
+assert.strictEqual(pressed(['a comment', APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, true, 'a newer APPROVE');
+assert.strictEqual(pressed([APPROVE, APPROVE.replace('164e17809', '1111111')], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, 'a newer APPROVE of a commit that is not the head');
+assert.strictEqual(pressed(['a comment', APPROVE.replace('164e17809', WAIVED)], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, true, 'the head only merges the base on top of the approved commit');
+assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z'), button('APPROVED', '2026-12-01T10:00:06Z')).ok, true, 'the button Approve after it');
+assert.strictEqual(pressed([APPROVE], button('APPROVED', '2026-12-01T10:00:05Z'), button('CHANGES_REQUESTED', '2026-12-01T10:00:06Z')).ok, false);
+assert.strictEqual(pressed([APPROVE], button('CHANGES_REQUESTED', '2026-12-01T10:00:05Z'), button('COMMENTED', '2026-12-01T10:00:06Z')).ok, false, 'a later comment does not take it back');
+
+assert.strictEqual(pressed(['a comment', 'Review: Opus, reviewed head 164e17809. My earlier APPROVED is withdrawn. Verdict: REQUEST CHANGES.'], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, 'a later comment that asks for changes is no APPROVE');
+
 // A waiver never replaces a review of the same commit that asked for changes: refused on that commit, so also after a merge of the base.
 const NO_SAME = `Review: Opus, reviewed head ${WAIVED}. Verdict: REQUEST CHANGES.`;
 assert.match(judge(pr(NO_SAME, NO_REVIEW), on(WAIVED)).reason, /does not count .*REQUEST CHANGES names 52c5f1470 too/);
