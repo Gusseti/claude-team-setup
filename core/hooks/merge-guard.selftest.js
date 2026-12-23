@@ -78,7 +78,7 @@ for (const [ask, text, word] of [[judge, NO_REVIEW, 'No-review'], [judgeCheck, N
   assert.strictEqual(ask(pr(text, NO, text), on(WAIVED)).ok, true, 'a new waiver after it counts again');
   assert.strictEqual(ask(pr(`${NO}\n${text}`), on(WAIVED)).ok, false, 'a request for changes that holds the line is no waiver');
   // The words of a request for changes, and the ones that are none.
-  for (const no of ['REQUEST CHANGES: the lock is missing', 'CHANGES REQUESTED', 'REQUEST_CHANGES', 'Request changes', 'Verdict: changes requested.', 'REQUEST-CHANGES', 'Requested changes: the lock']) assert.strictEqual(ask(pr(text, no), on(WAIVED)).ok, false, no);
+  for (const no of ['REQUEST CHANGES: the lock is missing', 'CHANGES REQUESTED', 'REQUEST_CHANGES', 'Request changes', 'Verdict: changes requested.', 'REQUEST-CHANGES', 'Requested changes: the lock', 'No-review is not enough here, this touches stock: REQUEST CHANGES.', 'No-review is wrong here, request changes: the lock is missing', 'No-check (head 164e17809): docs\n\nVerdict: REQUEST CHANGES, the lock is missing']) assert.strictEqual(ask(pr(text, no), on(WAIVED)).ok, false, no);
   for (const other of ['Review: Opus, reviewed head 164e17809. All changes requested are in. Verdict: APPROVE.', 'The user requested changes to the colours, for another PR', 'Delta check: PASS (head 164e17809)\n- PASS: request changes flow.test.ts']) assert.strictEqual(ask(pr(text, other), on(WAIVED)).ok, true, other);
   // A request for changes given as a GitHub review ends it too, by time; at the same second it counts as later.
   const gh = (state, body, submittedAt) => ({ ...pr('an older comment', text), reviews: [{ author: { login: 'x' }, state, body, submittedAt, commit: { oid: HEAD } }] });

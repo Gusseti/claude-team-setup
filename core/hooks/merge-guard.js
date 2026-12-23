@@ -116,11 +116,12 @@ function parseWaiver(body, head, word = 'No-review') {
 
 /**
  * Does this text ask for changes? It needs no word "review" and no commit: to end a waiver is the safe answer. A check receipt
- * lists test names and a waiver gives its reason, so they never ask; an approving verdict asks only in capitals.
+ * lists test names, so it never asks; a waiver line with its reason and an approving verdict ask only in capitals.
  */
-const asksChanges = (text) => !/^(?:(?:Delta c|C)heck: |No-(?:review|check)\b)/.test(text)
+const asksChanges = (text) => !/^(?:Delta c|C)heck: /.test(text)
   && (/\b(?:REQUEST(?:S|ED)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED)\b/.test(text)
-    || (/\b(?:request[\s_-]+changes|changes[\s_-]+requested)\b|^(?:verdict\W+)?requested[\s_-]+changes\b/im.test(text) && (parseVerdict(text) || {}).verdict !== 'approve'));
+    || (/\b(?:request[\s_-]+changes|changes[\s_-]+requested)\b|^(?:verdict\W+)?requested[\s_-]+changes\b/im.test(text)
+      && !new RegExp(`^No-(?:review|check)\\b[^\\n:]*?${SHA}[^\\n:]*:`, 'i').test(text) && (parseVerdict(text) || {}).verdict !== 'approve'));
 
 /**
  * The waiver of a PR that counts, the one of the head before one of an older commit: { ok, why, reason }, or null without one.
