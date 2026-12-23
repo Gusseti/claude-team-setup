@@ -269,19 +269,21 @@ function sameOwnChange(cwd, baseRef, reviewed, head) {
 }
 
 /**
- * The files whose own change against baseRef differs between `checked` and `head` and that `keep` asks for (default: not
- * .md files); null when git cannot tell or `checked` is not an ancestor of `head`. A merge of the base changes no file's own change.
+ * The files that differ between `head` and a merge of the base into `checked`, so whose own change is not the same, and that
+ * `keep` asks for (default: not .md files); null when git cannot tell or `checked` is not an ancestor of `head`.
  */
 function nonTextSince(cwd, baseRef, checked, head, keep = (f) => !/\.md$/i.test(f)) {
-  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const merge = (base) => {
+    try { return git(['merge-tree', '--write-tree', '--name-only', checked, base]); } catch (err) {
+      if (err.status !== 1) throw err; // 1: a conflict; its files are in the tree with the marks in them, so they differ
+      return err.stdout;
+    }
+  };
   try {
     git(['merge-base', '--is-ancestor', checked, head]);
-    // No renames: a file moved into an owned folder is a new file there. A header that does not parse throws: cannot tell.
-    const own = (sha) => new Map(git(['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', `${baseRef}...${sha}`]).split(/^(?=diff --git )/m).filter(Boolean)
-      .map((c) => [/^diff --git a\/(.+) b\/\1$/m.exec(c)[1], (/^Binary files /m.test(c) ? c : c.replace(/^index .*$/m, '')).replace(/^@@[^@]*@@/gm, '@@')]));
-    const a = own(checked);
-    const b = own(head);
-    return [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f) && keep(f));
+    // No renames: a file moved into an owned folder is a new file there.
+    return git(['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', merge(git(['merge-base', baseRef, head])).split('\n')[0], `${head}^{tree}`]).split('\0').filter((f) => f && keep(f));
   } catch {
     return null;
   }

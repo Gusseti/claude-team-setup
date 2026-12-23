@@ -280,6 +280,7 @@ try {
   write('a.txt', 'one\nTWO!\nthree\n');
   git('add', '-A'); git('commit', '-q', '-m', 'solved by hand');
   assert.strictEqual(sameOwnChange(repo, 'base-b', merged, git('rev-parse', 'HEAD')), false, 'a conflict solved by hand');
+  assert.deepStrictEqual(nonTextSince(repo, 'base-b', merged, git('rev-parse', 'HEAD')), ['a.txt'], 'only the file of the conflict');
   git('checkout', '-q', 'pr'); write('a.txt', 'one\nTWO\nthree\n');
   git('add', '-A'); git('commit', '-q', '-m', 'the space away');
   write('a.txt', 'one\nTWO\nthree\nfour\n');
@@ -299,8 +300,10 @@ try {
   const c1 = git('rev-parse', 'HEAD');
   write('code.js', lines(25)); git('add', '-A'); git('commit', '-q', '-m', 'the added line in another function');
   assert.strictEqual(sameOwnChange(repo, 'base-c', c1, git('rev-parse', 'HEAD')), false, 'an added line that moved');
+  assert.deepStrictEqual(nonTextSince(repo, 'base-c', c1, git('rev-parse', 'HEAD')), ['code.js'], 'the same for the text-only waiver and the approval of the owner');
   write('code.js', lines(5)); fs.writeFileSync(path.join(repo, 'latin.txt'), Buffer.from([0x61, 0xf8, 0x0a])); git('add', '-A'); git('commit', '-q', '-m', 'one byte');
   assert.strictEqual(sameOwnChange(repo, 'base-c', c1, git('rev-parse', 'HEAD')), false, 'one byte of a file that is not UTF-8');
+  assert.deepStrictEqual(nonTextSince(repo, 'base-c', c1, git('rev-parse', 'HEAD')), ['latin.txt']);
   let top3 = c1;
   for (const n of [1, 2, 3]) {
     git('checkout', '-q', 'base-c'); write('old.txt', `${lines(-1)}end ${n}\n`); git('add', '-A'); git('commit', '-q', '-m', `base c${n}`);
