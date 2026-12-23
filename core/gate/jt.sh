@@ -224,6 +224,17 @@ _jt_requeue() {
   [ "$JT_REQUEUES" -lt 3 ] && ok=1
   TD_REQUEUE_OK=$ok TD_REQUEUE_OF=$old slot_take
 }
+# _jt_own_workers <args>: _jt_own = the worker count the caller names, in any of jest's ways to write it, "" for none; a share of
+# the cores ("50%") is counted out.
+_jt_own_workers() {
+  local a skip=""; _jt_own=""
+  for a in "$@"; do
+    [ -z "$skip" ] || { _jt_own="$a"; skip=""; continue; }
+    case "$a" in --maxWorkers|-w) skip=1 ;; --maxWorkers=*|-w=*) _jt_own="${a#*=}" ;; --runInBand|-i) _jt_own=1 ;; esac
+  done
+  case "$_jt_own" in ""|%|*[!0-9%]*|*%?*) ;; *%)
+    _jt_own=$(( 10#${_jt_own%\%} * $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) / 100 )); [ "$_jt_own" -ge 1 ] || _jt_own=1 ;; esac
+}
 # Slipway 1.0 job facts (T5; td_acquire sends them, 0.1.x ignores them): the test paths as the label, whether the run
 # needs a DB lane, the suite count when every path names a test file (or the list's file count), and the most workers
 # it will use, only when the caller names a count: the broker caps and sizes every other grant itself.
@@ -242,11 +253,7 @@ if [ -z "$JT_NESTED" ]; then
         *) TD_SUITES=""; break ;; esac
     done <<< "$JT_PATTERNS"
   fi
-  TD_MAX_WORKERS=""; _jt_skip=""
-  for _a in "$@"; do
-    [ -z "$_jt_skip" ] || { TD_MAX_WORKERS="$_a"; _jt_skip=""; continue; }
-    case "$_a" in --maxWorkers|-w) _jt_skip=1 ;; --maxWorkers=*|-w=*) TD_MAX_WORKERS="${_a#*=}" ;; --runInBand|-i) TD_MAX_WORKERS=1 ;; esac
-  done
+  _jt_own_workers "$@"; TD_MAX_WORKERS="$_jt_own"
   # Without a number of the caller the run is elastic: testdeck-runner.js asks Slipway all the time how many workers it may
   # use, so it grows when cores come free and gives some back when another job needs them (owner 2026-12-19).
   TD_ELASTIC=""; [ -z "$TD_MAX_WORKERS" ] && TD_ELASTIC=1
@@ -309,9 +316,11 @@ case " $* " in *" --selectProjects"*|*" --projects"*|*" --listTests "*) ;; *)
   fi ;;
 esac
 _jt_wcaller=""
-case " $* " in *" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *" --maxWorkers"*|*" -w "*|*" -w="*) _jt_wcaller=1
+case " $* " in *" --runInBand "*|*" -i "*) _jt_wcaller="the caller" ;; *" --maxWorkers"*|*" -w "*|*" -w="*) _jt_wcaller="the caller"
  # Slipway decides the workers (owner 2026-12-23): a number of the caller only lowers what it grants.
- if [ -n "${TD_TICKET:-}" ] && [ -n "${TD_WORKERS:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ]; then
+ _jt_own_workers "$@"
+ if [ -n "${TD_TICKET:-}" ] && [ -n "${TD_WORKERS:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && ! [ "$_jt_own" -le "$TD_WORKERS" ] 2>/dev/null; then
+  _jt_wcaller="Slipway, which granted fewer than the caller named"
   _jt_args=(); _jt_skip=""
   for _a in "$@"; do
     if [ -n "$_jt_skip" ]; then _jt_skip=""; continue; fi
@@ -344,7 +353,7 @@ case " $* " in *" --runInBand "*|*" -i "*) _jt_wcaller=1 ;; *" --maxWorkers"*|*"
 # learn R196: with the caller's own flag the line named the broker's JT_WORKERS from the environment (B466 saw 10 while
 # --maxWorkers=2 ran); it now says what jest gets.
 if [ -n "$_jt_wcaller" ]; then
-  echo "jt: workers from the caller ($(printf '%s\n' "$@" | grep -m1 -E '^(--maxWorkers|-w$|--runInBand$|-i$)'))" >&2
+  echo "jt: workers from $_jt_wcaller ($(printf '%s\n' "$@" | grep -m1 -E '^(--maxWorkers|-w$|-w=|--runInBand$|-i$)'))" >&2
 else echo "jt: --maxWorkers=$JT_WORKERS" >&2; fi
 
 # The runner that follows Slipway's worker count; without an answer from Slipway it keeps the number above.
