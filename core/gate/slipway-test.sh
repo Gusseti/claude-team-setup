@@ -4,7 +4,7 @@
 # Works from any folder of a worktree. A path may start at the current folder, the top of the worktree or the folder with the jest
 # config; a folder means the test files in it. Which files need the real database it asks the project (TEAM_RELATED_TESTS_CMD, also
 # used by check-receipt.sh); --rdb forces it. Files of both kinds make two runs.
-# Every other option goes to jt.sh as it is (-t '<name>', --shard 1/2, --full). A list of the caller (--files-from <file>, its paths
+# Every other option goes to jt.sh as it is (-t '<name>', --full). A list of the caller (--files-from <file>, its paths
 # from the jest folder) also stays as it is: --rdb is then yours to give.
 # Output and exit code are those of jt.sh; of two runs, the first that is not 0. 2: wrong use, nothing ran.
 set -u
@@ -13,6 +13,7 @@ stop() { echo "slipway: $*" >&2; exit 2; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 unix() { case "$1" in [A-Za-z]:[\\/]*) cygpath -u "$1" ;; *) printf '%s' "${1//\\//}" ;; esac; }
 abs() { (cd "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd; }); }   # one spelling of a folder, so that two can be compared
+only_tests() { grep -E '\.(test|spec)\.[cm]?[jt]sx?$'; }
 named=(); opts=(); rdb=""; full=(); list=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -21,7 +22,8 @@ while [ $# -gt 0 ]; do
     --full) full=(--full) ;;
     --files-from) list="${2:-}"; [ -n "$list" ] || stop "--files-from takes a file"; shift ;;
     --files-from=*) list="${1#*=}" ;;
-    --selectProjects|--projects) opts+=("$1"); while [ $# -gt 1 ] && [[ $2 != -* ]]; do opts+=("$2"); shift; done ;;
+    # Takes several words, but never a test file.
+    --selectProjects|--projects) opts+=("$1"); while [ $# -gt 1 ] && [[ $2 != -* ]] && ! only_tests <<< "$2" >/dev/null; do opts+=("$2"); shift; done ;;
     # The options jt.sh reads with a value.
     --config|-c|--rootDir|--maxWorkers|-w|--testTimeout|--reporters|-t|--testNamePattern|--cacheDirectory|--outputFile|--shard|--seed)
       opts+=("$1"); [ $# = 1 ] || { opts+=("$2"); shift; } ;;
@@ -40,7 +42,6 @@ fi
 cd "$top" || exit 2
 # From here on a path starts at the top of the worktree.
 files_of() { git -c core.quotePath=false ls-files -co --exclude-standard -- "$@" | while IFS= read -r f; do [ ! -e "$f" ] || printf '%s\n' "$f"; done; }
-only_tests() { grep -E '\.(test|spec)\.[cm]?[jt]sx?$'; }
 mapfile -t jest < <(files_of '*jest.config.*' | sed 's|^[^/]*$|./&|; s|/[^/]*$||' | sort -u)
 [ "${#jest[@]}" -gt 0 ] || stop "no jest.config file in $top"
 # jest_of <folder>: the nearest folder upwards with a jest config.
@@ -64,6 +65,9 @@ if [ "${#named[@]}" -gt 0 ]; then
       if [ -d "$f" ]; then f="$(abs "$f")/."; else f="$(abs "${f%/*}")/${f##*/}"; fi
       [[ $f = "$top"/* ]] || continue
       f="${f#"$top"/}"; [ "$f" = . ] || f="${f%/.}"
+      if [ -d "$f" ] && [ -z "${JT_ALLOW_ALL:-}" ]; then
+        for j in "${jest[@]}"; do [ "$f" != . ] && [[ $j/ != "$f"/* ]] || stop "$n holds the whole test suite of $j: name test files or a folder in it (the whole suite is gate.sh; JT_ALLOW_ALL=1 allows it)"; done
+      fi
       if [ -d "$f" ]; then mapfile -t found < <(files_of ":(literal)$f" | only_tests); else found=("$f"); fi
       [ -z "${found[*]}" ] || break
     done
@@ -103,7 +107,8 @@ jt() {
   if [ "${first[*]}" = --rdb ] && [ -r "$client" ] && [ -r "$schema" ] && ! cmp -s <(tr -d ' \t\r' < "$client") <(tr -d ' \t\r' < "$schema"); then
     echo "slipway: the generated Prisma client is not from this worktree's schema.prisma; if this branch changes the schema, run slipway worktree --own-client" >&2
   fi
-  (cd "$dir" && exec bash "$here/jt.sh" "${first[@]}" "${full[@]}" "${opts[@]}" "${names[@]}")
+  # Names first: behind an option such as --selectProjects or --testPathIgnorePatterns=x jest reads them as its values.
+  (cd "$dir" && exec bash "$here/jt.sh" "${first[@]}" "${full[@]}" "${names[@]}" "${opts[@]}")
 }
 [ -z "$rdb" ] || { jt --rdb "${files[@]}"; exit $?; }
 [ "${#files[@]}" -gt 0 ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { jt "" "${files[@]}"; exit $?; }
@@ -125,7 +130,11 @@ for ask in files branch; do
   done
 done
 [ "${#left[@]}" = 0 ] || echo "slipway: the project does not say whether ${#left[@]} test file(s) need the real database, so they run with --rdb" >&2
-real+=("${left[@]}"); rc=0
+real+=("${left[@]}"); rc=0; r=0
 [ "${#plain[@]}" = 0 ] || jt "" "${plain[@]}" || rc=$?
-[ "${#real[@]}" = 0 ] || { jt --rdb "${real[@]}"; r=$?; [ $rc != 0 ] || rc=$r; }
+[ "${#real[@]}" = 0 ] || jt --rdb "${real[@]}" || r=$?
+# The totals above this line are only those of the second run.
+said() { if [ "$1" = 0 ]; then printf PASS; else printf 'RED (exit %s)' "$1"; fi; }
+[ "${#plain[@]}" = 0 ] || [ "${#real[@]}" = 0 ] || echo "slipway: two runs: without the real database $(said $rc), with it $(said $r)"
+[ $rc != 0 ] || rc=$r
 exit $rc

@@ -59,9 +59,10 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   });
   const refused = (cwd, more, args, say, why) => ran(cwd, more, args, [], why, 2, say);
   const settle = async () => {
-    const all = cases; cases = [];
-    const lanes = await Promise.allSettled(Array.from({ length: 6 }, async () => { while (all.length) await all.shift()(); }));
-    for (const l of lanes) if (l.reason) throw l.reason; // only now: a run still going holds the temp folder
+    const all = cases, red = []; cases = [];
+    await Promise.all(Array.from({ length: 6 }, async () => { while (all.length) await all.shift()().catch((e) => red.push(e)); }));
+    for (const e of red.slice(1)) console.error(`also red: ${e.message}`);
+    if (red.length) throw red[0]; // only now: a run still going holds the temp folder
   };
 
   // T1: a path from the current folder, the top, the jest folder, absolute, with backslashes.
@@ -73,11 +74,14 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   refused('repo', {}, ['test', 'tests/units/a.test.ts', 'units/nope.test.ts'], /^slipway: no such test file: units\/nope\.test\.ts$/m, 'a path without a file');
   write('repo/docs/x.md', 'x\n');
   refused('repo', {}, ['test', 'docs'], /^slipway: no such test file: docs$/m, 'a folder without tests');
+  // A folder with a jest config in it is the whole suite, which jt.sh refuses too.
+  for (const [cwd, all] of [['repo', 'tests'], ['repo', '.'], ['repo/tests', '.'], ['repo/server', '..'], ['repo', fwd('repo/tests')]]) refused(cwd, {}, ['test', all], /^slipway: .* holds the whole test suite of tests: /m, `${all} from ${cwd}`);
+  ran('repo', { JT_ALLOW_ALL: '1' }, ['test', '--rdb', 'tests'], ['tests: <--rdb> list<app/[id]/page.test.ts db/x.test.ts gone.test.ts units/a.test.ts units/b.test.ts >'], 'the whole suite on purpose');
   // T2: the project says which file needs the real database.
   const both = ['test', 'units/a.test.ts', 'db/x.test.ts'];
-  ran('repo', {}, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'two runs');
-  ran('repo', { F_RED: 'units/a.test.ts' }, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'the first is red', 3);
-  ran('repo', { F_RED: 'db/x.test.ts' }, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'the second is red', 3);
+  ran('repo', {}, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'two runs', 0, /\nslipway: two runs: without the real database PASS, with it PASS\n$/);
+  ran('repo', { F_RED: 'units/a.test.ts' }, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'the first is red', 3, /\nslipway: two runs: without the real database RED \(exit 3\), with it PASS\n$/);
+  ran('repo', { F_RED: 'db/x.test.ts' }, both, ['tests: <units/a.test.ts>', 'tests: <--rdb> <db/x.test.ts>'], 'the second is red', 3, /\nslipway: two runs: without the real database PASS, with it RED \(exit 3\)\n$/);
   ran('repo', {}, ['test', 'units/a.test.ts', '--full', '--rdb'], ['tests: <--rdb> <--full> <units/a.test.ts>'], '--rdb forces it, in the order jt.sh wants');
   ran('repo', { TEAM_RELATED_TESTS_CMD: '' }, both, ['tests: <units/a.test.ts> <db/x.test.ts>'], 'a project without the command');
   // The branch's own list answers when the command does not take test files; a file nobody knows runs where every test can.
@@ -93,8 +97,11 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   write(copy, 'model A {\r\n\tid   Int\r\n}\r\n'); ran('repo', {}, db, dbRun, 'the same schema', 0, quiet); await settle();
   write(copy, 'model B {\n}\n'); ran('repo', {}, db, dbRun, 'another schema', 0, /^slipway: .*slipway worktree --own-client/m);
   ran('repo', {}, ['test', 'units/a.test.ts'], A, 'another schema, no real database', 0, quiet);
-  // T4: the options of jt.sh stay as they are.
-  ran('repo', {}, ['test', '-t', 'a (b) /api/x', 'units/a.test.ts', '--shard', '1/2', '--ci'], ['tests: <-t> <a (b) /api/x> <--shard> <1/2> <--ci> <units/a.test.ts>'], 'options');
+  // T4: the options of jt.sh stay as they are, behind the names: jest takes the words behind some options as their values.
+  ran('repo', {}, ['test', 'units/a.test.ts', '--selectProjects', 'db', 'two'], ['tests: <units/a.test.ts> <--selectProjects> <db> <two>'], 'an option with several values');
+  ran('repo', {}, ['test', '--selectProjects', 'unit', 'units/a.test.ts'], ['tests: <units/a.test.ts> <--selectProjects> <unit>'], 'a test file is no project');
+  ran('repo', {}, ['test', '--testPathIgnorePatterns=foo', 'tests/app/[id]/page.test.ts'], ['tests: list<app/[id]/page.test.ts > <--testPathIgnorePatterns=foo>'], 'the same with a list');
+  ran('repo', {}, ['test', '-t', 'a (b) /api/x', 'units/a.test.ts', '--shard', '1/2', '--ci'], ['tests: <units/a.test.ts> <-t> <a (b) /api/x> <--shard> <1/2> <--ci>'], 'options');
   write('repo/server/l.txt', 'units/b.test.ts\n');
   ran('repo/server', {}, ['test', '--rdb', '--files-from', 'l.txt'], ['tests: <--rdb> list<units/b.test.ts >'], 'a list of the caller, found from the jest folder');
   ran('repo/server', {}, ['test', '--files-from=l.txt'], ['tests: list<units/b.test.ts >'], 'the same with =');
@@ -105,7 +112,7 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   fs.rmSync(fwd('repo/tests/gone.test.ts')); write('repo/tests/units/a.test.ts', '2\n'); write('repo/server/src/a.ts', '2\n');
   git('add', '-A'); git('commit', '-q', '-m', 'work');
   write('repo/tests/units/b.test.ts', '2\n'); write('repo/tests/db/new.test.ts', '1\n');
-  ran('repo/server', {}, ['test', '-t', 'x'], ['tests: <-t> <x> <units/a.test.ts> <units/b.test.ts>', 'tests: <--rdb> <-t> <x> <db/new.test.ts>'], 'committed, changed and new files', 0, /^slipway: .*3 test file\(s\)/m);
+  ran('repo/server', {}, ['test', '-t', 'x'], ['tests: <units/a.test.ts> <units/b.test.ts> <-t> <x>', 'tests: <--rdb> <db/new.test.ts> <-t> <x>'], 'committed, changed and new files', 0, /^slipway: .*3 test file\(s\)/m);
   await settle();
   refused('.', {}, ['test'], /^slipway: not inside a git worktree$/m, 'outside a repository');
   write('repo/client/jest.config.ts', '\n'); write('repo/client/c.test.ts', '1\n');
@@ -129,6 +136,7 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   await settle();
   const help = (await slipway('repo', {})).out;
   assert.match(help, /^ {2}slipway test /m); assert.match(help, /^ {2}slipway check /m);
+  assert.doesNotMatch((await slipway('repo', {}, 'test', '--help')).out, /shard/, 'jt.sh is red for a part of several files');
   for (const c of ['test', 'check']) assert.match((await slipway('repo', {}, c, '--help')).out, new RegExp(`^slipway ${c} `), `${c} --help`);
   console.log('slipway-test.selftest: PASS');
 } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } })();

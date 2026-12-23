@@ -12,7 +12,7 @@ const http = require('http');
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
 const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
-const SKIP = /slipway(?:\.sh)?\s+(?:test|check)\b|slipway-(?:test|check)\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
+const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 
 // Command segments split on && || ; | and newlines outside quotes, so a | inside grep "a|b" is not a pipe.
@@ -158,9 +158,9 @@ if (require.main === module && process.argv[2] !== '--self-test') {
   g('(cd tests && bash ~/.claude/gate/jt.sh a)', true); g('echo "jt.sh now refuses" >> mem.md', false); g('grep -n jt.sh README.md', false); g('cp jt.sh jt.sh.bak', false);
   g('git ls-files | grep -E "client|slots.sh|jt.sh"', false);
   t('grep -iE "tsc|jt\\.sh|npm run typecheck" a.md | head', false); t('cd server && npm run typecheck | tail -3', true); g('bash jt.sh a', true); g('~/.claude/gate/jt.sh a', true);
-  // slipway test is a jt.sh call, by every way to type it; slipway check, like check-receipt.sh, queues its own parts. The other commands are neither.
+  // slipway test is a jt.sh call, by every way to type it. slipway check is judged as check-receipt.sh is: not itself, but a raw heavy command beside it.
   for (const c of ['slipway test a.test.ts', 'cd tests && slipway test', 'X=1 timeout 120 slipway test --rdb a', 'bash ~/.claude/gate/slipway.sh test a', '~/.local/bin/slipway test a', 'bash ~/.claude/gate/slipway-test.sh a', '(slipway test a) 2>&1 | tail -5']) { g(c, true); t(`npm run typecheck; ${c}`, false); }
-  for (const c of ['slipway check 5', "slipway check --full 5 --check 'cd server && npx tsc'", 'bash ~/.claude/gate/slipway.sh check']) { g(c, false); t(`npm run typecheck; ${c}`, false); }
+  for (const c of ['slipway check 5', "slipway check --full 5 --check 'cd server && npx tsc'", 'bash ~/.claude/gate/slipway.sh check', 'bash ~/.claude/gate/check-receipt.sh --quick 5']) { g(c, false); t(c, false); t(`cd server && npm run typecheck && ${c}`, true); }
   for (const c of ['slipway why', 'slipway status', 'slipway land 5', 'slipway packages', 'slipway why test', 'echo slipway test', 'grep -rn "slipway test" core', 'git commit -m "slipway test"']) g(c, false);
   for (const c of ['why', 'status', 'land 5', 'packages']) t(`npm run typecheck; slipway ${c}`, true);
   const dt = (st, ti, want) => { const got = JSON.stringify(decide(st, ti)?.input ?? null); if (got !== want) { console.error('FAIL decide', got, want); process.exitCode = 1; } };
