@@ -1,4 +1,4 @@
-//! The priority file of the one who hands out the work: `priorities.txt` in Testdeck's data folder, read at every
+//! The priority file of the one who hands out the work: `priorities.txt` in Slipway's data folder, read at every
 //! admission. One line per rule, `<name> = <number>`; the first line that fits decides, a higher number goes first, and
 //! a job no line fits has 0. The name is that of a batch, a checkout or a folder, or a thread id. `TD_PRIORITY` of the
 //! client wins over the file.

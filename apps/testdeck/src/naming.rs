@@ -732,12 +732,12 @@ mod tests {
             (Cat::Builds, "Local stack: client build (webpack)")
         );
         let cargo = n(
-            "testdeck: cargo test",
+            "slipway: cargo test",
             "heavy.sh bash -c cargo test --locked 2>&1 | head",
         );
         assert_eq!(
             (cargo.cat, &*cargo.name),
-            (Cat::Tests, "Testdeck: cargo test")
+            (Cat::Tests, "Slipway: cargo test")
         );
     }
 

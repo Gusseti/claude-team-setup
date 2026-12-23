@@ -39,7 +39,7 @@ FORCE="${RDB_FORCE_LANE:-}"
 # starts the first free lane that is down, and every run records its use so idle lanes are shut down after a while.
 ONDEMAND="${TEAM_RDB_LANE_SCRIPTS:+1}"
 LANES_IDLE="$(dirname "${BASH_SOURCE[0]}")/lanes-idle.sh"
-# Testdeck 1.0 (T6): a run under a Testdeck ticket (TD_TICKET from the caller's slot_take) tells the broker its phase
+# Slipway 1.0 (T6): a run under a Slipway ticket (TD_TICKET from the caller's slot_take) tells the broker its phase
 # ("lane-wait" while it waits for or starts a lane, so the stall guard leaves it alone; "run" once it holds one) and its
 # lane, and writes the ticket into the lane lock, so the DB lanes page can name the job. 0.1.x ignores both.
 TD_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"

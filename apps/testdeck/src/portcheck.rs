@@ -33,23 +33,23 @@ pub fn classify(image: Option<&str>) -> Owner {
 
 /// The text the window shows when the port is taken.
 pub fn message(port: u16, owner: &Owner) -> String {
-    let tail = "Testdeck did not start a second queue and changed nothing.";
+    let tail = "Slipway did not start a second queue and changed nothing.";
     match owner {
         Owner::Toolboks => format!(
             "Port {port} is used by the Testdeck add-on inside Toolboks. Only one queue can run on a PC. In Toolboks, \
              open the Add-ons page and turn the Testdeck add-on off (or remove it), then press Try again. {tail}"
         ),
         Owner::OtherTestdeck(path) => format!(
-            "Port {port} is used by another copy of Testdeck ({path}). Look for its icon in the tray area of the \
+            "Port {port} is used by another copy of Slipway ({path}). Look for its icon in the tray area of the \
              taskbar, right-click it and choose Quit, then press Try again. {tail}"
         ),
         Owner::Program(name) => format!(
-            "Port {port} is used by {name}. Close that program, or give Testdeck another port in Settings and in the \
+            "Port {port} is used by {name}. Close that program, or give Slipway another port in Settings and in the \
              TESTDECK_PORT variable of the scripts, then press Try again. {tail}"
         ),
         Owner::Unknown => format!(
-            "Port {port} is used by a program Testdeck cannot name. It may be the Testdeck add-on of Toolboks, \
-             another copy of Testdeck, or something else. Turn the Toolboks add-on off, quit other copies from the \
+            "Port {port} is used by a program Slipway cannot name. It may be the Testdeck add-on of Toolboks, \
+             another copy of Slipway, or something else. Turn the Toolboks add-on off, quit other copies from the \
              tray, then press Try again. {tail}"
         ),
     }

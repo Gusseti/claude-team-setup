@@ -1,0 +1,3 @@
+#!/bin/sh
+# slipway: starts ~/.claude/gate/slipway.sh. A copy, installed by install.sh of the claude-team-setup repository.
+exec bash "${CLAUDE_HOME:-$HOME/.claude}/gate/slipway.sh" "$@"

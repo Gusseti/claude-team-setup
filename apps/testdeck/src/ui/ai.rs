@@ -78,7 +78,7 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, script_seen: Option<u32>) 
             }
             let seen = script_seen.map_or_else(|| "-".into(), super::hhmm);
             theme::value_row(ui, "Last request from a script", "", &seen);
-            let help = "Testdeck only looks whether they are there and talk to this version.";
+            let help = "Slipway only looks whether they are there and talk to this version.";
             let looking = st.pending.is_some();
             let name = if looking { "Looking" } else { "Look again" };
             theme::row(ui, "Check the scripts", help, 120.0, |ui, _| {

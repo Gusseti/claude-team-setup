@@ -1,4 +1,4 @@
-//! Settings, saved to `config.toml` in Testdeck's data folder and applied live.
+//! Settings, saved to `config.toml` in Slipway's data folder and applied live.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ pub enum Look {
 #[serde(default)]
 pub struct Config {
     pub port: u16,
-    // The limits: Testdeck sets them itself (`set_limits`, owner 2026-12-22), so they are not in config.toml and an old
+    // The limits: Slipway sets them itself (`set_limits`, owner 2026-12-22), so they are not in config.toml and an old
     // file that has them is read without them.
     /// RAM each worker of a run that names its own worker count, and of a gate, is expected to need.
     #[serde(skip)]

@@ -229,7 +229,7 @@ impl Done {
     }
 }
 
-/// Result cache answers since Testdeck started.
+/// Result cache answers since Slipway started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CacheStats {
     /// Answered from a stored result.
@@ -374,7 +374,7 @@ pub struct Core {
     pub stale_jobs: u32,
     /// Logical CPU cores of this PC.
     pub cores: u32,
-    /// Testdeck is shutting down: no job gets limits any more.
+    /// Slipway is shutting down: no job gets limits any more.
     pub closing: bool,
     /// The port the listener is bound to (differs from `config.port` when that is 0).
     pub bound_port: Option<u16>,
@@ -412,7 +412,7 @@ impl Meter {
 }
 
 impl Core {
-    /// "I am using this PC" is on. Testdeck never switches it by itself (owner 2026-12-22: always full speed).
+    /// "I am using this PC" is on. Slipway never switches it by itself (owner 2026-12-22: always full speed).
     pub fn user_mode(&self) -> bool {
         self.user_mode_manual
     }
@@ -681,7 +681,7 @@ impl Core {
             // be at work.
             if auto && e.reason == EndReason::Released && !e.client_alive {
                 eprintln!(
-                    "testdeck: ending {} leftover processes of ticket {} ({})",
+                    "slipway: ending {} leftover processes of ticket {} ({})",
                     e.processes, e.ticket, e.requester
                 );
                 ctl.end_job(e.ticket);
@@ -738,7 +738,7 @@ pub struct AppState {
 
 pub type Shared = Arc<AppState>;
 
-pub const CANCEL_REASON: &str = "cancelled in the Testdeck queue";
+pub const CANCEL_REASON: &str = "cancelled in the Slipway queue";
 
 impl AppState {
     pub fn new(config: Config, config_path: Option<PathBuf>, deps: Deps) -> Shared {
@@ -1050,7 +1050,7 @@ impl AppState {
         true
     }
 
-    /// Testdeck shuts down: every tracked job gets every core and normal priority back. Nothing is ended.
+    /// Slipway shuts down: every tracked job gets every core and normal priority back. Nothing is ended.
     pub fn lift_limits(&self) {
         let mut c = self.lock();
         c.closing = true;
@@ -1098,7 +1098,7 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .refresh(now, &mut load);
-        // Every 5 s: the programs outside the jobs, the lanes and Testdeck.
+        // Every 5 s: the programs outside the jobs, the lanes and Slipway.
         let others = self.procs.lock().unwrap_or_else(|e| e.into_inner()).sample(
             now,
             std::process::id(),
@@ -1272,7 +1272,7 @@ impl AppState {
             body.push_str(&format!(", {p} tests passed, {f} failed"));
         }
         crate::notify::toast(
-            &format!("Testdeck: {} {outcome}", crate::history::kind_str(job.kind)),
+            &format!("Slipway: {} {outcome}", crate::history::kind_str(job.kind)),
             &body,
         );
     }
@@ -1364,7 +1364,7 @@ impl AppState {
             .collect();
         let user_mode = c.user_mode();
         let line = format!(
-            "testdeck: {} running, {} queued{}{}, cpu {:.0}%, free RAM {:.1} GB",
+            "slipway: {} running, {} queued{}{}, cpu {:.0}%, free RAM {:.1} GB",
             running.len(),
             queue.len(),
             if c.sched.paused { ", paused" } else { "" },
@@ -1393,7 +1393,7 @@ impl AppState {
 }
 
 impl AppState {
-    /// Testdeck's data folder (`docs/PHASE2.md`): the folder of the active config file, else Testdeck's data folder.
+    /// Slipway's data folder (`docs/PHASE2.md`): the folder of the active config file, else Slipway's data folder.
     pub fn data_dir(&self) -> PathBuf {
         let config = self
             .lock()

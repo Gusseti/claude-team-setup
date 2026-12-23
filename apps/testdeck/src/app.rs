@@ -8,7 +8,7 @@ use ui::theme::{self, Weight};
 pub struct App {
     opts: Options,
     core: Option<Core>,
-    /// Why Testdeck is not running; shown in place of the pages.
+    /// Why Slipway is not running; shown in place of the pages.
     error: Option<String>,
     pages: Option<ui::TestdeckApp>,
     page: usize,
@@ -49,7 +49,7 @@ impl App {
                 self.error = None;
             }
             Err(e) => {
-                eprintln!("testdeck: {e:#}");
+                eprintln!("slipway: {e:#}");
                 tray::set_shared(None);
                 self.core = None;
                 self.pages = None;
@@ -63,7 +63,7 @@ impl App {
         let p = theme::palette(ui);
         let narrow = ui.available_width() < theme::NARROW - 32.0;
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let word = theme::line(ui, "Testdeck", 21.0, Weight::Extra, p.ink, 200.0);
+        let word = theme::line(ui, tray::TITLE, 21.0, Weight::Extra, p.ink, 200.0);
         let word_size = word.size();
         if narrow {
             let size = vec2(word_size.x, 28.0);

@@ -15,7 +15,7 @@
 #                                    the server starts (LANES_LOCK_HELD=1: the caller holds it, as rdb-lock-lanes4.sh
 #                                    does), so two starters never start two servers on one data folder; a lane locked by
 #                                    someone else is waited for until it answers
-#   lanes-idle.sh stop <lane 0-3>    stop that lane now under its lock (Testdeck's Stop); exit 1 while a run holds it
+#   lanes-idle.sh stop <lane 0-3>    stop that lane now under its lock (Slipway's Stop); exit 1 while a run holds it
 #   lanes-idle.sh used <lane 0-3>    record a use of the lane now
 #   lanes-idle.sh watch              start the watcher unless one runs: every 60 s a stop-idle pass, until no lane answers
 #   lanes-idle.sh stop-idle          one pass: stop each lane that answers, is not locked, has no client and is idle; it holds the lane

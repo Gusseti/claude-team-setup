@@ -1,4 +1,4 @@
-## Tests and heavy builds (machine-wide queue: Testdeck)
+## Tests and heavy builds (machine-wide queue: Slipway)
 
 This PC runs a machine-wide queue for heavy work. It applies to every agent (Claude Code, Codex, Gemini and others).
 
@@ -8,11 +8,11 @@ This PC runs a machine-wide queue for heavy work. It applies to every agent (Cla
 - Never run these commands raw, and never run several of them in parallel to get around the queue.
 
 What the output lines mean:
-- `queue: waiting in Testdeck, position P, ...` or another `queue: waiting ...` line: your job waits for its
+- `queue: waiting in Slipway, position P, ...` or another `queue: waiting ...` line: your job waits for its
   turn. This is normal. Wait; do not cancel and retry.
-- `testdeck: request cancelled in the Testdeck queue`: the owner cancelled it. Do not retry unless asked.
-- `testdeck: lost the broker while waiting; using the file queue`: Testdeck stopped; the old file queue takes over.
-- `testdeck: low RAM, this run was stopped and requeued`: the run restarts by itself. Keep waiting.
+- `slipway: request cancelled in the Slipway queue`: the owner cancelled it. Do not retry unless asked.
+- `slipway: lost the broker while waiting; using the file queue`: Slipway stopped; the old file queue takes over.
+- `slipway: low RAM, this run was stopped and requeued`: the run restarts by itself. Keep waiting.
 - jt.sh prints one `FAIL <file> > <test>: <error>` line per failing test, then the jest `Tests:` and `Test Suites:`
   lines and the path of the full log. Read a single failure with `grep -n -A 30 "<test name>" <log path>`.
 - Lines starting with `jt: ` follow the summary: `jt: (cached <age> ago)` (a stored result for the same code),

@@ -1,4 +1,4 @@
-//! "Other programs" by name: the processes that are in no Testdeck job, grouped as the agents that run them (Claude,
+//! "Other programs" by name: the processes that are in no Slipway job, grouped as the agents that run them (Claude,
 //! Codex, other agent CLIs), the headless browsers agents start, test work without a ticket, then the largest programs
 //! by image name, the rest, and Windows. The servers of the test lanes are summed apart: they work for the jobs.
 //! `group` is pure; `ProcSampler` reads the process list at most every 5 s. Only fixed group names, image names and the
@@ -265,7 +265,7 @@ fn program(name: &str) -> String {
 /// The processes `group` does not count as other programs.
 #[derive(Clone, Debug, Default)]
 pub struct Known {
-    /// Members of the Testdeck jobs, and Testdeck.
+    /// Members of the Slipway jobs, and Slipway.
     pub jobs: HashSet<u32>,
     /// MySQL and Redis of the test lanes.
     pub databases: HashSet<u32>,

@@ -1,0 +1,52 @@
+//! `GET /summary`: what `slipway status` prints. A few plain lines for an agent: what runs, what waits and what holds
+//! it, and whether another team fits. The figures and sentences are those of `/status` and the Jobs page.
+use crate::naming;
+use crate::state::{AppState, Shared};
+use crate::ui::fmt_dur;
+use axum::extract::State;
+
+/// So many running jobs get a line of their own.
+const SHOWN: usize = 6;
+
+pub async fn get(State(s): State<Shared>) -> String {
+    text(&s)
+}
+
+fn text(s: &AppState) -> String {
+    let now = s.now();
+    let c = s.lock();
+    let (running, queue) = (&c.sched.running, &c.sched.queue);
+    let mut out = format!(
+        "Slipway: {} running, {} waiting{}. Processor {:.0} %, {:.1} GB of memory free.\n",
+        running.len(),
+        queue.len(),
+        if c.sched.paused { ", paused" } else { "" },
+        c.load.cpu_avg,
+        c.load.ram_free_gb
+    );
+    for r in running.iter().take(SHOWN) {
+        out += &format!(
+            "Runs: {}, {}, for {}\n",
+            naming::who(&r.req),
+            naming::name(&(&r.req).into()).name,
+            fmt_dur(now - r.granted_at)
+        );
+    }
+    if running.len() > SHOWN {
+        out += &format!("Runs: {} more\n", running.len() - SHOWN);
+    }
+    if let Some(q) = queue.first() {
+        out += &format!(
+            "Next: {}, {}, has waited {}. {}\n",
+            naming::who(&q.req),
+            naming::name(&(&q.req).into()).name,
+            fmt_dur(now - q.enqueued_at),
+            crate::hold::sentence(&c)
+        );
+    }
+    out += &match crate::hold::room(&c) {
+        Ok(()) => "Room for another team: yes\n".to_string(),
+        Err(why) => format!("Room for another team: no. {why}\n"),
+    };
+    out
+}

@@ -51,7 +51,7 @@ fn leftovers(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
             &mut config.kill_leftovers,
         ) {
             if let Err(e) = shared.set_config(config) {
-                eprintln!("testdeck: cannot save config.toml: {e:#}");
+                eprintln!("slipway: cannot save config.toml: {e:#}");
             }
         }
     });

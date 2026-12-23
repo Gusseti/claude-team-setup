@@ -1,4 +1,4 @@
-//! Testdeck: a local queue that decides which heavy test and build jobs run now, and shows them. The broker (HTTP on
+//! Slipway: a local queue that decides which heavy test and build jobs run now, and shows them. The broker (HTTP on
 //! 127.0.0.1, the 1 s tick, the guard) runs on its own threads for as long as the process lives; the window only reads
 //! and changes the shared state.
 pub mod app;
@@ -10,6 +10,7 @@ pub mod folders;
 pub mod guard;
 pub mod history;
 pub mod hold;
+pub mod icon;
 pub mod instance;
 pub mod known_red;
 pub mod lanes;
@@ -28,6 +29,7 @@ pub mod scheduler;
 pub mod scripts;
 pub mod state;
 pub mod style;
+pub mod summary;
 pub mod sysmon;
 pub mod tray;
 pub mod ui;
@@ -109,7 +111,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         .map_err(|e| anyhow::anyhow!("cannot create {}: {e}", dir.display()))?;
     if !instance::acquire(&dir) {
         anyhow::bail!(
-            "Testdeck is already running (look for its icon in the tray area of the taskbar). Only one copy can run."
+            "Slipway is already running (look for its icon in the tray area of the taskbar). Only one copy can run."
         );
     }
     let source = migrate_source();
@@ -119,14 +121,14 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     if let Some(old) = &source {
         match migrate::first_start(old, &dir) {
             Ok(migrate::Outcome::Copied { copied, kept }) => eprintln!(
-                "testdeck: copied {} from {} (kept {} the new folder already had)",
+                "slipway: copied {} from {} (kept {} the new folder already had)",
                 copied.join(", "),
                 old.display(),
                 kept.len()
             ),
             Ok(_) => {}
             Err(e) => eprintln!(
-                "testdeck: could not copy the old data from {}: {e}",
+                "slipway: could not copy the old data from {}: {e}",
                 old.display()
             ),
         }
@@ -171,7 +173,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         if let Some(o) = folders::auto_clean(&s, &temp, &jobs) {
             if !o.removed.is_empty() || !o.failed.is_empty() {
                 eprintln!(
-                    "testdeck: disk cleanup freed {} MB in {} folders, {} kept or failed",
+                    "slipway: disk cleanup freed {} MB in {} folders, {} kept or failed",
                     o.freed >> 20,
                     o.removed.len(),
                     o.failed.len()
@@ -185,7 +187,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     let (s, err) = (shared.clone(), broker_error.clone());
     std::thread::spawn(move || {
         let fail = |e: String| {
-            eprintln!("testdeck: {e}");
+            eprintln!("slipway: {e}");
             *err.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
         };
         // Two workers serve a loopback broker; one per logical core only costs idle memory.
@@ -200,7 +202,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         rt.block_on(async move {
             match broker::start(s).await {
                 Ok(port) => {
-                    eprintln!("testdeck: listening on 127.0.0.1:{port}");
+                    eprintln!("slipway: listening on 127.0.0.1:{port}");
                     std::future::pending::<()>().await
                 }
                 Err(e) => fail(format!(

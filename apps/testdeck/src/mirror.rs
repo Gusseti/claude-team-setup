@@ -1,5 +1,5 @@
 //! Mirrors broker grants into the bash file queue's slot dir (`%TEMP%\jt-slots`), so scripts that do not know
-//! Testdeck still see busy slots, and counts the slot dirs those scripts hold ("foreign busy").
+//! Slipway still see busy slots, and counts the slot dirs those scripts hold ("foreign busy").
 use crate::scheduler::{Ticket, MAX_RUNNING};
 use std::collections::HashMap;
 use std::fs;

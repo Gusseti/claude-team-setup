@@ -2,11 +2,11 @@
 // A raw heavy command (jest, next build, tsc, eslint, playwright test, npm test/typecheck/build/lint/smoke:browser) is rewritten to run inside
 // ~/.claude/gate/heavy.sh, so it waits for a queue slot; raw jest also gets the queue's worker count.
 // Every other command goes through unchanged: the hook prints nothing.
-// Hook decides (Testdeck, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
-// ask Testdeck's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
+// Hook decides (Slipway, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
+// ask Slipway's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
 // call over 5 minutes lets a subagent's prompt cache expire, and the next request re-writes the whole context). The agent
 // waits as the house rule "Waiting for a command" says: a subagent with await.sh, a main thread by ending
-// its turn (owner 2026-12-11; its cache lives 1 hour). Testdeck down: as before.
+// its turn (owner 2026-12-11; its cache lives 1 hour). Slipway down: as before.
 const http = require('http');
 
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
@@ -75,7 +75,7 @@ function quietWait(cmd) {
 const CALLS_GATE_SEG = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+)?(?:bash\s+\S*?|\S*\/)(?:jt|heavy)\.sh\b/;
 const callsGate = (cmd) => segmentsOf(cmd).some((s) => CALLS_GATE_SEG.test(s));
 
-// Testdeck's /status, or null when it does not answer within 300 ms.
+// Slipway's /status, or null when it does not answer within 300 ms.
 function status(port) {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/status' }, (res) => {
@@ -106,7 +106,7 @@ function decide(st, toolInput, sub) {
   if (free && !blocked && queue.length === 0) return toolInput.timeout ? null : { input: { run_in_background: true }, note: `This command runs in the background ${sub ? ' so your prompt cache does not expire' : ''}; ${wait}.` };
   return {
     input: { run_in_background: true },
-    note: `Queued in Testdeck (position ${queue.length + 1}); this command runs in the background; ${wait}.`,
+    note: `Queued in Slipway (position ${queue.length + 1}); this command runs in the background; ${wait}.`,
   };
 }
 

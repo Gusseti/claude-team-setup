@@ -3,7 +3,7 @@
 //!
 //!   cargo run --release --example replay -- <history.db> <from unix> <to unix> [free GB without jobs] [other cores]
 //!
-//! `REPLAY_OFF` (see `off`) leaves a change out. `REPLAY_RESTARTS` names the unix times at which Testdeck started in that
+//! `REPLAY_OFF` (see `off`) leaves a change out. `REPLAY_RESTARTS` names the unix times at which Slipway started in that
 //! time: its ticket numbers begin again there. `REPLAY_SEED` shifts every arrival by up to a minute, to tell a gain from luck.
 //! The database is copied first and never changed. The settings come from the `config.toml` beside it. What the history
 //! does not hold is estimated: a job came at the latest when a job with a higher ticket started; it needs its measured
@@ -96,7 +96,7 @@ fn trace(db: &Connection, from: f64, to: f64) -> rusqlite::Result<Vec<Job>> {
         })
     })?;
     let mut jobs = rows.collect::<rusqlite::Result<Vec<Job>>>()?;
-    // Ticket numbers start again at each start of Testdeck, so they give an order only within one run of it.
+    // Ticket numbers start again at each start of Slipway, so they give an order only within one run of it.
     let starts: Vec<f64> = std::env::var("REPLAY_RESTARTS")
         .unwrap_or_default()
         .split(',')
@@ -146,7 +146,7 @@ fn main() -> anyhow::Result<()> {
         .execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
     let db = Connection::open(&copy)?;
     let jobs = trace(&db, from, to)?;
-    // What Testdeck had learned when the first of them came.
+    // What Slipway had learned when the first of them came.
     db.execute("DELETE FROM jobs WHERE started_unix >= ?1", [from])?;
     drop(db);
     let mut config = Config::load(&path.with_file_name("config.toml"))?;

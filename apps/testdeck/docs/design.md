@@ -1,6 +1,6 @@
-# Testdeck design
+# Slipway design
 
-How the Testdeck pages look and behave. Product context is in `../PRODUCT.md`. The owner approved this look as a mock on
+How the Slipway pages look and behave. Product context is in `../PRODUCT.md`. The owner approved this look as a mock on
 2026-12-19.
 
 ## Platform

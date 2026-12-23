@@ -1,4 +1,4 @@
-//! The Testdeck pages. Each frame copies what it draws out of the core in one short lock (`Snapshot`) and draws from
+//! The Slipway pages. Each frame copies what it draws out of the core in one short lock (`Snapshot`) and draws from
 //! the copy. A frame is asked for on a state change, once a second while a job runs or waits or a lane starts, and every
 //! five seconds (the lane poll) while an idle Jobs or Databases page shows. An idle Cleanup page wakes for its
 //! next scan.
@@ -335,12 +335,12 @@ fn hhmm(minutes: u32) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-/// Why Testdeck is not running, in place of the pages. True when Try again was pressed.
+/// Why Slipway is not running, in place of the pages. True when Try again was pressed.
 pub fn error_card(ui: &mut egui::Ui, text: &str) -> bool {
     let p = theme::palette(ui);
     theme::head(
         ui,
-        "Testdeck is not running",
+        "Slipway is not running",
         "The queue did not start.",
         |_| {},
     );
@@ -777,7 +777,7 @@ mod tests {
                 &[
                     "Changes apply at once",
                     "How hard tests may work",
-                    "Testdeck decides this by itself",
+                    "Slipway decides this by itself",
                     "1 core and 1.0 GB of memory stay free",
                     "Release gates",
                     "A gate takes the whole PC",
@@ -973,7 +973,7 @@ mod tests {
             has(
                 &other,
                 &[
-                    "not jobs of Testdeck",
+                    "not jobs of Slipway",
                     "jest without a ticket\nRuns in wB461, 3 processes\n2.6\ncores\n1.2\nGB",
                     "Claude\nThe chats themselves, 12 processes\n1.5",
                     "Edge",

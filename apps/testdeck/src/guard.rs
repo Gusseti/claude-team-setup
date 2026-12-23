@@ -123,8 +123,8 @@ pub fn tick(s: &AppState, now: Secs) {
     // Gate ask: a plain toast; Allow / Later live in the window banner and the tray menu (see notify.rs).
     if let Some((t, who)) = asking.filter(|(t, _)| g.asked != Some(*t)) {
         g.asked = Some(t);
-        let body = format!("{who}'s gate can start now. Open Testdeck or the tray menu to Allow it, or Later (30 min).");
-        notify::toast("Testdeck: a gate waits for you", &body);
+        let body = format!("{who}'s gate can start now. Open Slipway or the tray menu to Allow it, or Later (30 min).");
+        notify::toast("Slipway: a gate waits for you", &body);
     }
     let live: HashSet<Ticket> = jobs.iter().map(|j| j.ticket).collect();
     g.activity.retain(|t, _| live.contains(t));
@@ -175,15 +175,15 @@ pub fn tick(s: &AppState, now: Secs) {
             stalled.insert(j.ticket);
             if g.toasted.insert(j.ticket) {
                 let body = format!(
-                    "{}: almost no CPU use and no log output for {stall_minutes} min. Open Testdeck to kill it.",
+                    "{}: almost no CPU use and no log output for {stall_minutes} min. Open Slipway to kill it.",
                     j.requester
                 );
-                eprintln!("testdeck: ticket {} stalled ({body})", j.ticket);
+                eprintln!("slipway: ticket {} stalled ({body})", j.ticket);
                 s.lock().log_guard(format!(
                     "Marked {} as stalled after {stall_minutes} min without CPU use or log output.",
                     j.requester
                 ));
-                notify::toast("Testdeck: a job stalled", &body);
+                notify::toast("Slipway: a job stalled", &body);
             }
         }
     }
@@ -222,7 +222,7 @@ pub fn tick(s: &AppState, now: Secs) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .last_ram_kill = Some(now);
-    let title = "Testdeck: low RAM, job requeued";
+    let title = "Slipway: low RAM, job requeued";
     let body = format!(
         "{}: stopped the {} run at {ram_free:.1} GB free RAM; it is requeued at the head of the queue.",
         j.requester,
@@ -230,7 +230,7 @@ pub fn tick(s: &AppState, now: Secs) {
     );
     s.lock().log_guard(body.clone());
     s.repaint();
-    eprintln!("testdeck: RAM guard, ticket {}: {body}", j.ticket);
+    eprintln!("slipway: RAM guard, ticket {}: {body}", j.ticket);
     notify::toast(title, &body);
 }
 

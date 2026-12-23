@@ -1,4 +1,4 @@
-//! Job history in SQLite (`history.db` in Testdeck's data folder): one row per ended job, one row per failing suite.
+//! Job history in SQLite (`history.db` in Slipway's data folder): one row per ended job, one row per failing suite.
 use crate::naming;
 use crate::scheduler::{EndReason, Kind};
 use crate::state::{FinishedJob, JobSink};
@@ -302,7 +302,7 @@ impl History {
             Ok(n) => Some(n),
             Err(rusqlite::Error::QueryReturnedNoRows) => None,
             Err(e) => {
-                eprintln!("testdeck: history last_suite_total: {e}");
+                eprintln!("slipway: history last_suite_total: {e}");
                 None
             }
         }
@@ -339,7 +339,7 @@ fn row_keys<T>(
 
 fn log_err<T: Default>(what: &str, r: rusqlite::Result<T>) -> T {
     r.unwrap_or_else(|e| {
-        eprintln!("testdeck: history {what}: {e}");
+        eprintln!("slipway: history {what}: {e}");
         T::default()
     })
 }
@@ -352,7 +352,7 @@ impl JobSink for History {
     fn record(&self, job: &FinishedJob) {
         if let Err(e) = self.insert(job) {
             eprintln!(
-                "testdeck: history record failed for ticket {}: {e}",
+                "slipway: history record failed for ticket {}: {e}",
                 job.ticket
             );
         }

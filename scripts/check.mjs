@@ -6,7 +6,7 @@
 //
 // All at once: the syntax of every shell and JavaScript file of core/, scripts/, settings/ and install.sh; the test that a hook or
 // gate script brings itself (*.selftest.js, and --self-test of test-queue-wrap.js); no secrets, no project names,
-// the rule-text phrases and size budgets (check-docs.sh --text); the installer of the Testdeck app with a fake cargo
+// the rule-text phrases and size budgets (check-docs.sh --text); the installer of the Slipway app with a fake cargo
 // (check-testdeck.sh; the app itself is checked by cargo, in apps/testdeck); and one real install into a temporary folder, which must then
 // report 0 differences. Prints one line per failure and one summary line; exit 0 when everything passes, else 1.
 // It does not run the gate scripts for real. Try a changed script once by hand on the case you changed, and say so in the commit.
@@ -26,7 +26,7 @@ const own = files.filter((f) => f.startsWith('core/') && f.endsWith('.selftest.j
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
 const fwd = (p) => p.replace(/\\/g, '/');
 
-const env = { ...process.env, CLAUDE_HOME: fwd(path.join(home, 'home')), TESTDECK_DISABLE: '1', FREEZE_FILE: fwd(path.join(home, 'none')) };
+const env = { ...process.env, CLAUDE_HOME: fwd(path.join(home, 'home')), SLIPWAY_BIN_DIR: fwd(path.join(home, 'bin')), TESTDECK_DISABLE: '1', FREEZE_FILE: fwd(path.join(home, 'none')) };
 for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
 const run = (name, cmd, args) => new Promise((done) => {
   const p = spawn(cmd, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -52,7 +52,7 @@ const jobs = [
   () => run('no secrets', 'bash', ['scripts/check-no-secrets.sh']),
   () => run('no project names', 'bash', ['scripts/check-generic.sh']),
   () => run('rule text', 'bash', ['scripts/check-docs.sh', '--text']),
-  () => run('installer of the Testdeck app (never builds it)', 'bash', ['scripts/check-testdeck.sh']),
+  () => run('installer of the Slipway app (never builds it)', 'bash', ['scripts/check-testdeck.sh']),
   () => run('core/hooks/test-queue-wrap.js --self-test', 'node', ['core/hooks/test-queue-wrap.js', '--self-test']),
   ...own.map((f) => () => run(f, 'node', [f])),
   // One shell reads a group of files: starting one shell per file is what made the old selftest slow on Windows.

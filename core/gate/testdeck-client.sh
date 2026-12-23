@@ -1,4 +1,4 @@
-# testdeck-client.sh: bash client for the Testdeck broker. Source it; do not run it.
+# testdeck-client.sh: bash client for the Slipway broker. Source it; do not run it.
 # Functions only, safe to source under `set -u`. Every network call is bounded (connect timeout 1 s), so
 # nothing hangs when the broker is down or dies mid-wait: td_acquire then returns 1 and the caller falls back
 # to the file queue in slots.sh. Parsing and escaping use bash builtins only (no jq, few forks: every fork is
@@ -6,15 +6,15 @@
 #
 #   td_up                    0 when the broker answers on 127.0.0.1:${TESTDECK_PORT:-47123}
 #   td_acquire [kind]        0 granted (exports TD_TICKET, TD_WORKERS, JT_WORKERS; starts heartbeats),
-#                            1 broker unreachable or lost, 3 cancelled in the Testdeck queue
+#                            1 broker unreachable or lost, 3 cancelled in the Slipway queue
 #   td_started [log] [pid] [phase] [lane]
 #                            updates the running ticket: the jest log (a glob, or this run's exact path), the Windows
-#                            pid, and (Testdeck 1.0) the phase ("lane-wait", "run") and the DB lane; "" keeps a value
+#                            pid, and (Slipway 1.0) the phase ("lane-wait", "run") and the DB lane; "" keeps a value
 #   td_release [exit code]   releases the ticket and stops the heartbeats
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TESTDECK_DISABLE=1 (always return 1), TD_KIND, TD_COMMAND,
-# TD_PRIORITY (integer; without it Testdeck reads its priorities.txt), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
-# thread, else the Claude session). Testdeck 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
+# TD_PRIORITY (integer; without it Slipway reads its priorities.txt), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
+# thread, else the Claude session). Slipway 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
 # worker count may change while it runs: testdeck-runner.js).
 
@@ -145,7 +145,7 @@ td_acquire() {
   # this request replaces (it goes to the queue head).
   [ -n "${TD_REQUEUE_OK:-}" ] && body+=",\"requeue_ok\":true"
   case "${TD_REQUEUE_OF:-}" in ''|*[!0-9]*) ;; *) body+=",\"requeue_of\":$TD_REQUEUE_OF";; esac
-  # Testdeck 1.0 job facts (T5): the window shows the label, a DB-lane job gets its lane warmed while it queues, and
+  # Slipway 1.0 job facts (T5): the window shows the label, a DB-lane job gets its lane warmed while it queues, and
   # the admission reserves cores for no more workers than the job will use.
   if [ -n "${TD_LABEL:-}" ]; then _td_esc lb "$TD_LABEL"; body+=",\"label\":\"$lb\""; fi
   [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
@@ -173,11 +173,11 @@ td_acquire() {
         _td_get p "$resp" position
         _td_get eta "$resp" eta_secs
         _td_get why "$resp" why
-        # Testdeck 1.0 says why the job waits; 0.1.x sends an estimate instead. A new position always prints, a new
+        # Slipway 1.0 says why the job waits; 0.1.x sends an estimate instead. A new position always prints, a new
         # reason at the same position at most every 2 minutes, so a long wait stays a few lines.
         if [ "$p" != "${seen%%|*}" ] || { [ "$why" != "${seen#*|}" ] && [ $((SECONDS - said)) -ge 120 ]; }; then
-          if [ -n "$why" ]; then echo "queue: waiting in Testdeck, position $p: $why" >&2
-          else echo "queue: waiting in Testdeck, position $p${eta:+, about $eta s}" >&2; fi
+          if [ -n "$why" ]; then echo "queue: waiting in Slipway, position $p: $why" >&2
+          else echo "queue: waiting in Slipway, position $p${eta:+, about $eta s}" >&2; fi
           seen="$p|$why"; said=$SECONDS
         fi
         _td_get tip "$resp" tip
@@ -185,18 +185,18 @@ td_acquire() {
         body="{\"ticket\":${TD_TICKET:-0}}";;
       cancelled)
         TD_TICKET=""
-        echo "testdeck: request cancelled in the Testdeck queue" >&2
+        echo "slipway: request cancelled in the Slipway queue" >&2
         return 3;;
       *)
-        # A new version is installed by closing Testdeck and starting it again: a waiting run asks again for 60 s and lines
-        # up anew. Before, every waiting run went to the file queue and they all ran outside Testdeck.
+        # A new version is installed by closing Slipway and starting it again: a waiting run asks again for 60 s and lines
+        # up anew. Before, every waiting run went to the file queue and they all ran outside Slipway.
         if [ -n "$TD_TICKET" ]; then
           TD_TICKET=""; body="$full"; back=$SECONDS
           until td_up; do
-            [ $((SECONDS - back)) -ge 60 ] && { echo "testdeck: lost the broker while waiting; using the file queue" >&2; return 1; }
+            [ $((SECONDS - back)) -ge 60 ] && { echo "slipway: lost the broker while waiting; using the file queue" >&2; return 1; }
             team_nap 2
           done
-          echo "testdeck: it was restarted while this run waited; lining up again" >&2
+          echo "slipway: it was restarted while this run waited; lining up again" >&2
           continue
         fi
         TD_TICKET=""
@@ -231,7 +231,7 @@ td_started() {
   local lg=null lp=null pid=null ph=null ln=null
   if [ -n "${1:-}" ]; then
     _td_esc lg "$1"; lg="\"$lg\""
-    # A path without a wildcard is this run's exact log: Testdeck 1.0 reads log_path, 0.1.x the glob (it matches itself).
+    # A path without a wildcard is this run's exact log: Slipway 1.0 reads log_path, 0.1.x the glob (it matches itself).
     case "$1" in *[*?]*) ;; *) lp=$lg;; esac
   fi
   case "${2:-}" in ''|*[!0-9]*) ;; *) pid=$2;; esac
@@ -254,7 +254,7 @@ td_release() {
 td_status() {
   local r line
   r=$(curl -s --connect-timeout 1 --max-time 3 "$(_td_url)/status" 2>/dev/null)
-  if [ -z "$r" ]; then echo "testdeck: not running"; return 1; fi
+  if [ -z "$r" ]; then echo "slipway: not running"; return 1; fi
   _td_get line "$r" line
   printf '%s\n' "$line"
 }

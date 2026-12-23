@@ -54,7 +54,7 @@ export function faults(out, list, results = []) {
   }));
   const lines = failed.length
     ? failed.flatMap(([head, ...rest]) => [head, ...rest.map((l) => `  ${l}`)])
-    : bare(out).split(/\r?\n/).filter((l) => l.trim() && !/^(queue|testdeck|nap): /.test(l)).slice(-20).map((l) => l.slice(0, 300));
+    : bare(out).split(/\r?\n/).filter((l) => l.trim() && !/^(queue|slipway|testdeck|nap): /.test(l)).slice(-20).map((l) => l.slice(0, 300));
   const all = lines.join('\n');
   const fix = Object.entries(list?.repair ?? {}).filter(([r]) => new RegExp(r).test(all)).map(([, f]) => `repair: ${f}`);
   return [...lines, ...fix];

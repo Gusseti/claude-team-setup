@@ -56,7 +56,7 @@ fn cache(s: &Shared) -> &'static Cache {
         };
         // An unwritable data folder costs only persistence across broker restarts.
         let db = open().or_else(|e| {
-            eprintln!("testdeck: cache {}: {e}; using an in-memory cache", path.display());
+            eprintln!("slipway: cache {}: {e}; using an in-memory cache", path.display());
             let c = Connection::open_in_memory()?;
             c.execute_batch(
                 "CREATE TABLE results (key TEXT PRIMARY KEY, summary TEXT NOT NULL, exit_code INTEGER NOT NULL,
@@ -229,7 +229,7 @@ pub async fn store(State(s): State<Shared>, Json(b): Json<CacheBody>) -> Json<Va
                     db.execute("DELETE FROM results WHERE created_unix < ?1", params![now - f64::from(ttl) * 3600.0])
                 });
             if let Err(e) = r {
-                eprintln!("testdeck: cache store: {e}");
+                eprintln!("slipway: cache store: {e}");
             }
         }
     }

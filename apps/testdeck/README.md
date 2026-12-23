@@ -1,17 +1,31 @@
-# Testdeck
+# Slipway
 
-A local queue for the heavy jobs of one Windows PC: jest runs, type checks, builds and release gates. Every such job
-asks Testdeck for a turn (HTTP on `127.0.0.1:47123`, loopback only). Testdeck decides how many jobs run at once and how
+The one program the agents of a Windows PC use to test, check and land their work. Its first part is the queue for the
+heavy jobs: jest runs, type checks, builds and release gates. Every such job asks Slipway for a turn (HTTP on `127.0.0.1:47123`, loopback only). Slipway decides how many jobs run at once and how
 many jest workers each gets, from the cores and RAM that are free, and the window shows what runs, what waits and why.
 
 The scripts of this repository (`core/gate/jt.sh`, `heavy.sh`, `slots.sh`, `testdeck-client.sh`) are its clients and
-need no change. Without Testdeck they use the file queue.
+need no change. Without Slipway they use the file queue.
+
+## The command `slipway`
+
+`slipway <command>` works in Git Bash and in PowerShell; `slipway` alone lists the commands. `install.sh` puts it in
+`~/.local/bin`; each command is a file `core/gate/slipway-<command>.sh` or `.mjs`. Exit codes: 0 good, 1 stopped or not
+good, 2 wrong use, 5 the app does not answer.
+
+- `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
+
+## The old name
+
+Until 2026-12-23 it was called Testdeck. The exe, the data folder, the port, the `TESTDECK_*` variables, the script names
+and the start-with-Windows value keep that name: running scripts use them, and the same value and lock mean that there
+are never two copies with two queues.
 
 ## Build and install
 
 From the repository root: `bash install.sh --testdeck --apply` (dry run without `--apply`). It needs Rust
 (https://rustup.rs) and builds this folder with `cargo build --release`. Details and the switch-over from the Toolboks
-add-on are in the root `README.md`, section "Testdeck app".
+add-on are in the root `README.md`, section "Slipway app".
 
 By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release/testdeck.exe`.
 
@@ -26,7 +40,7 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   (`assets/README.md`); a character it lacks comes from the Windows font.
 - **Tray:** closing the window hides it; the tray icon opens it again and has Pause queue, User mode, the answers to a
   waiting gate, Start with Windows (off by default) and Quit.
-- **Command line:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
+- **Options of the exe:** `--hidden` starts in the tray, `--headless` runs the queue without a window (for tests), `--port N`
   uses another port (0 = any free one).
 - **Data:** `%LOCALAPPDATA%\Testdeck` (`config.toml`, `history.db`, `cache.db`, `known-red.txt`, `removed.log`). The environment
   variable `TESTDECK_DATA_DIR` moves it, which is how a second copy or a test run stays away from the real one.
@@ -35,7 +49,7 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   folder already has. A config that still holds the old defaults (0.75 GB per worker, 8 workers per run) gets the new
   ones once.
 - **One queue per PC:** when the port is taken (the Toolboks add-on, another copy, another program) the window says what
-  holds it and what to turn off, and Testdeck starts no second queue.
+  holds it and what to turn off, and Slipway starts no second queue.
 
 ## What it removes by itself
 
@@ -51,7 +65,7 @@ time, path, size and reason.
   a file git ignores that no build or test run made (a local `.env`), a commit of its own, another repository, or a link of an unknown kind. The shared install, the gate and locked
   worktrees are never touched: `git worktree lock <path>` keeps one. The folder is renamed first, which fails while
   anything in it is open; then the links are taken away without entering them, reports are copied to the main checkout,
-  and the shared install is checked before and after. When it lost something, no worktree is removed until Testdeck starts
+  and the shared install is checked before and after. When it lost something, no worktree is removed until Slipway starts
   again, and the window says so.
 - **Leftovers** (`leftovers.rs`), with the same switch: caches of worktrees that are gone, old file maps of jest, and
   browser profiles nobody wrote to for 24 hours (48 in a scratchpad).
@@ -61,7 +75,7 @@ what would go, without removing anything: `cargo run --release --example removal
 
 ## How a job is admitted
 
-A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). Testdeck
+A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). Slipway
 sets the limits itself (`Config::set_limits`, owner 2026-12-22: values set by hand went wrong), so Settings and
 `config.toml` have none: 1 core and 1 GB of RAM stay free (more RAM on a PC with over 32 GB), and when free RAM stays under
 0.5 GB for 10 seconds the newest job that can start again goes back to the head of the queue; a gate and a job that could not start
@@ -95,7 +109,7 @@ A job that sets `TD_PRIORITY` keeps its own number.
 
 **A test run has a floor** (owner 2026-12-22). A jest run started by `jt.sh` without a worker count of its caller never
 has fewer than 12 workers (a real-database run: 8), or fewer than the test files it has left, whatever else runs or
-waits. Fewer files and a lower "Workers per jest run, at most" lower the floor; a run of one file has none. Testdeck
+waits. Fewer files and a lower "Workers per jest run, at most" lower the floor; a run of one file has none. Slipway
 counts 0.4 GB of RAM for each of these workers (measured: 0.38, with a database 0.46). Measured too: the same 111 test
 files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started with 1.
 
@@ -105,7 +119,7 @@ files took 62 to 65 s started with 9, 15 or 25 workers and 100 to 222 s started 
   included, are at most 1.5 times the usable cores (all but those kept for you); a run alone always starts. The CPU limit
   for new jobs still holds it.
 
-**Lint, type checks and builds reserve the RAM they really use.** Testdeck notes the peak of each (`history.db`) and
+**Lint, type checks and builds reserve the RAM they really use.** Slipway notes the peak of each (`history.db`) and
 reserves the highest of the last five runs of the same work, in any checkout, for as long as the job runs. Work never
 measured counts 3 GB for its first minute. A job whose RAM does not fit waits; with no
 other job running it starts.

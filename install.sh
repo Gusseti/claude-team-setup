@@ -23,10 +23,10 @@
 # --init-project <folder>  write <folder>/.claude/team-setup.env (the project config) and <folder>/.claude/team/*.md (the
 #                project rule overlay: orchestrate.md, agents.md), both checked into that project, from project-template/,
 #                each only when it is missing (dry run without --apply); nothing else is installed.
-# --testdeck     the optional standalone Testdeck app (apps/testdeck, Windows only; owner 2026-12-18): the dry run says what it would do;
+# --testdeck     the optional standalone Slipway app (apps/testdeck, Windows only; owner 2026-12-18): the dry run says what it would do;
 #                --apply builds it with cargo (Rust must be installed: without it the run says what to install and changes nothing),
 #                copies testdeck.exe to %LOCALAPPDATA%\Testdeck and makes a Start menu shortcut. Nothing under <CLAUDE_HOME> is touched.
-#                It refuses to replace an exe that is running (quit Testdeck from its tray icon first). A run without this flag never
+#                It refuses to replace an exe that is running (quit Slipway from its tray icon first). A run without this flag never
 #                builds it and prints one line about it.
 # Line endings are ignored when comparing, so a CRLF copy of an identical file counts as "same".
 # Third-party skills: every file under vendor/skills/<name>/ is installed to <CLAUDE_HOME>/skills/<name>/ (scope "skills", same dry run,
@@ -79,7 +79,7 @@ guard() {
     p="$(cat "$d/pid" 2>/dev/null)"
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && held="$held ${d%/}"
   done
-  # T7: the slot folders above are Testdeck's mirrors of its grants (1.0: up to 12), which it may stop writing; its own
+  # T7: the slot folders above are Slipway's mirrors of its grants (1.0: up to 12), which it may stop writing; its own
   # list of running jobs is what counts, so a broker that answers is asked as well.
   local st=""
   if [ -z "${TESTDECK_DISABLE:-}" ] && command -v curl >/dev/null 2>&1; then
@@ -188,57 +188,67 @@ put() { # put <source> <dest>: temp name, then rename
   mkdir -p "$(dirname "$2")" && cp "$1" "$tmp" && mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
 }
 
+# starters: the `slipway` command, one for Git Bash and one for PowerShell, as source|target lines. They go to ~/.local/bin (or
+# SLIPWAY_BIN_DIR), outside <CLAUDE_HOME>; an install into another folder without that variable leaves the real ones alone.
+starters() {
+  local bin="${SLIPWAY_BIN_DIR:-}" f
+  if [ -z "$bin" ]; then [ "$CLAUDE_HOME" = "$HOME/.claude" ] || return 0; bin="$HOME/.local/bin"; fi
+  if [ "$SECOND" = 1 ] || ! want gate; then return 0; fi
+  for f in slipway slipway.ps1; do echo "$SRC/core/bin/$f|$bin/$f"; done
+}
+
 # testdeck_install: build apps/testdeck with cargo and install it for this user (dry run unless --apply). TESTDECK_INSTALL_DIR and
 # TESTDECK_SHORTCUT_DIR move the two targets (the selftest uses them). Never touches <CLAUDE_HOME>, a running queue or any data folder.
 testdeck_install() {
   local app="$SRC/apps/testdeck" dest="${TESTDECK_INSTALL_DIR:-}" lnkdir="${TESTDECK_SHORTCUT_DIR:-}" tmp exe lnk
-  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "testdeck: Testdeck is a Windows app; nothing was changed." >&2; return 1 ;; esac
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ;; *) echo "slipway: Slipway is a Windows app; nothing was changed." >&2; return 1 ;; esac
   if [ -z "$dest" ]; then
-    [ -n "${LOCALAPPDATA:-}" ] || { echo "testdeck: LOCALAPPDATA is not set, so there is no place to install to; nothing was changed." >&2; return 1; }
+    [ -n "${LOCALAPPDATA:-}" ] || { echo "slipway: LOCALAPPDATA is not set, so there is no place to install to; nothing was changed." >&2; return 1; }
     dest="$(cygpath -u "$LOCALAPPDATA")/Testdeck"
   fi
   if [ -z "$lnkdir" ]; then
-    [ -n "${APPDATA:-}" ] || { echo "testdeck: APPDATA is not set, so there is no Start menu folder; nothing was changed." >&2; return 1; }
+    [ -n "${APPDATA:-}" ] || { echo "slipway: APPDATA is not set, so there is no Start menu folder; nothing was changed." >&2; return 1; }
     lnkdir="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs"
   fi
   [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
   if ! command -v cargo >/dev/null 2>&1; then
     {
-      echo "testdeck: Rust is not installed, so Testdeck cannot be built. Nothing was changed."
+      echo "slipway: Rust is not installed, so Slipway cannot be built. Nothing was changed."
       echo "  1. Install Rust: open https://rustup.rs and run rustup-init.exe. Accept the defaults; when it offers the Visual Studio C++ Build Tools, let it install them."
       echo "  2. Open a new terminal and run this again: bash install.sh --testdeck --apply"
     } >&2
     return 1
   fi
-  [ -f "$app/Cargo.toml" ] || { echo "testdeck: $app/Cargo.toml is missing; nothing was changed." >&2; return 1; }
-  exe="$dest/testdeck.exe"; lnk="$lnkdir/Testdeck.lnk"
+  [ -f "$app/Cargo.toml" ] || { echo "slipway: $app/Cargo.toml is missing; nothing was changed." >&2; return 1; }
+  exe="$dest/testdeck.exe"; lnk="$lnkdir/Slipway.lnk"
   if [ "$APPLY" -ne 1 ]; then
-    echo "testdeck: DRY RUN (nothing is built or written; add --apply)"
+    echo "slipway: DRY RUN (nothing is built or written; add --apply)"
     printf '%-9s %s\n' build "cargo build --release in apps/testdeck (several minutes the first time)"
-    printf '%-9s %s\n' install "$(winpath "$exe")  (quit Testdeck from its tray icon first if it runs from there)"
+    printf '%-9s %s\n' install "$(winpath "$exe")  (quit Slipway from its tray icon first if it runs from there)"
     printf '%-9s %s\n' shortcut "$(winpath "$lnk")"
-    echo "testdeck: only one queue can use port 47123: turn off the Testdeck add-on in Toolboks before you start this one (README.md, section Testdeck)."
+    echo "slipway: only one queue can use port 47123: turn off the Testdeck add-on in Toolboks before you start this one (README.md, section Slipway)."
     return 0
   fi
-  echo "testdeck: building (this takes several minutes the first time)..."
-  ( cd "$app" && cargo build --release --locked --target-dir target ) || { echo "testdeck: the build failed; nothing was installed." >&2; return 1; }
-  [ -f "$app/target/release/testdeck.exe" ] || { echo "testdeck: the build made no testdeck.exe; nothing was installed." >&2; return 1; }
-  mkdir -p "$dest" "$lnkdir" || { echo "testdeck: cannot create $dest or $lnkdir." >&2; return 1; }
+  echo "slipway: building (this takes several minutes the first time)..."
+  ( cd "$app" && cargo build --release --locked --target-dir target ) || { echo "slipway: the build failed; nothing was installed." >&2; return 1; }
+  [ -f "$app/target/release/testdeck.exe" ] || { echo "slipway: the build made no testdeck.exe; nothing was installed." >&2; return 1; }
+  mkdir -p "$dest" "$lnkdir" || { echo "slipway: cannot create $dest or $lnkdir." >&2; return 1; }
   tmp="$exe.new.$$"
   if ! cp "$app/target/release/testdeck.exe" "$tmp" || ! mv -f "$tmp" "$exe"; then
     rm -f "$tmp"
-    echo "testdeck: cannot replace $exe. If Testdeck is running, quit it from its tray icon (right-click, Quit) and run this again." >&2
+    echo "slipway: cannot replace $exe. If Slipway is running, quit it from its tray icon (right-click, Quit) and run this again." >&2
     return 1
   fi
   printf '%-9s %s\n' installed "$exe"
+  rm -f "$lnkdir/Testdeck.lnk"   # its name before 2026-12-23
   if command -v powershell.exe >/dev/null 2>&1; then
     TD_LNK="$(winpath "$lnk")" TD_EXE="$(winpath "$exe")" powershell.exe -NoProfile -NonInteractive -Command \
-      '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TD_LNK); $s.TargetPath=$env:TD_EXE; $s.WorkingDirectory=Split-Path $env:TD_EXE; $s.Description="Testdeck"; $s.Save()' \
-      && printf '%-9s %s\n' shortcut "$lnk" || echo "testdeck: the exe is installed, but the Start menu shortcut could not be made." >&2
+      '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TD_LNK); $s.TargetPath=$env:TD_EXE; $s.WorkingDirectory=Split-Path $env:TD_EXE; $s.Description="Slipway"; $s.Save()' \
+      && printf '%-9s %s\n' shortcut "$lnk" || echo "slipway: the exe is installed, but the Start menu shortcut could not be made." >&2
   else
-    echo "testdeck: the exe is installed; powershell.exe was not found, so no Start menu shortcut was made." >&2
+    echo "slipway: the exe is installed; powershell.exe was not found, so no Start menu shortcut was made." >&2
   fi
-  echo "testdeck: start it from the Start menu. It uses port 47123: turn off the Testdeck add-on in Toolboks first. Start with Windows stays off until you turn it on in Settings."
+  echo "slipway: start it from the Start menu. It uses port 47123: turn off the Testdeck add-on in Toolboks first. Start with Windows stays off until you turn it on in Settings."
 }
 if [ "$TESTDECK" -eq 1 ]; then testdeck_install; exit $?; fi
 
@@ -297,6 +307,15 @@ while IFS= read -r rel; do
   printf '%-8s %s\n' gone "$rel"; nchg=$((nchg+1))
   if [ "$APPLY" -eq 1 ]; then mkdir -p "$BK/$(dirname "$rel")" && mv -f "$CLAUDE_HOME/$rel" "$BK/$rel" || { echo "install: moving $rel to the backup failed" >&2; nfail=$((nfail+1)); }; fi
 done < <(gone)
+
+while IFS='|' read -r src tgt; do
+  if [ ! -e "$tgt" ]; then st=new; nnew=$((nnew+1))
+  elif diff -q --strip-trailing-cr "$src" "$tgt" >/dev/null 2>&1; then st=same; nsame=$((nsame+1))
+  else st=changed; nchg=$((nchg+1)); fi
+  if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$tgt"; fi
+  if [ "$APPLY" -eq 1 ] && [ "$st" != same ]; then { put "$src" "$tgt" && chmod +x "$tgt"; } || { echo "install: writing $tgt failed" >&2; nfail=$((nfail+1)); }; fi
+  case ":$PATH:" in *":${tgt%/*}:"*) ;; *) [ "$CHECK" -eq 1 ] || echo "install: ${tgt%/*} is not on PATH; add it, or the command slipway is not found" ;; esac
+done < <(starters)
 
 if [ "$CHECK" -eq 1 ]; then
   if want hooks; then
@@ -367,8 +386,8 @@ fi
 echo "summary: $nnew new, $nchg changed, $nsame same$([ "$nfail" -gt 0 ] && echo ", $nfail failed")"
 [ "$APPLY" -eq 1 ] && [ "$nchg" -gt 0 ] && echo "backup:  $BK"
 [ "$APPLY" -eq 0 ] && echo "dry run: nothing was written. Run again with --apply."
-# The optional standalone Testdeck app is never built here; one line says how (not for a scoped run or a second account).
-[ "$SECOND" = 1 ] || [ -n "$ONLY" ] || echo "testdeck: the optional standalone Testdeck app (Windows) is not part of this run. To build and install it: bash install.sh --testdeck (dry run), then --testdeck --apply."
+# The optional standalone Slipway app is never built here; one line says how (not for a scoped run or a second account).
+[ "$SECOND" = 1 ] || [ -n "$ONLY" ] || echo "slipway: the optional standalone Slipway app (Windows) is not part of this run. To build and install it: bash install.sh --testdeck (dry run), then --testdeck --apply."
 while IFS= read -r h; do
   [ -n "$h" ] || continue
   echo

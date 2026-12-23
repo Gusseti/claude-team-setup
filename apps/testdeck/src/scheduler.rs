@@ -264,7 +264,7 @@ pub struct Capacity {
     pub cores_owner: u32,
     /// All cores but those.
     pub cores_usable: u32,
-    /// Cores the Testdeck jobs and their databases reserve.
+    /// Cores the Slipway jobs and their databases reserve.
     pub cores_jobs: f32,
     /// Cores everything else keeps busy, Windows included.
     pub cores_other: f32,
@@ -335,7 +335,7 @@ fn floor_workers(cfg: &Config, req: &Request) -> Option<u32> {
     Some(worker_cap(cfg, req).min(floor)).filter(|&f| f > 1)
 }
 
-/// A running job whose worker count Testdeck may change now: it asks `/workers` and waits for no database lane.
+/// A running job whose worker count Slipway may change now: it asks `/workers` and waits for no database lane.
 fn follows(r: &Running) -> bool {
     r.files_left.is_some() && r.phase.as_deref() != Some("lane-wait")
 }

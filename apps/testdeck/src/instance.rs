@@ -1,4 +1,5 @@
-//! One Testdeck per data folder in a Windows session, through a named mutex. The default data folder has one fixed
+//! One Slipway per data folder in a Windows session, through a named mutex that keeps the old name of the app, so a
+//! copy from before the new name counts too. The default data folder has one fixed
 //! name; a scratch folder (`TESTDECK_DATA_DIR`, tests, a second copy on another port) gets its own, so it never blocks
 //! the real one. The name differs from the one the Toolboks add-on uses: a running Toolboks add-on is reported by the
 //! port check, in plain words, not as "already running".
@@ -7,7 +8,7 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
 
-/// True when this process is the only Testdeck for `data_dir`. The mutex handle stays open until the process exits.
+/// True when this process is the only Slipway for `data_dir`. The mutex handle stays open until the process exits.
 pub fn acquire(data_dir: &Path) -> bool {
     unsafe {
         match CreateMutexW(None, true, &HSTRING::from(mutex_name(data_dir))) {

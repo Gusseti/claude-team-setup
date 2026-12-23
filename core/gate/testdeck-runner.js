@@ -1,9 +1,9 @@
-// testdeck-runner.js: the jest runner jt.sh passes when Testdeck can change a run's worker count (`/workers`).
+// testdeck-runner.js: the jest runner jt.sh passes when Slipway can change a run's worker count (`/workers`).
 // Jest's own runner starts a fixed number of workers and keeps it to the end, so a run that started on a busy PC stayed
-// small after the PC came free (owner 2026-12-19). This one asks Testdeck every second and a half how many workers it
+// small after the PC came free (owner 2026-12-19). This one asks Slipway every second and a half how many workers it
 // may use, starts a worker when the number goes up and ends one between two test files when it goes down. A test file
 // runs exactly as in jest's own runner: same worker code, same arguments, and a JEST_WORKER_ID no other live worker has.
-// No answer from Testdeck keeps the last number.
+// No answer from Slipway keeps the last number.
 'use strict';
 const http = require('http');
 const path = require('path');
@@ -17,7 +17,7 @@ const ASK_MS = 1500;
 const ticket = Number(process.env.TD_TICKET) || 0;
 const port = Number(process.env.TESTDECK_PORT) || 47123;
 
-// The worker count Testdeck gives this run now; undefined when it does not answer.
+// The worker count Slipway gives this run now; undefined when it does not answer.
 const askWorkers = (left, busy) => new Promise((resolve) => {
   if (!ticket) { resolve(undefined); return; }
   const body = JSON.stringify({ ticket, left, busy });

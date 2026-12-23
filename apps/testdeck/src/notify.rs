@@ -1,5 +1,5 @@
 //! Windows toasts through WinRT (`ToastNotificationManager`), shown from one background thread so no caller
-//! blocks. Testdeck is an unpackaged exe, so it registers its AppUserModelID under
+//! blocks. Slipway is an unpackaged exe, so it registers its AppUserModelID under
 //! `HKCU\Software\Classes\AppUserModelId\<id>` (display name only) before the first toast; Windows drops toasts
 //! from an unregistered id. Toasts are plain: buttons in a toast cannot call back into an unpackaged exe without a
 //! COM activator and a Start menu shortcut, so questions (the gate ask) are answered in the window or tray menu.
@@ -11,6 +11,7 @@ use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_S
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
+/// The old name: Windows keeps the user's notification settings under it.
 pub const AUMID: &str = "Testdeck.Broker";
 
 static TX: OnceLock<Sender<(String, String)>> = OnceLock::new();
@@ -27,12 +28,12 @@ pub fn toast(title: &str, body: &str) {
             // WinRT needs an initialized apartment on this thread.
             let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
             if let Err(e) = register() {
-                eprintln!("testdeck: cannot register the toast app id: {e}");
+                eprintln!("slipway: cannot register the toast app id: {e}");
             }
             for (title, body) in rx {
                 match show(&title, &body) {
-                    Ok(()) => eprintln!("testdeck: toast shown: {title}"),
-                    Err(e) => eprintln!("testdeck: toast failed: {title}: {e}"),
+                    Ok(()) => eprintln!("slipway: toast shown: {title}"),
+                    Err(e) => eprintln!("slipway: toast failed: {title}: {e}"),
                 }
             }
         });
@@ -44,7 +45,7 @@ pub fn toast(title: &str, body: &str) {
 /// The display name Windows shows on the toast, under HKCU only.
 fn register() -> windows::core::Result<()> {
     let key = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
-    let value: Vec<u16> = "Testdeck".encode_utf16().chain([0]).collect();
+    let value: Vec<u16> = crate::tray::TITLE.encode_utf16().chain([0]).collect();
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,

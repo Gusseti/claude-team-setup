@@ -1,7 +1,7 @@
 //! Real `ProcCtl` on Win32. A ticket's processes are the members of its Windows job object: `track` puts the client
 //! shell into it at the grant, and everything the shell spawns afterwards is born inside it, even when its parent
 //! exits. The job carries the affinity mask and priority class as limits, reports the CPU time of the whole tree and
-//! terminates it in one call. The jobs never get kill-on-close: nothing in them dies when Testdeck exits, and an
+//! terminates it in one call. The jobs never get kill-on-close: nothing in them dies when Slipway exits, and an
 //! orderly shutdown lifts their limits (`AppState::lift_limits`).
 //! shortcut: processes a root spawned before `track` are not members. `track` runs at the grant, before the client
 //! knows it was granted, so only a client that registers late (`/started` with a new pid) has such processes.
@@ -824,7 +824,7 @@ mod tests {
         );
         WinProc.track(t, root.id());
         let first = wait_for("the first ping", || pings(t).first().copied());
-        // Only cores this process may use count: inside a Testdeck turn core 0 is not one, and lifting the limit gives
+        // Only cores this process may use count: inside a Slipway turn core 0 is not one, and lifting the limit gives
         // the cores of that turn.
         let own = priority_and_mask(std::process::id()).1;
         let one = 1usize << own.trailing_zeros();
@@ -850,7 +850,7 @@ mod tests {
         let mut root = ping();
         WinProc.track(t, root.id());
         assert!(WinProc.limit(t, 0b1, true));
-        // The same close happens to every handle when Testdeck exits.
+        // The same close happens to every handle when Slipway exits.
         WinProc.forget(t);
         std::thread::sleep(Duration::from_millis(300));
         assert!(root.try_wait().unwrap().is_none());

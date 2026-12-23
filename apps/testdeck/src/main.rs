@@ -1,7 +1,7 @@
 // Release builds use the windows subsystem (no console window); `--headless` attaches to the parent console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use anyhow::{anyhow, bail};
-use testdeck::{tray, Options};
+use testdeck::{icon, tray, Options};
 
 const USAGE: &str = "usage: testdeck [--hidden] [--headless] [--port N]\n  \
     --hidden    start in the tray, without the window\n  \
@@ -23,9 +23,9 @@ fn main() {
         }
     }
     if let Err(e) = run(&args, headless) {
-        eprintln!("testdeck: {e:#}");
+        eprintln!("slipway: {e:#}");
         if !headless {
-            tray::alert(&format!("Testdeck could not start:\n{e:#}"));
+            tray::alert(&format!("Slipway could not start:\n{e:#}"));
         }
         std::process::exit(1);
     }
@@ -62,9 +62,9 @@ fn run(args: &[String], headless: bool) -> anyhow::Result<()> {
 
 fn gui(opts: Options, hidden: bool) -> anyhow::Result<()> {
     let icon = egui::IconData {
-        rgba: tray::icon_rgba(),
-        width: 32,
-        height: 32,
+        rgba: icon::rgba(64),
+        width: 64,
+        height: 64,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

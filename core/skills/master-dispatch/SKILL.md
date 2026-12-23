@@ -10,7 +10,7 @@ The Master Thread gives out work, keeps the overview and talks to the owner. It 
 ## When to start a thread
 
 - One issue, a small task, a question, docs: do it yourself by `orchestrate.md`. A thread is for 2 to 5 related issues, a large build, or one urgent or migration issue.
-- **At most 6 working threads (owner)**, everything counted. Before each launch `curl -s http://127.0.0.1:47123/status` must say `room_for_team: true`. A red staging is repaired at once, also above the limit: run the red suite once on clean `origin/staging` first; when it passes, there is nothing to repair.
+- **At most 6 working threads (owner)**, everything counted. Before each launch `slipway status` must say `Room for another team: yes`. A red staging is repaired at once, also above the limit: run the red suite once on clean `origin/staging` first; when it passes, there is nothing to repair.
 - Order: red staging, bugs by priority, then the rest, unless the owner says otherwise. No search for new work while planned issues are open (owner).
 - Two running batches never share an area (service folder, page, test folder).
 - A batch holds related issues; each PR of it has at most 15 changed files (owner), at most 3 critical ones. A migration goes alone. An issue that two batches left unfinished is split first.

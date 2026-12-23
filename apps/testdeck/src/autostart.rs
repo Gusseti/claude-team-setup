@@ -1,4 +1,4 @@
-//! Start with Windows: the value `Testdeck` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, set to the
+//! Start with Windows: the value `Testdeck` (the old name of Slipway; a second name would start two copies) under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, set to the
 //! quoted path of this exe plus `--hidden` (the window stays in the tray). Off by default; only the Settings page and
 //! the tray menu change it.
 use std::os::windows::ffi::OsStrExt;

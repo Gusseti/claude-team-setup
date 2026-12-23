@@ -2,12 +2,12 @@
 # 2 slots. jt.sh and heavy.sh take one slot each. gate.sh takes the whole PC: it marks "excl", waits until
 # every slot is free, then holds them all until it exits. Lock order is always slot first, rdb-lock second.
 # Nested calls inside a holder (GATE_EXCL_HELD=1 or JT_SLOT_HELD=1) take nothing.
-# Testdeck: when the Testdeck broker answers on 127.0.0.1, slot_take and slot_excl ask it first; it mirrors its
+# Slipway: when the Slipway broker answers on 127.0.0.1, slot_take and slot_excl ask it first; it mirrors its
 # grants into $SLOTDIR (1.0: up to $SLOTDIR/12). When it is down or dies mid-wait, the file queue below runs as before,
 # and it counts every live numbered dir, not only 1..SLOTS, so the jobs of a broker that died still count (T7).
-# TESTDECK_DISABLE=1 skips Testdeck. A request cancelled in the Testdeck window exits the caller with 3.
+# TESTDECK_DISABLE=1 skips Slipway. A request cancelled in the Slipway window exits the caller with 3.
 SLOTS="${JT_SLOTS:-2}"; SLOTDIR="${TMPDIR:-/tmp}/jt-slots"; mkdir -p "$SLOTDIR"
-# The installed copy next to this file, never the Testdeck dev checkout. Missing: Testdeck is skipped.
+# The installed copy next to this file, never the Slipway dev checkout. Missing: Slipway is skipped.
 TESTDECK_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
 [ -r "$TESTDECK_CLIENT" ] && . "$TESTDECK_CLIENT"
 
@@ -32,11 +32,11 @@ slot_ram_workers() {
   echo "$n"
 }
 
-# #3462 E3, only without the broker (owner 2026-11-30: Testdeck admits by free RAM itself): while another heavy job
-# holds a slot (a file-queue slot or a Testdeck grant, which the broker mirrors into $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
+# #3462 E3, only without the broker (owner 2026-11-30: Slipway admits by free RAM itself): while another heavy job
+# holds a slot (a file-queue slot or a Slipway grant, which the broker mirrors into $SLOTDIR), a new one waits until TEAM_HEAVY_MIN_FREE_GB (default 4; 0 = off) GB of RAM are free. The first job never
 # waits: a worker cap cannot shrink a 4 GB type check or build, so the second job is what has to wait.
 # shortcut: two jobs that start in the same second both see no other slot; ask the broker for its job count instead
-# once Testdeck stops the mirrors.
+# once Slipway stops the mirrors.
 _slot_others_busy() {
   local d
   for d in "$SLOTDIR"/[0-9]*; do [ -d "$d" ] || continue; _slot_reap "$d"; [ -d "$d" ] && return 0; done
@@ -67,7 +67,7 @@ _slot_ram_wait() {
 _slot_live() { local p=""; { read -r p < "$1/pid"; } 2>/dev/null; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 _slot_reap() { [ -d "$1" ] && ! _slot_live "$1" && [ -n "$(find "$1" -maxdepth 0 -mmin +0.1 2>/dev/null)" ] && rm -rf "$1"; }
 
-# Ask Testdeck: 0 granted (the EXIT trap releases), 1 not available (use the file queue); cancelled exits 3.
+# Ask Slipway: 0 granted (the EXIT trap releases), 1 not available (use the file queue); cancelled exits 3.
 # td_acquire reaps dead slot dirs with _slot_reap before every poll.
 _slot_td() {
   [ -z "${TESTDECK_DISABLE:-}" ] && declare -F td_acquire >/dev/null || return 1
@@ -103,7 +103,7 @@ slot_take() {
     exit 4
   fi
   if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
-  # Not 0: Testdeck answered during that wait and granted the run.
+  # Not 0: Slipway answered during that wait and granted the run.
   _slot_ram_wait || { export JT_SLOT_HELD=1; return 0; }
   local said="" i d
   MYSLOT=""
@@ -118,7 +118,7 @@ slot_take() {
     fi
     [ -z "$said" ] && { echo "queue: waiting for a free test slot ($SLOTDIR)" >&2; said=1; }
     sleep 5
-    # Testdeck was only away for a moment (a new version): line up there again, not here two at a time.
+    # Slipway was only away for a moment (a new version): line up there again, not here two at a time.
     if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
   done
   export JT_SLOT_HELD=1 MYSLOT
@@ -141,7 +141,7 @@ slot_excl() {
   export GATE_EXCL_HELD=1
 }
 
-# Testdeck grant: its worker count. Else 4 jest workers only when the PC is otherwise quiet: no other slot busy,
+# Slipway grant: its worker count. Else 4 jest workers only when the PC is otherwise quiet: no other slot busy,
 # CPU under 40 %, at least 8 GB free RAM.
 slot_workers() {
   [ -n "${TD_WORKERS:-}" ] && { echo "$TD_WORKERS"; return; }

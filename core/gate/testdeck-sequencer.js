@@ -1,7 +1,7 @@
-// testdeck-sequencer.js: jest testSequencer that jt.sh passes (Testdeck failed-first, docs/PLAN.md). It runs the
+// testdeck-sequencer.js: jest testSequencer that jt.sh passes (Slipway failed-first, docs/PLAN.md). It runs the
 // suites listed in $TESTDECK_FIRST_FILE (one absolute path per line: the suites that failed last time for the same
 // requester and cwd) first and keeps the default order otherwise. It only sorts: which suites run, and shard(), stay
-// those of the project's own @jest/test-sequencer. It also prints how many suites the run has, for Testdeck's progress
+// those of the project's own @jest/test-sequencer. It also prints how many suites the run has, for Slipway's progress
 // bar: jest's default reporter prints no total before the end. The longest suites run first, also in a new worktree:
 // jest knows the durations of its own cache folder only, so there the longest suite often started last and one worker
 // held the whole run. The durations of every run go to one file in the temp folder.

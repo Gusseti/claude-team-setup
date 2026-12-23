@@ -381,7 +381,7 @@ fn rules(ui: &mut egui::Ui, snap: &Snapshot) -> bool {
             plural(n, "folder"),
             fmt_bytes(bytes)
         ),
-        None => " The first time is 30 minutes after Testdeck starts.".into(),
+        None => " The first time is 30 minutes after Slipway starts.".into(),
     };
     let mut settings = false;
     theme::group(ui, "Cleaned up automatically", "", |ui| {

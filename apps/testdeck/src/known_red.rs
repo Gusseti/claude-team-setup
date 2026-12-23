@@ -79,7 +79,7 @@ pub async fn add(State(s): State<Shared>, Json(b): Json<AddBody>) -> Json<Value>
             f.write_all(format!("{lead}{text}").as_bytes())
         });
         if let Err(e) = r {
-            eprintln!("testdeck: known-red {}: {e}", file.display());
+            eprintln!("slipway: known-red {}: {e}", file.display());
         }
     }
     Json(json!({"status": "ok", "added": new.len()}))

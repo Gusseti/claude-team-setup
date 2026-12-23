@@ -16,7 +16,7 @@
 # A test file that passed on exactly the same content is left out (jt-proven.js, #5268); the "Tests:" line then says how many files ran
 # and how many are proven. TESTDECK_NO_CACHE=1 runs every file. A run with --rdb and the gate always do.
 # No totals (learn R169): a run that exits 0 but printed no "Tests:" line with at least 1 test exits 1. Twice a run
-# ended that way (once after a Testdeck low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
+# ended that way (once after a Slipway low-RAM stop) and a check receipt read PASS. The outermost jt.sh runs the
 # rest of this script as a child (JT_TOTALS_WRAP), which writes a copy of its output (_jt_tee), and checks that.
 set -u
 if [ -z "${JT_TOTALS_WRAP:-}" ]; then
@@ -129,7 +129,7 @@ fi
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): 2 slots shared with heavy.sh; gate.sh takes all of them.
 # Take the slot BEFORE the rdb lane lock (same order as gate.sh, so they cannot deadlock).
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
-# Testdeck phase 2 (docs/PLAN.md, "jt.sh token savers"): only while the broker answers. With TESTDECK_DISABLE=1, a
+# Slipway phase 2 (docs/PLAN.md, "jt.sh token savers"): only while the broker answers. With TESTDECK_DISABLE=1, a
 # down broker or no testdeck-client.sh, jt.sh runs exactly as before. Inside a gate: no cache, no failed-first,
 # no requeue. The tag lines ("jt: ...") only follow the summary.
 JT_NESTED="${GATE_EXCL_HELD:-}${JT_SLOT_HELD:-}"
@@ -214,7 +214,7 @@ _jt_requeue() {
   [ -z "${GATE_EXCL_HELD:-}" ] && [ "$JT_REQUEUES" -lt 3 ] && declare -F td_requeue_pending >/dev/null \
     && td_requeue_pending || return 1
   [ -n "$JT_NESTED" ] && exit 75
-  echo "testdeck: low RAM, this run was stopped and requeued" >&2
+  echo "slipway: low RAM, this run was stopped and requeued" >&2
   local old=$TD_TICKET
   JT_REQUEUES=$((JT_REQUEUES + 1))
   td_release "$1"
@@ -224,7 +224,7 @@ _jt_requeue() {
   [ "$JT_REQUEUES" -lt 3 ] && ok=1
   TD_REQUEUE_OK=$ok TD_REQUEUE_OF=$old slot_take
 }
-# Testdeck 1.0 job facts (T5; td_acquire sends them, 0.1.x ignores them): the test paths as the label, whether the run
+# Slipway 1.0 job facts (T5; td_acquire sends them, 0.1.x ignores them): the test paths as the label, whether the run
 # needs a DB lane, the suite count when every path names a test file (or the list's file count), and the most workers
 # it will use, only when the caller names a count: the broker caps and sizes every other grant itself.
 if [ -z "$JT_NESTED" ]; then
@@ -247,7 +247,7 @@ if [ -z "$JT_NESTED" ]; then
     *" --runInBand "*|*" -i "*) TD_MAX_WORKERS=1 ;;
     *" --maxWorkers="*) for _a in "$@"; do case "$_a" in --maxWorkers=*) TD_MAX_WORKERS="${_a#--maxWorkers=}" ;; esac; done ;;
   esac
-  # Without a number of the caller the run is elastic: testdeck-runner.js asks Testdeck all the time how many workers it may
+  # Without a number of the caller the run is elastic: testdeck-runner.js asks Slipway all the time how many workers it may
   # use, so it grows when cores come free and gives some back when another job needs them (owner 2026-12-19).
   TD_ELASTIC=""; [ -z "$TD_MAX_WORKERS" ] && TD_ELASTIC=1
 fi
@@ -266,7 +266,7 @@ if [ "${1:-}" = "--rdb" ]; then
   # Gives up the claim when the nested run did not store a result (a no-op when it did).
   _jt_store
   # 75: the nested run was stopped for low RAM and printed no summary.
-  [ "$JT_RC" -eq 75 ] && echo "jt: stopped by the Testdeck RAM guard and not rerun (exit 75); no test result"
+  [ "$JT_RC" -eq 75 ] && echo "jt: stopped by the Slipway RAM guard and not rerun (exit 75); no test result"
   exit $JT_RC
 fi
 
@@ -338,7 +338,7 @@ if [ -n "$_jt_wcaller" ]; then
   echo "jt: workers from the caller ($(printf '%s\n' "$@" | grep -m1 -E '^(--maxWorkers|-w$|--runInBand$|-i$)'))" >&2
 else echo "jt: --maxWorkers=$JT_WORKERS" >&2; fi
 
-# The runner that follows Testdeck's worker count; without an answer from Testdeck it keeps the number above.
+# The runner that follows Slipway's worker count; without an answer from Slipway it keeps the number above.
 JT_RUNNER="$(dirname "${BASH_SOURCE[0]}")/testdeck-runner.js"
 if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}$_jt_wcaller" ] && [ -r "$JT_RUNNER" ]; then
   case " $* " in *" --runner"*|*" --listTests"*) ;; *)
@@ -359,7 +359,7 @@ if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && declare -F td_star
   _a="$LOG"; command -v cygpath >/dev/null 2>&1 && _a="$(cygpath -w "$LOG")"; td_started "$_a"
 fi
 # 4. Failed-first, outside a gate: the suites that failed last time (same requester and cwd) run first. The
-# sequencer only sorts, and prints the suite count for Testdeck's progress bar; skipped when the caller picks a
+# sequencer only sorts, and prints the suite count for Slipway's progress bar; skipped when the caller picks a
 # sequencer, shards or only lists tests.
 JT_SEQ="$(dirname "${BASH_SOURCE[0]}")/testdeck-sequencer.js"
 if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && [ -r "$JT_SEQ" ] && declare -F td_failed_first >/dev/null; then
@@ -375,7 +375,7 @@ if [ -n "${TD_TICKET:-}" ] && [ -z "${GATE_EXCL_HELD:-}" ] && [ -r "$JT_SEQ" ] &
       set -- --testSequencer="$JT_SEQ" "$@";;
   esac
 fi
-# Testdeck counts finished suites from the PASS/FAIL lines in the log. Inside an AI agent jest 30 picks its agent
+# Slipway counts finished suites from the PASS/FAIL lines in the log. Inside an AI agent jest 30 picks its agent
 # reporter, which prints failing suites only, so ask for the default one; the summary above comes from the JSON
 # result either way. Skipped when the caller picks reporters.
 if [ -n "${TD_TICKET:-}" ]; then
@@ -579,7 +579,7 @@ fi
 if [ "$CODE" -ne 0 ]; then echo "jt: exit $CODE, full log $LOG"; else echo "jt: pass, full log $LOG (run folder with result.json)"; fi
 } | tee "$DIR/summary.txt"
 
-# Testdeck tag lines after the summary (appended to summary.txt too, so a cache hit replays them), then the store.
+# Slipway tag lines after the summary (appended to summary.txt too, so a cache hit replays them), then the store.
 _jt_tag() { echo "$1"; echo "$1" >> "$DIR/summary.txt"; }
 # _jt_failed <json path (Windows form)> [status]: the suites with that status (default failed), relative to $PWD
 # with slashes, one per line.

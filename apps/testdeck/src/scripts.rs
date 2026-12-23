@@ -1,5 +1,5 @@
-//! What Testdeck needs from the scripts agents run: whether each one is there and current enough for this broker.
-//! The scripts belong to the claude-team-setup repository; Testdeck only reads them and writes nothing under
+//! What Slipway needs from the scripts agents run: whether each one is there and current enough for this broker.
+//! The scripts belong to the claude-team-setup repository; Slipway only reads them and writes nothing under
 //! `~/.claude`. Also the two helpers other modules share: the atomic file write and the Git Bash path.
 use serde_json::Value;
 use std::path::{Path, PathBuf};

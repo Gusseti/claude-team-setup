@@ -22,6 +22,7 @@ pub fn router(shared: Shared) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/status", get(status))
+        .route("/summary", get(crate::summary::get))
         .route("/acquire", post(acquire))
         .route("/started", post(started))
         .route("/heartbeat", post(heartbeat))
@@ -329,10 +330,10 @@ async fn tick_loop(shared: Shared, mut port: u16, mut stop: oneshot::Sender<()>)
             match bind(&shared, want).await {
                 Ok((bound, new_stop)) => {
                     let _ = std::mem::replace(&mut stop, new_stop).send(());
-                    eprintln!("testdeck: now listening on 127.0.0.1:{bound}");
+                    eprintln!("slipway: now listening on 127.0.0.1:{bound}");
                 }
                 Err(e) => {
-                    eprintln!("testdeck: cannot bind port {want}: {e}; keeping the old listener")
+                    eprintln!("slipway: cannot bind port {want}: {e}; keeping the old listener")
                 }
             }
         }

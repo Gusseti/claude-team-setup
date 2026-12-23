@@ -40,7 +40,7 @@
 # red stops the running commands of both phases. The receipt is posted only when every command passed, with the same
 # lines. A busy machine or a silent broker keeps the two phases in order.
 # Split when quiet (owner decision 234, 2026-11-29, amends the 2026-11-26 rule above): when phase 2 starts and the
-# Testdeck broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
+# Slipway broker reports no running or queued job, no gate, no pause, no user mode, no foreign load and at least
 # TEAM_RDB_SPLIT_RAM_GB (default 8) GB free RAM, the largest `jt.sh --rdb --files-from <file>` command whose file
 # names at least TEAM_RDB_SPLIT_MIN (default 60; 0 turns the split off) test files runs as 2 shards at the same time,
 # each with half of the files (every second line); the test broker sizes both (owner 2026-12-19); rdb-lock gives
@@ -489,7 +489,7 @@ for i in "${order[@]}"; do
   clean="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g')"
   sum="$(printf '%s\n' "$clean" | grep -E '^Tests:' | tail -1)"
   # The queue's own lines are no summary (a silent type check would otherwise show "queue: waiting ...").
-  [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -vE '^[[:space:]]*$|^(queue|testdeck): ' | tail -1)"
+  [ -n "$sum" ] || sum="$(printf '%s\n' "$clean" | grep -vE '^[[:space:]]*$|^(queue|slipway|testdeck): ' | tail -1)"
   if [ "$rc" = 0 ]; then res="PASS"; elif [ "$rc" = skip ]; then res="NOT RUN (fail fast: an earlier command failed)"; sum=""; failed=1; elif [ "$rc" = stopped-other ]; then res="NOT RUN (fail fast: stopped, a command of the other phase failed)"; sum=""; failed=1; elif [ "$rc" = stopped ]; then res="NOT RUN (fail fast: stopped, another command failed)"; sum=""; failed=1; else res="FAIL (exit $rc)"; failed=1; fi
   case "$c" in *jt.sh*)
     if [ "$rc" = 0 ] && no_totals "$run/$i.out"; then

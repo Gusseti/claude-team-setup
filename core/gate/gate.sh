@@ -338,7 +338,7 @@ tests/x
     j1=0; j2=0
     rm -f "$OUT/full-1of1.log"   # learn R194: also when the lane lock fails before full-jest runs
     # One jest process over the whole suite on (almost) all cores: two sequential shards of 4 workers left half the
-    # PC idle (measured 2026-11-02: 7 workers, one process = 11 min vs ~17 min for the two shards). With Testdeck the
+    # PC idle (measured 2026-11-02: 7 workers, one process = 11 min vs ~17 min for the two shards). With Slipway the
     # gate gets the whole worker budget (TD_WORKERS); two of them are left to the build lane running beside it, but only
     # when that lane builds a package (#3462: a lane that skips every package left 2 workers idle). full-jest caps the
     # count by free RAM when jest starts (gate_workers).

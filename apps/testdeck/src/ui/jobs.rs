@@ -743,7 +743,7 @@ fn others(ui: &mut Ui, snap: &Snapshot) {
     // Six cores fill a row, or twice the largest one.
     let full = rows.iter().map(|g| g.cores).fold(3.0, f32::max) * 2.0;
     let n = rows.len();
-    section(ui, "Other programs", "not jobs of Testdeck", |ui| {
+    section(ui, "Other programs", "not jobs of Slipway", |ui| {
         for (i, g) in rows.iter().enumerate() {
             let size = vec2(ui.available_width(), 54.0);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -858,7 +858,7 @@ fn half_hour(ui: &mut Ui, snap: &Snapshot) {
         let c = snap.cache;
         let rate = hit_rate(c).map_or(String::new(), |r| format!(" Hit rate {r} %."));
         let help = format!(
-            "Since Testdeck started: {} answered from an earlier run, {} joined the same run.{rate}",
+            "Since Slipway started: {} answered from an earlier run, {} joined the same run.{rate}",
             c.hits, c.joined
         );
         let saved = (c.hits + c.joined).to_string();

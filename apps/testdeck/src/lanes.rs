@@ -297,7 +297,7 @@ pub fn windows_path(p: &str) -> PathBuf {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Down,
-    /// Being started, by Testdeck or by a run.
+    /// Being started, by Slipway or by a run.
     Starting,
     /// Up and free.
     Idle,
@@ -345,11 +345,11 @@ pub struct Lane {
     pub used_unix: Option<u64>,
     /// Seconds until the idle watcher stops this free lane.
     pub stops_in_secs: Option<u64>,
-    /// Seconds Testdeck's own start has run.
+    /// Seconds Slipway's own start has run.
     pub starting_secs: Option<u64>,
-    /// The queued job Testdeck started this lane early for.
+    /// The queued job Slipway started this lane early for.
     pub started_for: Option<String>,
-    /// Average of the last 5 starts by Testdeck.
+    /// Average of the last 5 starts by Slipway.
     pub usual_start_secs: Option<u64>,
     /// Why the last start failed.
     pub failure: Option<String>,
@@ -385,7 +385,7 @@ pub struct Snapshot {
     pub note: Option<String>,
 }
 
-/// What Testdeck itself knows about a lane between polls.
+/// What Slipway itself knows about a lane between polls.
 #[derive(Default)]
 struct Slot {
     starting: Option<(Instant, Option<String>)>,
@@ -851,7 +851,7 @@ impl Lanes {
             failed
         };
         if let Some(e) = failed {
-            eprintln!("testdeck: {e}");
+            eprintln!("slipway: {e}");
             self.host
                 .toast(&format!("Lane {} did not start", NAMES[i]), &e);
         }

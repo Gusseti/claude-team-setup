@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# testdeck-swap.sh: build and start a new Testdeck without losing a job. Windows only.
+# testdeck-swap.sh: build and start a new Slipway without losing a job. Windows only.
 # usage: bash scripts/testdeck-swap.sh   (from any folder)
-# Builds first: while Testdeck is away for a minute, waiting runs fall back to the slow file queue. Then it pauses the
+# Builds first: while Slipway is away for a minute, waiting runs fall back to the slow file queue. Then it pauses the
 # queue, waits up to 25 minutes until no job runs, installs the setup and the new exe, starts it through explorer.exe (so it
 # outlives the agent session) and resumes. Waiting runs line up again by themselves (testdeck-client.sh).
 # The old exe and history stay beside the new ones as *.before-swap.
@@ -25,7 +25,7 @@ powershell.exe -NoProfile -Command 'Stop-Process -Name testdeck -Force; Wait-Pro
 bash install.sh --testdeck --apply 2>&1 | tail -4 | cut -c1-200
 explorer.exe "$(cygpath -w "$D/testdeck.exe")"
 n=0; until curl -s --max-time 2 $Q/health | grep -q testdeck; do sleep 0.5; n=$((n+1)); [ $n -gt 60 ] && { echo "the new one does not answer"; exit 1; }; done
-post resume; echo " $(date +%T) new Testdeck answers"
+post resume; echo " $(date +%T) new Slipway answers"
 sleep 25; curl -s $Q/status | python -c "
 import json,sys; d=json.load(sys.stdin); print(d['line'],'paused',d['paused'])
 for r in d['running']: print('RUN',{k:r.get(k) for k in ('kind','workers','elapsed_secs')},r['command'][:100])

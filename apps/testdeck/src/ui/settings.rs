@@ -23,7 +23,7 @@ pub(crate) struct State {
     error: Option<String>,
     lists: super::lists::State,
     pub(super) ai: ai::State,
-    /// Whether Testdeck starts with Windows, read from the registry when the page opens.
+    /// Whether Slipway starts with Windows, read from the registry when the page opens.
     autostart: Option<bool>,
 }
 
@@ -149,7 +149,7 @@ fn limits(ui: &mut Ui, d: &Config) {
          used. When free memory stays under {:.1} GB, the newest job that can start again goes back to the front.",
         d.ram_free_min_gb, d.ram_kill_free_gb
     );
-    theme::row(ui, "Testdeck decides this by itself", &help, 0.0, |_, _| {});
+    theme::row(ui, "Slipway decides this by itself", &help, 0.0, |_, _| {});
 }
 
 fn gates(ui: &mut Ui, d: &mut Config, night: &mut [String; 2]) {
@@ -233,7 +233,7 @@ fn cache(ui: &mut Ui, d: &mut Config, snap: &Snapshot) {
     let c = snap.cache;
     let rate = super::jobs::hit_rate(c).map_or(String::new(), |r| format!(" Hit rate {r} %."));
     let help = format!(
-        "Since Testdeck started: {} answered from an earlier run, {} joined the same run.{rate}",
+        "Since Slipway started: {} answered from an earlier run, {} joined the same run.{rate}",
         c.hits, c.joined
     );
     let name = "Use the result of the same run again";

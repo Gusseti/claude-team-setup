@@ -139,6 +139,12 @@ fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
         1,
         "{status}"
     );
+    // What `slipway status` prints.
+    let (code, said) = http(port, "GET", "/summary", None);
+    assert_eq!(code, 200);
+    assert!(said.starts_with("Slipway: 1 running, 0 waiting"), "{said}");
+    assert!(said.contains("Runs: t, "), "{said}");
+    assert!(said.contains("Room for another team: "), "{said}");
     let done = format!(r#"{{"ticket":{ticket},"exit_code":0}}"#);
     assert_eq!(
         http(port, "POST", "/release", Some(("application/json", &done))).0,
@@ -153,7 +159,7 @@ fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
-/// E4: a taken port stops Testdeck in plain words and starts no second queue.
+/// E4: a taken port stops Slipway in plain words and starts no second queue.
 #[test]
 fn e4_a_taken_port_is_explained_and_no_second_queue_starts() {
     let holder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

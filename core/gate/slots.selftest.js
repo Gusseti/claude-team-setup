@@ -1,4 +1,4 @@
-// Self-check for the file queue of slots.sh, without Testdeck: node slots.selftest.js
+// Self-check for the file queue of slots.sh, without Slipway: node slots.selftest.js
 // Two runs wait for RAM beside a held slot. When it is free, each run starts with a slot of its own, never without one.
 const assert = require('assert');
 const fs = require('fs'), os = require('os'), path = require('path');
