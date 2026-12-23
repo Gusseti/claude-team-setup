@@ -31,13 +31,17 @@ holds real commands of the history.
 Jobs, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`, with the Test load choice at its right).
 Each page starts with a sentence (`theme::head`), one muted line and its controls.
 
-- Jobs: the machine box, Landings, notes (stalled job, stopped lane, leftovers, broker), the running rows by category,
+- Jobs: the machine box, Changes, notes (stalled job, stopped lane, leftovers, broker), the running rows by category,
   Waiting, Just finished, Other programs, Last 30 minutes. From `theme::NARROW` up a column of 356 px beside the list holds
-  Teams, or the details of the picked job with Back; under it Teams comes after Landings, and the details take the place of
+  Teams, or the details of the picked job with Back; under it Teams comes after Changes, and the details take the place of
   the list, with Back. Nothing is picked by itself.
-- Landings (`steps.rs`, `ui/landings.rs`): only when there is one, stopped first, then by age. The row says in plain words
-  where it is; the script's own words are in the hover text.
-- Teams: each team with a job or a landing, what runs and waits by category. A press shows only that team, a second press
+- Changes (`changes.rs`, `steps.rs`, `ui/landings.rs`): one row per worktree with work in it, over the steps Start, Build,
+  Test, Review, Check, Turn, Merge, Live; only when there is one, stopped first, then the furthest, then by age. The row
+  says in plain words what goes on. Red is only for a landing that stopped; the script's own words are in its hover text.
+  The steps before Check are read from git and the jobs and are a guess: a red test is Build again, and Review means the
+  quick checks passed and no file changed since. A worktree in which nothing happened for three hours is not shown.
+- Teams: each team with a job or a change, what runs and waits by category, and for an hour a team that was started and
+  has neither ("Reading the issues"). A press shows only that team, a second press
   or All shows all again, and a line says which team is shown.
 - The line under the title says what holds the queue back (`hold.rs`), for a person who is no programmer.
 - Machine box: one square per whole core, rounded so that squares and numbers agree; outlined squares are the cores kept

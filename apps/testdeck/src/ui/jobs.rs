@@ -26,7 +26,7 @@ pub(crate) struct State {
     pub filter: Filter,
     /// The picked job, whose details stand beside the list; without one the teams stand there.
     pub picked: Option<Key>,
-    /// The only team whose landings and jobs are shown.
+    /// The only team whose changes and jobs are shown.
     pub team: Option<String>,
     /// Narrow window: the details stand in place of the list.
     pub opened: bool,
@@ -73,7 +73,7 @@ fn content(
         return None;
     }
     let usage = Usage::of(snap);
-    let teams = landings::teams(&snap.running, &snap.queue, &snap.landings);
+    let teams = landings::teams(&snap.running, &snap.queue, &snap.changes, &snap.reading);
     // A team with nothing to show any more would leave an empty page.
     st.team = st
         .team
@@ -95,7 +95,7 @@ fn content(
         side.min.x = list_area.max.x + GAP;
         match detail::shown(st, snap) {
             Some(_) => detail::show(ui, side, st, snap, shared, false),
-            None => team_column(ui, side, st, &teams),
+            None => team_column(ui, side, st, &teams, snap.now),
         }
     }
     let mut go = None;
@@ -113,7 +113,7 @@ fn content(
 }
 
 /// The teams beside the list, while no job is picked.
-fn team_column(ui: &mut Ui, area: Rect, st: &mut State, teams: &[landings::Team]) {
+fn team_column(ui: &mut Ui, area: Rect, st: &mut State, teams: &[landings::Team], now: f64) {
     let mut ui = ui.new_child(UiBuilder::new().id_salt("teams").max_rect(area));
     egui::ScrollArea::vertical()
         .id_salt("teams")
@@ -123,11 +123,11 @@ fn team_column(ui: &mut Ui, area: Rect, st: &mut State, teams: &[landings::Team]
             ui.spacing_mut().item_spacing.y = 0.0;
             if teams.is_empty() {
                 theme::title(ui, "Teams", "");
-                let about = "A team with a job or a landing shows here.";
+                let about = "A team with a job or a change shows here.";
                 theme::empty(ui, "No team at work", about);
                 return;
             }
-            landings::show_teams(ui, teams, &mut st.team);
+            landings::show_teams(ui, teams, now, &mut st.team);
         });
 }
 
@@ -187,7 +187,7 @@ fn using(ui: &mut Ui, snap: &Snapshot, shared: &Shared) {
 /// The sentence of the page and the line under it, which starts with the landings.
 fn headline(snap: &Snapshot) -> (String, String) {
     let (title, about) = queue_headline(snap);
-    match landings::sentence(&snap.landings) {
+    match landings::sentence(&snap.changes) {
         Some(landing) => (title, format!("{landing} {about}")),
         None => (title, about),
     }
@@ -433,14 +433,14 @@ fn list(
         put(ui, rect.min + vec2(2.0, 0.0), Align2::LEFT_TOP, words);
         ui.add_space(10.0);
     }
-    let landing = snap.landings.iter().filter(|l| of(&l.team));
-    let landing: Vec<_> = landing.cloned().collect();
-    if !landing.is_empty() {
+    let changes = snap.changes.iter().filter(|c| of(&c.team));
+    let changes: Vec<_> = changes.cloned().collect();
+    if !changes.is_empty() {
         let (running, queue) = (&snap.running, &snap.queue);
-        landings::show(ui, &landing, snap.turn, snap.now, running, queue);
+        landings::show(ui, &changes, snap.turn, snap.now, running, queue);
     }
     if narrow && !teams.is_empty() {
-        landings::show_teams(ui, teams, &mut st.team);
+        landings::show_teams(ui, teams, snap.now, &mut st.team);
     }
     let mut go = None;
     if all {

@@ -1,5 +1,6 @@
-//! `POST /landing/step`: where each landing is, for the Jobs page only. Nothing here gives, takes or holds the turn to
-//! merge (`landing.rs` does that). `core/gate/land.sh` reports at each step; the list lives in memory and is bounded.
+//! `POST /landing/step`: where each landing is, for the Jobs page only; `changes.rs` has the steps before it. Nothing
+//! here gives, takes or holds the turn to merge (`landing.rs` does that). `core/gate/land.sh` reports at each step; the
+//! list lives in memory and is bounded.
 use crate::scheduler::Secs;
 use crate::state::Shared;
 use axum::extract::State;
@@ -14,9 +15,13 @@ const MOST_STOPPED: usize = 3;
 const MOST_OPEN: usize = 20;
 const ENDED: &str = "its process ended";
 
-/// The steps the page shows, in their order.
+/// The steps the page shows, in their order. A landing begins at Check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
+    Start,
+    Build,
+    Test,
+    Review,
     #[default]
     Check,
     Turn,
@@ -25,10 +30,23 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 4] = [Step::Check, Step::Turn, Step::Merge, Step::Live];
+    pub const ALL: [Step; 8] = [
+        Step::Start,
+        Step::Build,
+        Step::Test,
+        Step::Review,
+        Step::Check,
+        Step::Turn,
+        Step::Merge,
+        Step::Live,
+    ];
 
     pub fn word(self) -> &'static str {
         match self {
+            Step::Start => "Start",
+            Step::Build => "Build",
+            Step::Test => "Test",
+            Step::Review => "Review",
             Step::Check => "Check",
             Step::Turn => "Turn",
             Step::Merge => "Merge",
@@ -216,9 +234,15 @@ fn short(mut text: String, most: usize) -> String {
 pub async fn post(State(s): State<Shared>, Json(b): Json<Body>) -> Json<Value> {
     let ctl = &s.proc_ctl;
     let now = s.now();
-    s.lock()
-        .landings
+    let now_unix = s.to_unix(now);
+    let mut c = s.lock();
+    let was = c.landings.list().into_iter().find(|l| l.pr == b.pr);
+    if let (Said::Done, Some(l)) = (b.step, was) {
+        c.changes.landed(&l.folder, now_unix);
+    }
+    c.landings
         .report(b, now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));
+    drop(c);
     s.repaint();
     Json(json!({"status": "ok"}))
 }

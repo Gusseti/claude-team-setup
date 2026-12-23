@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Slipway shows each change from its worktree to live, owner 2026-12-23.** On the Jobs page the group Changes takes the place of Landings: one row per worktree with work in it and the steps Start, Build, Test, Review, Check, Turn, Merge, Live. A batch thread that was just started shows under Teams as reading its issues. For show only: a passed quick check and the launch of a batch thread (hook `team-start.js`) tell the app; without it nothing changes.
 - **Slipway shows landings and teams, owner 2026-12-23.** The Jobs page shows each landing with its steps Check, Turn, Merge and Live in plain words, and each team with what it runs and waits for; a press on a team shows only its work. `land.sh` tells the app where it is, for show only: with an older app, or none that answers that call, it lands as before. Settings no longer says "Not registered" for a hook that is started through a runner.
 - **The old commands are refused, owner 2026-12-23.** `hooks/old-commands.js` stops an agent's own call of a script behind `slipway`, and a raw `npx jest` in a project of this setup, and names the command to use. The team page has one table with the command for each job.
 - **`slipway clean` answers at the first call, 2026-12-23.** Slipway looks at the worktrees when it starts. Before, the first calls after a start only said to ask again.

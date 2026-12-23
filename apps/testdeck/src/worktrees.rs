@@ -116,7 +116,7 @@ impl Repo {
         Ok(self.entries()?.into_iter().map(|e| e.path).collect())
     }
 
-    fn entries(&self) -> Result<Vec<Entry>, String> {
+    pub(crate) fn entries(&self) -> Result<Vec<Entry>, String> {
         let out = git_ok(&self.main, &["worktree", "list", "--porcelain", "-z"])?;
         let mut all: Vec<Entry> = Vec::new();
         for line in out.split('\0') {
@@ -205,10 +205,10 @@ pub struct Tree {
 
 /// One entry of `git worktree list`.
 #[derive(Clone, Debug, Default)]
-struct Entry {
-    path: PathBuf,
+pub(crate) struct Entry {
+    pub(crate) path: PathBuf,
     head: String,
-    branch: Option<String>,
+    pub(crate) branch: Option<String>,
     locked: bool,
 }
 

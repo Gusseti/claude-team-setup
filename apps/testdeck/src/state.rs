@@ -377,6 +377,8 @@ pub struct Core {
     pub staging: Option<String>,
     /// Where each landing is, as `land.sh` reports it (`steps.rs`).
     pub landings: crate::steps::Landings,
+    /// The changes before their landing (`changes.rs`).
+    pub changes: crate::changes::Changes,
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
@@ -776,6 +778,7 @@ impl AppState {
             look: Default::default(),
             staging: None,
             landings: Default::default(),
+            changes: Default::default(),
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,

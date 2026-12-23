@@ -5,6 +5,7 @@ pub mod app;
 pub mod autostart;
 pub mod broker;
 pub mod cache;
+pub mod changes;
 pub mod clean;
 pub mod config;
 pub mod folders;
@@ -190,6 +191,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     lanes::spawn_poller(shared.clone());
     let s = shared.clone();
     std::thread::spawn(move || staging::watch(&s));
+    let s = shared.clone();
+    std::thread::spawn(move || changes::watch(&s));
     let broker_error = Arc::new(Mutex::new(None));
     let (s, err) = (shared.clone(), broker_error.clone());
     std::thread::spawn(move || {

@@ -493,7 +493,13 @@ fi
 if [ -n "$quick" ]; then
   [ -z "${dfail:-}" ] || { failed=1; echo "The diff guard found:"; printf '%s' "$dgextra"; }
   printf 'Quick checks: %s (head %s), nothing posted\n%s%s' "$([ -n "$failed" ] && echo FAIL || echo PASS)" "$head" "$lines" "$dgline"
-  [ -z "$failed" ]; exit $?
+  [ -z "$failed" ] || exit 1
+  # The review comes next: tell the Slipway app, for its Jobs page only. Short time limits, and every failure is ignored.
+  if . "$gate/testdeck-client.sh" 2>/dev/null; then
+    _td_esc rt "$(timeout 10 gh pr view "$pr" -R "$TEAM_GH_REPO" --json title -q .title 2>/dev/null)"; _td_esc rf "$(basename "$top")"
+    _td_post /change "{\"step\":\"review\",\"folder\":\"$rf\",\"pr\":$pr,\"title\":\"$rt\"}" 2 >/dev/null 2>&1
+  fi
+  exit 0
 fi
 if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
 [ -z "$failed" ] && lines="$lines${relinfo:-}"

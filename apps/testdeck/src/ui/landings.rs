@@ -1,86 +1,69 @@
-//! The groups Landings and Teams of the Jobs page: their plain words and their rows.
+//! The groups Changes and Teams of the Jobs page: their plain words and their rows.
 use super::theme::{self, cat_colors, line, put, Weight};
 use super::{clock, plural, QueueRow, RunRow};
+use crate::changes::{running, waiting, Change};
 use crate::naming::Cat;
-use crate::steps::{Landing, Step, Stop};
-use egui::{pos2, vec2, Align, Align2, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
+use crate::steps::{Step, Stop};
+use egui::{pos2, vec2, Align2, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
 use std::collections::BTreeMap;
 
-/// From this width of a landing's row the four steps stand beside the words; under it they stand below.
-const BESIDE: f32 = 640.0;
-const STEPS: f32 = 290.0;
-/// The steps: a bar, then its word.
-const STEPS_HIGH: f32 = 30.0;
-/// Holds "under 1 min".
-const TIME: f32 = 104.0;
+/// The row with the names of the steps, and a bar under a change.
+const NAMES: f32 = 36.0;
+const BAR: f32 = 8.0;
 
-/// Where a landing is, for a person who is no programmer. `turn`: the PR that has the turn to merge.
-pub(super) fn words(
-    l: &Landing,
-    turn: Option<u32>,
-    running: &[RunRow],
-    queue: &[QueueRow],
-) -> String {
-    if let Some(stop) = &l.stop {
-        return stopped(stop);
+/// What stands after the name of the step, for a person who is no programmer. `turn`: the PR that has the turn to merge.
+pub(super) fn words(c: &Change, turn: Option<u32>, run: &[RunRow], queue: &[QueueRow]) -> String {
+    if let Some(stop) = &c.stop {
+        return format!(" stopped: {}", stopped(stop));
     }
-    match l.step {
-        Step::Check => check(l, running, queue),
-        Step::Turn => match turn.filter(|pr| *pr != l.pr) {
-            Some(pr) => format!("Waits for its turn, #{pr} is landing"),
-            None => "Waits for its turn".into(),
+    let said = match c.step {
+        Step::Check => check(c, run, queue),
+        Step::Turn => match turn.filter(|pr| Some(*pr) != c.pr) {
+            Some(pr) => format!("waits for #{pr}, which is landing"),
+            None => "waits for its turn".into(),
         },
-        Step::Merge => "Has the turn and merges".into(),
-        Step::Live => "Merged. Waits until it is live".into(),
-    }
+        Step::Merge => "has the turn and merges".into(),
+        Step::Live => "merged, waits until it is live".into(),
+        _ => c.note.clone(),
+    };
+    format!(": {said}")
 }
 
-fn stopped(stop: &Stop) -> String {
-    let why = match &*stop.place {
-        "live" => return "Merged, but it did not come live".into(),
+fn stopped(stop: &Stop) -> &str {
+    match &*stop.place {
+        "live" => "merged, but it did not come live",
         "process" => "its process ended",
         "check" => "its check is red",
         "conflict" => "a conflict with the newest version",
         "merge guard" if stop.message.contains("did not answer") => "merge guard",
         "merge guard" | "issues" => "the review or a line in the PR text is missing",
         place => place,
-    };
-    format!("Stopped: {why}")
+    }
 }
 
 /// The check of a landing is the jobs of its worktree.
-fn check(l: &Landing, running: &[RunRow], queue: &[QueueRow]) -> String {
-    let own = |requester: &str| !l.folder.is_empty() && requester == l.folder;
-    if let Some(r) = running.iter().find(|r| own(&r.requester)) {
-        return format!("Its check runs: {}", kind(&r.named.name));
+fn check(c: &Change, run: &[RunRow], queue: &[QueueRow]) -> String {
+    let own = |requester: &str| !c.folder.is_empty() && requester == c.folder;
+    if let Some(r) = run.iter().find(|r| own(&r.requester)) {
+        return running(&r.named.name);
     }
     match queue.iter().find(|q| own(&q.requester)) {
-        Some(q) => format!("Its check waits: {}", kind(&q.named.name)),
-        None => "Its check runs".into(),
-    }
-}
-
-/// The kind of a job inside a sentence: "Types, tests" reads "types".
-fn kind(name: &str) -> String {
-    let head = name.split(',').next().unwrap_or(name);
-    let mut rest = head.chars();
-    match (rest.next(), rest.clone().next()) {
-        (Some(first), Some(second)) if second.is_lowercase() => {
-            first.to_lowercase().chain(rest).collect()
-        }
-        _ => head.into(),
+        Some(q) => waiting(&q.named.name),
+        None => "running".into(),
     }
 }
 
 /// How many are on the way, and how many stopped.
-fn counts(landings: &[Landing]) -> (usize, usize) {
-    let stopped = landings.iter().filter(|l| l.stop.is_some()).count();
-    (landings.len() - stopped, stopped)
+fn counts<'a>(changes: impl Iterator<Item = &'a Change>) -> (usize, usize) {
+    changes.fold((0, 0), |(open, stopped), c| match c.stop {
+        None => (open + 1, stopped),
+        Some(_) => (open, stopped + 1),
+    })
 }
 
 /// "2 on the way, 1 stopped".
-pub(super) fn count(landings: &[Landing]) -> String {
-    match counts(landings) {
+fn count(changes: &[Change]) -> String {
+    match counts(changes.iter()) {
         (open, 0) => format!("{open} on the way"),
         (0, stopped) => format!("{stopped} stopped"),
         (open, stopped) => format!("{open} on the way, {stopped} stopped"),
@@ -88,10 +71,10 @@ pub(super) fn count(landings: &[Landing]) -> String {
 }
 
 /// "2 changes are landing, 1 stopped."; None without a landing.
-pub(super) fn sentence(landings: &[Landing]) -> Option<String> {
+pub(super) fn sentence(changes: &[Change]) -> Option<String> {
     let are = |n: usize| if n == 1 { "is" } else { "are" };
     let change = |n| plural(n, "change");
-    match counts(landings) {
+    match counts(changes.iter().filter(|c| c.landing())) {
         (0, 0) => None,
         (0, stopped) => Some(format!("{} stopped.", change(stopped))),
         (open, 0) => Some(format!("{} {} landing.", change(open), are(open))),
@@ -107,134 +90,136 @@ pub(super) fn sentence(landings: &[Landing]) -> Option<String> {
 fn ago(secs: f64) -> String {
     let minutes = (secs.max(0.0) / 60.0) as u64;
     match minutes {
-        0 => "under 1 min".into(),
-        1..=59 => format!("{minutes} min"),
-        _ => format!("{} h {} min", minutes / 60, minutes % 60),
+        0 => "under 1 min ago".into(),
+        1..=59 => format!("{minutes} min ago"),
+        _ => format!("{} h {} min ago", minutes / 60, minutes % 60),
     }
 }
 
-/// The group of the landings; `list` is in the order of the page.
+/// The group of the changes; `list` is in the order of the page.
 pub(super) fn show(
     ui: &mut Ui,
-    list: &[Landing],
+    list: &[Change],
     turn: Option<u32>,
     now: f64,
-    running: &[RunRow],
+    run: &[RunRow],
     queue: &[QueueRow],
 ) {
-    theme::title(ui, "Landings", &count(list));
+    theme::title(ui, "Changes", &count(list));
     theme::boxed(ui, |ui| {
-        for (i, l) in list.iter().enumerate() {
-            row(ui, l, &words(l, turn, running, queue), now, i == 0);
+        names(ui);
+        for c in list {
+            row(ui, c, &words(c, turn, run, queue), now);
         }
     });
     ui.add_space(14.0);
 }
 
-fn row(ui: &mut Ui, l: &Landing, said: &str, now: f64, first: bool) {
+/// The place of each step across a row.
+fn columns(rect: Rect) -> impl Iterator<Item = (Step, Rect)> {
+    let gap = 4.0;
+    let steps = Step::ALL.len() as f32;
+    let width = (rect.width() - 2.0 * theme::PAD - (steps - 1.0) * gap) / steps;
+    Step::ALL.into_iter().enumerate().map(move |(i, step)| {
+        let x = rect.left() + theme::PAD + i as f32 * (width + gap);
+        let at = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
+        (step, at)
+    })
+}
+
+fn names(ui: &mut Ui) {
+    let p = theme::palette(ui);
+    let size = vec2(ui.available_width(), NAMES);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    for (step, at) in columns(rect) {
+        let word = line(ui, step.word(), 14.0, Weight::Regular, p.mut_, at.width());
+        put(ui, at.center(), Align2::CENTER_CENTER, word);
+    }
+}
+
+fn row(ui: &mut Ui, c: &Change, said: &str, now: f64) {
     let p = theme::palette(ui);
     let width = ui.available_width();
-    let beside = width >= BESIDE;
-    let steps = if beside { STEPS + 14.0 } else { 0.0 };
-    let room = width - 2.0 * theme::PAD - TIME - 14.0 - steps;
-    let team = line(ui, &l.team, 15.0, Weight::Regular, p.mut_, room * 0.4);
-    let name = format!("#{} {}", l.pr, l.title);
-    let name = line(
-        ui,
-        &name,
-        15.0,
-        Weight::Semi,
-        p.ink,
-        room - team.size().x - 8.0,
-    );
-    let (weight, ink) = match l.stop {
-        Some(_) => (Weight::Semi, p.late),
-        None => (Weight::Regular, p.mut_),
+    let room = width - 2.0 * theme::PAD;
+    let time = match &c.stop {
+        Some(stop) => ago(now - stop.at),
+        None => clock(now - c.since),
     };
-    let words = theme::layout(ui, &[(said, 15.0, weight, ink)], room, 3);
-    let text = name.size().y + 2.0 + words.size().y;
-    let below = if beside { 0.0 } else { STEPS_HIGH + 8.0 };
-    let height = (text + below + 22.0).max(64.0);
+    let time = line(ui, &time, 15.0, Weight::Regular, p.mut_, room * 0.4);
+    let left = room - time.size().x - 14.0;
+    let team = line(ui, &c.team, 15.0, Weight::Regular, p.mut_, left * 0.4);
+    let name = match c.pr {
+        Some(pr) => format!("#{pr} {}", c.title),
+        None => c.title.clone(),
+    };
+    let most = left - team.size().x - 8.0;
+    let title = line(ui, &name, 15.0, Weight::Semi, p.ink, most);
+    let (weight, step, ink) = match c.stop {
+        Some(_) => (Weight::Semi, p.late, p.late),
+        None => (Weight::Regular, p.ink, p.mut_),
+    };
+    let parts = [
+        (c.step.word(), 15.0, Weight::Semi, step),
+        (said, 15.0, weight, ink),
+    ];
+    let words = theme::layout(ui, &parts, room, 3);
+    let height = 11.0 + title.size().y + 2.0 + words.size().y + 8.0 + BAR + 13.0;
     let (rect, r) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    if !first {
-        theme::divider(ui, rect);
+    theme::divider(ui, rect);
+    let start = rect.min + vec2(theme::PAD, 11.0);
+    let after = vec2(title.size().x + 8.0, 0.0);
+    let under = vec2(0.0, title.size().y + 2.0);
+    let end = pos2(rect.right() - theme::PAD, start.y);
+    put(ui, start, Align2::LEFT_TOP, title);
+    put(ui, start + after, Align2::LEFT_TOP, team);
+    put(ui, end, Align2::RIGHT_TOP, time);
+    put(ui, start + under, Align2::LEFT_TOP, words);
+    // What is done in green, where it is now in blue or, stopped, in red.
+    for (step, mut at) in columns(rect) {
+        at.max.y = rect.bottom() - 13.0;
+        at.min.y = at.max.y - BAR;
+        let color = match (step.cmp(&c.step), &c.stop) {
+            (std::cmp::Ordering::Less, _) => p.btn,
+            (std::cmp::Ordering::Greater, _) => p.line,
+            (std::cmp::Ordering::Equal, Some(_)) => p.late,
+            (std::cmp::Ordering::Equal, None) => p.checks[0],
+        };
+        ui.painter().rect_filled(at, BAR / 2.0, color);
     }
-    let (left, right) = (rect.left() + theme::PAD, rect.right() - theme::PAD);
-    let top = match beside {
-        true => rect.center().y - text / 2.0,
-        false => rect.top() + 11.0,
-    };
-    let after = name.size().x + 8.0;
-    let under = top + name.size().y + 2.0;
-    put(ui, pos2(left, top), Align2::LEFT_TOP, name);
-    put(ui, pos2(left + after, top), Align2::LEFT_TOP, team);
-    put(ui, pos2(left, under), Align2::LEFT_TOP, words);
-    let middle = top + text / 2.0;
-    let (time, small) = match &l.stop {
-        Some(stop) => (ago(now - stop.at), "ago"),
-        None => (clock(now - l.since), "so far"),
-    };
-    let (time, small) = ((&*time, p.ink), (small, p.mut_));
-    theme::two_lines(ui, right, middle, Align::Max, TIME, time, small);
-    let at = match beside {
-        true => Rect::from_min_size(
-            pos2(
-                right - TIME - 14.0 - STEPS,
-                rect.center().y - STEPS_HIGH / 2.0,
-            ),
-            vec2(STEPS, STEPS_HIGH),
-        ),
-        false => Rect::from_min_size(
-            pos2(left, rect.bottom() - 11.0 - STEPS_HIGH),
-            vec2(right - left, STEPS_HIGH),
-        ),
-    };
-    bars(ui, l, at);
-    let said = format!("#{} {}, {}, {said}", l.pr, l.title, l.team);
+    let said = format!("{name}, {}, {}{said}", c.team, c.step.word());
     r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
-    if let Some(stop) = &l.stop {
+    if let Some(stop) = &c.stop {
         r.on_hover_text(&stop.message);
     }
 }
 
-/// Check, Turn, Merge, Live: what is done in green, where it is now in blue or, stopped, in red.
-fn bars(ui: &Ui, l: &Landing, at: Rect) {
-    let p = theme::palette(ui);
-    let width = (at.width() - 3.0 * 4.0) / 4.0;
-    for (i, step) in Step::ALL.into_iter().enumerate() {
-        let x = at.left() + i as f32 * (width + 4.0);
-        let (color, weight, ink) = match (step.cmp(&l.step), &l.stop) {
-            (std::cmp::Ordering::Less, _) => (p.btn, Weight::Regular, p.mut_),
-            (std::cmp::Ordering::Greater, _) => (p.line, Weight::Regular, p.mut_),
-            (std::cmp::Ordering::Equal, Some(_)) => (p.late, Weight::Semi, p.late),
-            (std::cmp::Ordering::Equal, None) => (p.checks[0], Weight::Semi, p.ink),
-        };
-        let bar = Rect::from_min_size(pos2(x, at.top()), vec2(width, 6.0));
-        ui.painter().rect_filled(bar, 3.0, color);
-        let word = line(ui, step.word(), 14.0, weight, ink, width);
-        put(ui, pos2(x, at.top() + 10.0), Align2::LEFT_TOP, word);
-    }
-}
-
-/// A team that has a running or waiting job, or a landing.
+/// A team that has a running or waiting job, or a change, or was started just now.
 #[derive(Debug, Default)]
 pub(super) struct Team {
     pub name: String,
     /// What runs and waits, by category: "2 tests run".
     pub jobs: Vec<(Cat, String)>,
-    pub landings: usize,
-    /// One of its landings is stopped.
-    pub stopped: bool,
+    pub changes: usize,
+    /// How many of its changes are stopped.
+    pub stopped: usize,
+    /// It shows nothing else yet: when it was started.
+    pub reading: Option<f64>,
 }
 
-/// By name; jobs without a team are left out.
-pub(super) fn teams(running: &[RunRow], queue: &[QueueRow], landings: &[Landing]) -> Vec<Team> {
-    /// Running and waiting jobs per category, then the landings.
+/// By name; jobs without a team are left out. `reading` holds only teams without a job and a change.
+pub(super) fn teams(
+    running: &[RunRow],
+    queue: &[QueueRow],
+    changes: &[Change],
+    reading: &[(String, f64)],
+) -> Vec<Team> {
+    /// Running and waiting jobs per category, then the changes.
     #[derive(Default)]
     struct Count {
         jobs: [[usize; 2]; Cat::ALL.len()],
-        landings: usize,
-        stopped: bool,
+        changes: usize,
+        stopped: usize,
+        reading: Option<f64>,
     }
     let mut teams: BTreeMap<&str, Count> = BTreeMap::new();
     for r in running {
@@ -243,10 +228,13 @@ pub(super) fn teams(running: &[RunRow], queue: &[QueueRow], landings: &[Landing]
     for q in queue {
         teams.entry(&q.team).or_default().jobs[q.named.cat as usize][1] += 1;
     }
-    for l in landings {
-        let team = teams.entry(&l.team).or_default();
-        team.landings += 1;
-        team.stopped |= l.stop.is_some();
+    for c in changes {
+        let team = teams.entry(&c.team).or_default();
+        team.changes += 1;
+        team.stopped += usize::from(c.stop.is_some());
+    }
+    for (team, since) in reading {
+        teams.entry(team).or_default().reading = Some(*since);
     }
     teams.remove("");
     teams
@@ -266,8 +254,9 @@ pub(super) fn teams(running: &[RunRow], queue: &[QueueRow], landings: &[Landing]
                         })
                 })
                 .collect(),
-            landings: count.landings,
+            changes: count.changes,
             stopped: count.stopped,
+            reading: count.reading,
         })
         .collect()
 }
@@ -284,7 +273,7 @@ fn noun(cat: Cat) -> &'static str {
 }
 
 /// The group of the teams. A press on a team picks it, a second press lets it go.
-pub(super) fn show_teams(ui: &mut Ui, teams: &[Team], picked: &mut Option<String>) {
+pub(super) fn show_teams(ui: &mut Ui, teams: &[Team], now: f64, picked: &mut Option<String>) {
     theme::title(ui, "Teams", &format!("{} at work", teams.len()));
     theme::boxed(ui, |ui| {
         let on = |i: usize| picked.as_deref() == Some(&*teams[i].name);
@@ -293,7 +282,7 @@ pub(super) fn show_teams(ui: &mut Ui, teams: &[Team], picked: &mut Option<String
             let after_picked = i > 0 && on(i - 1);
             let corners = theme::corners(i == 0, i + 1 == teams.len());
             let line_above = i > 0 && !after_picked;
-            if team_row(ui, team, on(i), corners, line_above) {
+            if team_row(ui, team, now, on(i), corners, line_above) {
                 pressed = Some(i);
             }
         }
@@ -305,10 +294,11 @@ pub(super) fn show_teams(ui: &mut Ui, teams: &[Team], picked: &mut Option<String
     ui.add_space(14.0);
 }
 
-/// Name and landings, then what runs and waits, wrapped. True when pressed.
+/// Name and changes, how many stopped, then what runs and waits, wrapped. True when pressed.
 fn team_row(
     ui: &mut Ui,
     team: &Team,
+    now: f64,
     picked: bool,
     corners: egui::CornerRadius,
     line_above: bool,
@@ -316,16 +306,26 @@ fn team_row(
     let p = theme::palette(ui);
     let width = ui.available_width();
     let room = width - 2.0 * theme::PAD;
-    let landing = match (team.stopped, team.landings) {
-        (true, _) => Some(("landing stopped".to_string(), Weight::Semi, p.late)),
-        (_, 0) => None,
-        (_, n) => Some((plural(n, "landing"), Weight::Regular, p.mut_)),
+    let side = match (team.changes, team.reading) {
+        (0, None) => None,
+        (0, Some(since)) => Some(clock(now - since)),
+        (n, _) => Some(plural(n, "change")),
     };
-    let landing = landing.map(|(words, weight, ink)| line(ui, &words, 15.0, weight, ink, room));
-    let taken = landing.as_ref().map_or(0.0, |g| g.size().x + 10.0);
+    let side = side.map(|words| line(ui, &words, 15.0, Weight::Regular, p.mut_, room));
+    let taken = side.as_ref().map_or(0.0, |g| g.size().x + 10.0);
+    let note = match (team.stopped, team.reading) {
+        (0, None) => None,
+        (0, _) => {
+            let words = "Reading the issues, no change yet";
+            Some((words.to_string(), Weight::Regular, p.mut_))
+        }
+        (n, _) => Some((format!("{n} stopped"), Weight::Semi, p.late)),
+    };
+    let note = note.map(|(words, weight, ink)| line(ui, &words, 15.0, weight, ink, room));
+    let noted = if note.is_some() { 21.0 } else { 0.0 };
     let name = line(ui, &team.name, 15.0, Weight::Semi, p.ink, room - taken);
     // Where each square and its words go: beside the one before, else on a new line.
-    let (mut x, mut y) = (0.0, 0.0);
+    let (mut x, mut y) = (0.0, noted);
     let jobs: Vec<_> = team
         .jobs
         .iter()
@@ -340,14 +340,20 @@ fn team_row(
             (at, cat_colors(p, *cat)[0], words)
         })
         .collect();
-    let below = if jobs.is_empty() { 0.0 } else { y + 24.0 };
+    let bare = jobs.is_empty() && note.is_none();
+    let below = match jobs.is_empty() {
+        true if bare => 0.0,
+        true => noted + 3.0,
+        false => y + 24.0,
+    };
     let height = (22.0 + name.size().y + below).max(theme::PRESS);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let r = ui.interact(rect, Id::NULL.with(("team", &team.name)), Sense::click());
     let said = [&*team.name]
         .into_iter()
         .chain(team.jobs.iter().map(|j| &*j.1))
-        .chain(landing.as_ref().map(|g| g.text()))
+        .chain(note.as_ref().map(|g| g.text()))
+        .chain(side.as_ref().map(|g| g.text()))
         .collect::<Vec<_>>()
         .join(", ");
     r.widget_info(|| WidgetInfo::selected(Role::Button, true, picked, &said));
@@ -363,19 +369,18 @@ fn team_row(
     }
     theme::focus_ring(ui, &r, theme::BOX_RADIUS);
     let left = rect.left() + theme::PAD;
-    let top = match jobs.is_empty() {
+    let top = match bare {
         true => rect.center().y - name.size().y / 2.0,
         false => rect.top() + 11.0,
     };
     let under = top + name.size().y + 3.0;
     put(ui, pos2(left, top), Align2::LEFT_TOP, name);
-    if let Some(landing) = landing {
-        put(
-            ui,
-            pos2(rect.right() - theme::PAD, top),
-            Align2::RIGHT_TOP,
-            landing,
-        );
+    if let Some(side) = side {
+        let end = pos2(rect.right() - theme::PAD, top);
+        put(ui, end, Align2::RIGHT_TOP, side);
+    }
+    if let Some(note) = note {
+        put(ui, pos2(left, under), Align2::LEFT_TOP, note);
     }
     for (at, color, words) in jobs {
         let start = pos2(left, under) + at;
@@ -392,13 +397,15 @@ mod tests {
     use serde_json::json;
 
     /// The landing of `pr` as its report leaves it.
-    fn landing(pr: u32, folder: &str, step: &str, place: &str, message: &str) -> Landing {
+    fn landing(pr: u32, folder: &str, step: &str, place: &str, message: &str) -> Change {
         let body = json!({"pr": pr, "win_pid": pr, "title": "A change", "folder": folder,
             "step": step, "place": place, "message": message});
         let mut list = crate::steps::Landings::default();
         let body = serde_json::from_value(body).unwrap();
         list.report(body, 0.0, &|_| None, &|_| true);
-        list.list().remove(0)
+        let nothing = |_: &str| crate::changes::Job::Nothing;
+        let changes = crate::changes::Changes::default();
+        changes.list(&list.list(), &nothing, 0.0, 0.0).remove(0)
     }
 
     fn named(name: &str, cat: Cat) -> Named {
@@ -434,50 +441,67 @@ mod tests {
             run("wb1142-x", "B1142", "Types, tests", Cat::Checks),
         ];
         let queue = [wait("wb1142-x", "B1142", "Lint, client", Cat::Checks)];
-        let said = |l: &Landing, turn| words(l, turn, &running, &queue);
-        assert_eq!(said(&at("check"), None), "Its check runs: types");
+        let words = |c: &Change, turn, run: &[RunRow], queue: &[QueueRow]| {
+            format!("{}{}", c.step.word(), words(c, turn, run, queue))
+        };
+        let said = |c: &Change, turn| words(c, turn, &running, &queue);
+        assert_eq!(said(&at("check"), None), "Check: running types");
         assert_eq!(
             words(&at("check"), None, &[], &queue),
-            "Its check waits: lint"
+            "Check: waiting to run lint"
         );
-        assert_eq!(words(&at("check"), None, &[], &[]), "Its check runs");
-        assert_eq!(said(&at("turn"), None), "Waits for its turn");
+        assert_eq!(words(&at("check"), None, &[], &[]), "Check: running");
+        assert_eq!(said(&at("turn"), None), "Turn: waits for its turn");
         assert_eq!(
             said(&at("turn"), Some(123)),
-            "Waits for its turn, #123 is landing"
+            "Turn: waits for #123, which is landing"
         );
-        assert_eq!(said(&at("turn"), Some(5748)), "Waits for its turn");
-        assert_eq!(said(&at("merge"), Some(5748)), "Has the turn and merges");
-        assert_eq!(said(&at("live"), None), "Merged. Waits until it is live");
+        assert_eq!(said(&at("turn"), Some(5748)), "Turn: waits for its turn");
+        assert_eq!(
+            said(&at("merge"), Some(5748)),
+            "Merge: has the turn and merges"
+        );
+        assert_eq!(
+            said(&at("live"), None),
+            "Live: merged, waits until it is live"
+        );
         for (place, message, want) in [
             (
                 "check",
                 "the combined check did not pass",
-                "Stopped: its check is red",
+                "Check stopped: its check is red",
             ),
             (
                 "conflict",
                 "origin/staging conflicts in a.txt",
-                "Stopped: a conflict with the newest version",
+                "Check stopped: a conflict with the newest version",
             ),
             (
                 "merge guard",
                 "REFUSE #5: no review verdict",
-                "Stopped: the review or a line in the PR text is missing",
+                "Check stopped: the review or a line in the PR text is missing",
             ),
             (
                 "issues",
                 "the body of PR #5 does not name #8",
-                "Stopped: the review or a line in the PR text is missing",
+                "Check stopped: the review or a line in the PR text is missing",
             ),
             (
                 "merge guard",
                 "it did not answer in two minutes",
-                "Stopped: merge guard",
+                "Check stopped: merge guard",
             ),
-            ("held files", "", "Stopped: held files"),
-            ("live", "", "Merged, but it did not come live"),
-            ("process", "its process ended", "Stopped: its process ended"),
+            ("held files", "", "Check stopped: held files"),
+            (
+                "live",
+                "",
+                "Check stopped: merged, but it did not come live",
+            ),
+            (
+                "process",
+                "its process ended",
+                "Check stopped: its process ended",
+            ),
         ] {
             let l = landing(5, "wb1142-x", "stopped", place, message);
             assert_eq!(said(&l, None), want, "{place}: {message}");
@@ -485,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn the_landings_are_counted_in_words() {
+    fn the_changes_are_counted_in_words() {
         let open = || landing(1, "a", "check", "", "");
         let stopped = || landing(2, "b", "stopped", "check", "");
         for (list, short, long) in [
@@ -506,9 +530,13 @@ mod tests {
             assert_eq!(sentence(&list).as_deref(), Some(long));
         }
         assert_eq!(sentence(&[]), None);
-        assert_eq!(ago(30.0), "under 1 min");
-        assert_eq!(ago(250.0), "4 min");
-        assert_eq!(ago(3900.0), "1 h 5 min");
+        let mut built = open();
+        built.step = Step::Build;
+        assert_eq!(sentence(&[built.clone()]), None, "it does not land yet");
+        assert_eq!(count(&[built, open()]), "2 on the way");
+        assert_eq!(ago(30.0), "under 1 min ago");
+        assert_eq!(ago(250.0), "4 min ago");
+        assert_eq!(ago(3900.0), "1 h 5 min ago");
     }
 
     #[test]
@@ -530,11 +558,16 @@ mod tests {
             landing(2, "wb30-a", "stopped", "check", ""),
             landing(3, "wb10-a", "turn", "", ""),
         ];
-        let rows: Vec<(String, Vec<String>, usize, bool)> = teams(&running, &queue, &landings)
+        let reading = [("B40".to_string(), 7.0)];
+        let found = teams(&running, &queue, &landings, &reading);
+        assert!(found
+            .iter()
+            .all(|t| (t.reading == Some(7.0)) == (t.name == "B40")));
+        let rows: Vec<(String, Vec<String>, usize, usize)> = found
             .into_iter()
             .map(|t| {
                 let jobs = t.jobs.into_iter().map(|j| j.1).collect();
-                (t.name, jobs, t.landings, t.stopped)
+                (t.name, jobs, t.changes, t.stopped)
             })
             .collect();
         let row = |name: &str, jobs: &[&str], landings, stopped| {
@@ -544,15 +577,16 @@ mod tests {
         assert_eq!(
             rows,
             [
-                row("B10", &["1 browser check runs"], 1, false),
+                row("B10", &["1 browser check runs"], 1, 0),
                 row(
                     "B22",
                     &["2 tests run", "1 test waits", "1 check waits"],
                     1,
-                    false
+                    0
                 ),
-                row("B30", &[], 1, true),
-                row("main", &["2 builds wait"], 0, false),
+                row("B30", &[], 1, 1),
+                row("B40", &[], 0, 0),
+                row("main", &["2 builds wait"], 0, 0),
             ]
         );
     }

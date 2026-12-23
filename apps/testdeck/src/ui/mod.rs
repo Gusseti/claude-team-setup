@@ -80,9 +80,11 @@ pub(crate) struct Snapshot {
     pub now_unix: f64,
     pub running: Vec<RunRow>,
     pub queue: Vec<QueueRow>,
-    /// Where each landing is, stopped first, and the PR that has the turn to merge.
-    pub landings: Vec<crate::steps::Landing>,
+    /// Where each change is, stopped first, and the PR that has the turn to merge.
+    pub changes: Vec<crate::changes::Change>,
     pub turn: Option<u32>,
+    /// The teams that were started and show nothing else yet, and since when.
+    pub reading: Vec<(String, f64)>,
     /// Suite progress of the running jest jobs.
     pub progress: HashMap<Ticket, JobProgress>,
     pub leftovers: Vec<Leftover>,
@@ -130,8 +132,8 @@ impl Hub {
         let now = shared.now();
         let gate_asking = shared.gate_asking();
         let lanes = shared.lanes.snapshot();
-        let c = shared.lock();
-        let running = c
+        let mut c = shared.lock();
+        let running: Vec<RunRow> = c
             .sched
             .running
             .iter()
@@ -156,7 +158,7 @@ impl Hub {
                 }
             })
             .collect();
-        let queue = c
+        let queue: Vec<QueueRow> = c
             .sched
             .queue
             .iter()
@@ -172,13 +174,23 @@ impl Hub {
                 why: q.why.clone(),
             })
             .collect();
+        let job = |folder: &str| crate::changes::job_of(&c, folder);
+        let zero = shared.to_unix(0.0);
+        let changes = c.changes.list(&c.landings.list(), &job, now, zero);
+        let at_work = |team: &str| {
+            changes.iter().any(|x| x.team == team)
+                || running.iter().any(|r| r.team == team)
+                || queue.iter().any(|q| q.team == team)
+        };
+        c.changes.forget(&at_work);
         let capacity = c.capacity(now);
         Snapshot {
             now,
             now_unix: shared.to_unix(now),
             running,
             queue,
-            landings: c.landings.list(),
+            reading: c.changes.reading(now),
+            changes,
             turn: crate::landing::holder(),
             progress: c.progress.clone(),
             leftovers: c.leftovers().cloned().collect(),
@@ -248,6 +260,9 @@ impl TestdeckApp {
         if live {
             shared.lanes.viewed(shared.now());
         }
+        if page == JOBS_PAGE {
+            shared.lock().changes.viewed(shared.now());
+        }
         // A click changes state this frame's copy does not have yet (Ignore, Stop): draw once more.
         if ui.input(|i| i.pointer.any_released()) {
             ui.ctx().request_repaint();
@@ -259,7 +274,8 @@ impl TestdeckApp {
         let starting = |l: &crate::lanes::Lane| l.status == crate::lanes::Status::Starting;
         if !snap.running.is_empty()
             || !snap.queue.is_empty()
-            || !snap.landings.is_empty()
+            || !snap.changes.is_empty()
+            || !snap.reading.is_empty()
             || (live && snap.lanes.lanes.iter().any(starting))
         {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -660,12 +676,12 @@ mod tests {
     }
 
     #[test]
-    fn the_jobs_page_shows_the_landings_and_the_teams() {
+    fn the_jobs_page_shows_the_changes_and_the_teams() {
         let (mut app, shared) = app();
         busy(&shared);
         let ctx = egui::Context::default();
         let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
-        assert!(!drawn.contains("Landings"), "no landing, no group");
+        assert!(!drawn.contains("Changes"), "no change, no group");
         let teams = [
             "Teams  2 at work",
             "B470",
@@ -683,27 +699,30 @@ mod tests {
                 &drawn,
                 &[
                     "2 changes are landing, 1 stopped. ",
-                    "Landings  2 on the way, 1 stopped",
+                    "Changes  2 on the way, 1 stopped",
                     "#5724 Change 5724",
-                    "Its check runs: rule tests",
-                    "Merged. Waits until it is live",
-                    "Stopped: its check is red",
+                    "Check: running rule tests",
+                    "Live: merged, waits until it is live",
+                    "Check stopped: its check is red",
+                    "Start\n",
+                    "Build\n",
+                    "Test\n",
+                    "Review\n",
                     "Check\n",
                     "Turn\n",
                     "Merge\n",
                     "Live\n",
-                    "so far",
-                    "ago",
+                    "under 1 min ago",
                     "Teams  3 at work",
-                    "1 landing",
-                    "landing stopped",
+                    "1 change",
+                    "1 stopped\n",
                 ],
             );
             let at = |words: &str| drawn.find(words).unwrap();
-            assert!(at("#5748") < at("#5724"), "the stopped one first");
-            assert!(at("#5724") < at("#5744"), "then by age");
+            assert!(at("#5748") < at("#5744"), "the stopped one first");
+            assert!(at("#5744") < at("#5724"), "then the furthest one");
             if width < 700.0 {
-                assert!(at("Landings  ") < at("Teams  "));
+                assert!(at("Changes  ") < at("Teams  "));
                 assert!(at("Teams  ") < at("Tests  1 running"));
             }
         }
@@ -717,10 +736,29 @@ mod tests {
         let words = [
             "Nothing is running",
             "1 change is landing. New jobs",
-            "Waits for its turn",
+            "Turn: waits for its turn",
         ];
         has(&drawn, &words);
         assert!(delay <= Duration::from_secs(1), "{delay:?}");
+    }
+
+    #[test]
+    fn a_started_team_shows_as_reading_until_it_has_a_job() {
+        let (mut app, shared) = app();
+        let ctx = egui::Context::default();
+        let body = serde_json::json!({"step": "reading", "team": "B471"});
+        let body = serde_json::from_value(body).unwrap();
+        shared.lock().changes.report(body, shared.now(), 0.0);
+        let words = "Reading the issues, no change yet";
+        for width in [1200.0, 420.0] {
+            let (drawn, delay) = draw(&mut app, &ctx, JOBS_PAGE, width);
+            has(&drawn, &["Teams  1 at work", "B471", words]);
+            assert!(delay <= Duration::from_secs(1), "{delay:?}");
+        }
+        busy(&shared);
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        has(&drawn, &["B471", "1 test runs"]);
+        assert!(!drawn.contains(words), "{drawn}");
     }
 
     #[test]
@@ -742,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_a_team_shows_only_its_landings_and_jobs() {
+    fn a_press_on_a_team_shows_only_its_changes_and_jobs() {
         let (mut app, shared) = app();
         busy(&shared);
         landing(&shared, 5724, "wB471", "check", "");

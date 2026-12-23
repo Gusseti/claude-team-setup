@@ -29,7 +29,7 @@
       {
         "matcher": "mcp__t3-code__t3_thread_launch",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/role-guard.js"] }
+          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/run-checks.js", "role-guard.js", "team-start.js"] }
         ]
       }
     ],
