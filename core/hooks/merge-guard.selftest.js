@@ -120,6 +120,11 @@ assert.deepStrictEqual(parseVerdict(WITHDRAWN), v('changes', '164e17809'));
 assert.deepStrictEqual(parseVerdict(REPAIRED), v('approve', '164e17809'));
 assert.deepStrictEqual(parseVerdict('Review of 164e17809. Verdict: APPROVE. Later the same day, verdict: REQUEST CHANGES.'), v('changes', '164e17809'));
 assert.strictEqual(judge(pr(WITHDRAWN)).ok, false);
+for (const old of ['This replaces my earlier verdict: APPROVE.', 'My verdict "APPROVE" of yesterday is withdrawn.']) {
+  const again = `Review: Sonnet, reviewed head 164e17809. REQUEST CHANGES. ${old}`;
+  assert.strictEqual(judge(pr(again)).ok, false, old);
+  assert.strictEqual(pressed(['a comment', again], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, false, old);
+}
 assert.strictEqual(pressed(['a comment', REPAIRED], button('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')).ok, true, 'an APPROVE that names the old request answers the button');
 
 // A waiver never replaces a review of the same commit that asked for changes: refused on that commit, so also after a merge of the base.

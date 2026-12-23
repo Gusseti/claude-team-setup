@@ -93,10 +93,11 @@ async function guardedRepos(cwd) {
 }
 const SHA = '[0-9a-f]{7,40}';
 const VERDICT = /\b(APPROVED?|REQUEST(?:S|ED)?\s+CHANGES)\b/;
-/** The answer that stands right after the word "verdict", which counts before any other word of the comment. Two that differ ask for changes. */
+/** The answer right after the word "verdict", which counts before any other word of the comment. A quoted old approval is none: APPROVE needs "Verdict:", and a REQUEST CHANGES beside it wins. */
 const labelled = (body) => {
-  const said = [...String(body || '').slice(0, 800).matchAll(/\b(?:[Vv]erdict|VERDICT)\W{1,8}(APPROVE|REQUEST(?:S|ED)?\s+CHANGES\b)/g)].map((m) => m[1] !== 'APPROVE');
-  return said.length ? (said.includes(true) ? 'changes' : 'approve') : null;
+  const text = String(body || '').slice(0, 800);
+  if (/\b(?:[Vv]erdict|VERDICT)\W{1,8}REQUEST(?:S|ED)?\s+CHANGES\b/.test(text)) return 'changes';
+  return /\bVerdict\W{0,2}:\W{0,4}APPROVE/.test(text) ? 'approve' : null;
 };
 const first = (re, text) => (re.exec(text) || [])[1] || null;
 
