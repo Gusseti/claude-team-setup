@@ -880,7 +880,13 @@ impl AppState {
         out
     }
 
-    pub fn acquire(&self, mut req: Request) -> Ticket {
+    pub fn acquire(&self, req: Request) -> Ticket {
+        self.acquire_again(req, 0)
+    }
+
+    /// `waited`: the seconds a client says it waited in the Slipway that ran before this one. It counts for no longer than
+    /// the asking process lives, and for nothing when that is not known.
+    pub fn acquire_again(&self, mut req: Request, waited: u64) -> Ticket {
         // A client that does not count its test files: the last run of the same command did.
         if req.kind == Kind::Jest && req.suites.is_none() {
             req.suites = self.sink.last_suite_total(&req.command);
@@ -890,7 +896,10 @@ impl AppState {
         self.with_admit(|c, now| {
             c.prepare(&mut req);
             let gate_first = c.config.gate_first;
-            c.sched.enqueue(req, now, gate_first)
+            let waited = waited.min(req.pid_start.map_or(0, age_secs));
+            let t = c.sched.enqueue(req, now, gate_first);
+            c.sched.waited_before(t, waited as Secs);
+            t
         })
     }
 
@@ -1395,6 +1404,14 @@ impl AppState {
     }
 }
 
+/// The age in seconds of a process that began at `start` (FILETIME: 100 ns units since 1601).
+fn age_secs(start: u64) -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    (now + 11_644_473_600).saturating_sub(start / 10_000_000)
+}
+
 impl AppState {
     /// Slipway's data folder (`docs/PHASE2.md`): the folder of the active config file, else Slipway's data folder.
     pub fn data_dir(&self) -> PathBuf {
@@ -1681,6 +1698,42 @@ mod tests {
         }
         s.tick();
         assert_eq!(listed(&s), vec![t]);
+    }
+
+    #[test]
+    fn a_job_that_lines_up_again_counts_only_the_time_its_process_lives() {
+        let rec = Arc::new(Recorder::default());
+        let s = state_with(rec.clone());
+        s.set_paused(true);
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let born = |ago: u64| (unix - ago + 11_644_473_600) * 10_000_000;
+        rec.starts.lock().unwrap().extend([
+            (81, born(600)),
+            (82, born(50)),
+            (84, born(400)),
+            (85, u64::MAX),
+        ]);
+        let first = s.acquire(request(Some(84)));
+        // Waited 500 s of its 600; says a day and lives 50 s; not known when it began; began later than now.
+        let real = s.acquire_again(request(Some(81)), 500);
+        let liar = s.acquire_again(request(Some(82)), u64::MAX);
+        let unknown = s.acquire_again(request(Some(83)), 86_400);
+        let odd = s.acquire_again(request(Some(85)), 86_400);
+        s.tick();
+        let order: Vec<_> = s.lock().sched.queue.iter().map(|q| q.ticket).collect();
+        assert_eq!(order, [real, liar, first, unknown, odd]);
+        let waited = |t| {
+            let now = s.now();
+            let c = s.lock();
+            let q = c.sched.queue.iter().find(|q| q.ticket == t).unwrap();
+            (now - q.enqueued_at).round() as i64
+        };
+        assert!((499..=502).contains(&waited(real)), "{}", waited(real));
+        assert!((49..=53).contains(&waited(liar)), "{}", waited(liar));
+        assert!(waited(unknown) <= 2 && waited(odd) <= 2);
     }
 
     #[test]

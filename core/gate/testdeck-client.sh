@@ -115,7 +115,7 @@ td_up() {
 }
 
 td_acquire() {
-  local kind="${1:-}" body full back resp st seen="" said=0 p eta why w="" lg=null lb cmd req tm tip told="" paths
+  local kind="${1:-}" from=$SECONDS body full back resp st seen="" said=0 p eta why w="" lg=null lb cmd req tm tip told="" paths
   local cwd=$PWD tmp="${TMPDIR:-/tmp}" sep=/
   command -v curl >/dev/null 2>&1 || return 1
   [ -n "$kind" ] || kind=$(_td_kind)
@@ -190,12 +190,13 @@ td_acquire() {
         # A new version is installed by closing Slipway and starting it again: a waiting run asks again for 60 s and lines
         # up anew. Before, every waiting run went to the file queue and they all ran outside Slipway.
         if [ -n "$TD_TICKET" ]; then
-          TD_TICKET=""; body="$full"; back=$SECONDS
+          TD_TICKET=""; back=$SECONDS
           until td_up; do
             [ $((SECONDS - back)) -ge 60 ] && { echo "slipway: lost the broker while waiting; using the file queue" >&2; return 1; }
             team_nap 2
           done
-          echo "slipway: it was restarted while this run waited; lining up again" >&2
+          echo "slipway: it was restarted while this run waited; lining up again at its old place" >&2
+          body="${full%\}},\"waited_secs\":$((SECONDS - from))}"
           continue
         fi
         TD_TICKET=""

@@ -437,11 +437,11 @@ impl Scheduler {
         }
     }
 
-    fn rank(gate_first: bool, q: &Queued) -> (bool, i32, Reverse<u64>) {
+    fn rank(gate_first: bool, q: &Queued) -> (bool, i32, Reverse<(i64, u64)>) {
         (
             gate_first && q.req.kind == Kind::Gate,
             q.req.priority,
-            Reverse(q.seq),
+            Reverse(((q.enqueued_at * 1000.0) as i64, q.seq)),
         )
     }
 
@@ -481,6 +481,13 @@ impl Scheduler {
             self.queue.push(q);
         }
         ticket
+    }
+
+    /// The job waited this long before Slipway was started anew: with it, it comes back to its old place.
+    pub fn waited_before(&mut self, t: Ticket, secs: Secs) {
+        if let Some(q) = self.queue.iter_mut().find(|q| q.ticket == t) {
+            q.enqueued_at -= secs;
+        }
     }
 
     fn index(&self, t: Ticket) -> Option<usize> {
