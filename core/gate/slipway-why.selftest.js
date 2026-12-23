@@ -20,7 +20,7 @@ const tmp = `${root}/tmp`;
 const mark = `${tmp}/jt-red/this`;
 const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 // The environment of this process is the one the functions read.
-for (const k of ['TD_TICKET', 'GATE_EXCL_HELD', 'TEAM_REPO', 'TEAM_PROJECT_ENV', 'RDB_JEST_GUARD', 'TEST_DATABASE_URL', 'SLIPWAY_WHY_RUN', 'JT_OUT_FILE', 'JT_TOTALS_WRAP', 'JT_TIMING_FILE']) delete process.env[k];
+for (const k of [...Object.keys(process.env).filter((n) => n.startsWith('TEAM_')), 'TD_TICKET', 'GATE_EXCL_HELD', 'RDB_JEST_GUARD', 'TEST_DATABASE_URL', 'SLIPWAY_WHY_RUN', 'JT_OUT_FILE', 'JT_TOTALS_WRAP', 'JT_TIMING_FILE']) delete process.env[k];
 Object.assign(process.env, { TMPDIR: tmp, TESTDECK_DATA_DIR: `${root}/data`, TEAM_SETUP_ENV: `${root}/machine.env`, TESTDECK_PORT: '0', JT_SLOT_HELD: '1', STUB_RUNS: runs, STUB_FLAG: flag });
 
 const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' }).trim();
@@ -89,6 +89,12 @@ async function main() {
 
   const command = await import(pathToFileURL(`${copy}/slipway-why.mjs`).href);
   const { failuresOf, note, passedIn, randomSeen, treeOf } = await import(pathToFileURL(`${copy}/why-note.mjs`).href);
+
+  // The line "got": both sides of a diff, and the own error of a program that failed inside the test.
+  const { got } = command;
+  const stack = '\n    at Object.x (D:/r/tests/a.test.js:2:1)';
+  assert.strictEqual(got(`Error: expect(received).toMatchObject(expected)\n\n- Expected  - 1\n+ Received  + 1\n\n  Object {\n-   "ok": false,\n+   "ok": true,\n  }${stack}`), 'expected "ok": false, | received "ok": true,');
+  assert.strictEqual(got(`Error: no result: node:internal/loader:1\n  throw err;\n  ^\n\nError: Cannot find module 'x'${stack}`), "Error: no result: node:internal/loader:1 | Error: Cannot find module 'x'");
   const why = (...args) => {
     const said = [];
     const log = console.log;

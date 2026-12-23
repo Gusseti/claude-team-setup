@@ -21,6 +21,14 @@ good, 2 wrong use, 5 the app does not answer.
   - When only the integration branch moved on, it merges that in, pushes, runs the quick checks and goes on. A conflict, a red, a
     missing review or a missing PR line stops it with one line; the last two before the full check.
   - Without the app nothing lands. Tests still run.
+- `slipway packages`: is the shared install (`TEAM_SHARED_INSTALL_WORKTREE`) what the lock files of the integration branch say.
+  `slipway packages --renew`, for the lead after a merged lock file change, builds a new one beside it, checks it, swaps it in
+  when no job runs and checks it again; a red puts the old one back. It waits at most 30 minutes for its turn.
+  Start it in the background with `timeout: 7200000`. When a program keeps the old install from going back, it names the folder
+  and the programs it finds, keeps the queue held (the window says why) and goes on trying: end that program.
+  After a crash in the swap, `slipway packages` says BROKEN and the next `--renew` first puts every old folder back; after a
+  crash before it the old install is in use, after it the new one. What a crash leaves (`<shared install>.next`, `.old`,
+  `.trash-<time>`) the next renewal deletes itself.
 - `slipway why [ticket | log | run folder]`: says what a red run shows, never whose fault it is: the failed tests, and how
   many of them also fail on clean staging the same way (the whole error and every frame in the repository; run in the
   locked worktree `why-staging`), how many pass there, and that the branch lacks commits of staging when it does. Other
