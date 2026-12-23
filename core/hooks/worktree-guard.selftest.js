@@ -22,9 +22,6 @@ const refused = [
   `rm -rf .claude/worktrees`,
 ];
 const allowed = [
-  `bash ~/.claude/gate/clean-worktrees.sh --apply b12-fix`,
-  `bash ~/.claude/gate/clean-worktrees.sh --unmerged b12-fix`,
-  `bash "$HOME/.claude/gate/clean-worktrees.sh"`,
   `git worktree list`,
   `git worktree add ${W} -b batch/b12`,
   `git worktree prune`,
@@ -48,10 +45,9 @@ const run = (cmd, env, tool = 'Bash') => execFileSync(process.execPath, [path.jo
   env: { ...process.env, TEAM_SETUP_ENV: path.join(__dirname, 'no-such.env'), TEAM_WORKTREE_GUARD: '', ...env },
 });
 assert.match(run(`git worktree remove ${W}`, {}), /"permissionDecision":"deny"/);
-assert.match(run(`rm -rf ${W}`, {}), /clean-worktrees\.sh/);
+assert.match(run(`rm -rf ${W}`, {}), /Slipway removes it/);
 assert.match(run(`Remove-Item -Recurse ${W}`, {}, 'PowerShell'), /"permissionDecision":"deny"/);
 assert.match(run(`rm -rf ${W}`, { TEAM_WORKTREE_GUARD: 'warn' }), /"additionalContext":"worktree-guard \(warning/);
 assert.strictEqual(run(`rm -rf ${W}`, { TEAM_WORKTREE_GUARD: 'off' }), '');
-assert.strictEqual(run('bash ~/.claude/gate/clean-worktrees.sh --apply b12-fix', {}), '');
 assert.strictEqual(run('git status', {}), '');
 console.log('worktree-guard selftest: ok');

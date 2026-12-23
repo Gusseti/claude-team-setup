@@ -8,6 +8,7 @@
   - `TD_PRIORITY` and `TESTDECK_DISABLE` are gone. The order comes from `priorities.txt` and the window. The quick checks of a landing still go in front (`TD_FIRST`, set by `check-receipt.sh`).
   - `jt.sh --maxWorkers=N` (also `-w N`) lowers the grant and never raises it. Inside a gate the gate still divides its own workers.
 - **Testdeck removes finished worktrees and temp leftovers, owner 2026-12-23** ("let testdeck deal with deleting workfolders"). `apps/testdeck/README.md`, "What it removes by itself", has the rules.
+  - `clean-worktrees.*` and `clean-temp.mjs` are gone, and so is the cleaning step of the lead. The ban on `git worktree remove` and its hook stay.
   - The Cleanup page lists every worktree with its size and why it stays; unsaved or unmerged work goes only by a button that asks once more.
   - The size limit for jest caches works while tests run: only the caches of running and waiting jobs stay.
   - `removed.log` in Testdeck's data folder names each removed thing with size and reason.

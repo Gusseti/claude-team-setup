@@ -18,3 +18,7 @@ hooks|hooks/agent-model-announce.js
 hooks|hooks/batch-size-guard.js
 hooks|hooks/batch-size-guard.selftest.js
 gate|gate/issue-status.sh
+gate|gate/clean-worktrees.sh
+gate|gate/clean-worktrees.ps1
+gate|gate/clean-worktrees.selftest.js
+gate|gate/clean-temp.mjs
