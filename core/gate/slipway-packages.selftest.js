@@ -17,7 +17,7 @@ const root = path.join(main, '.claude', 'worktrees');
 const top = path.join(root, 'wShared');
 const put = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 const env = { ...process.env, TEAM_SETUP_ENV: fwd(path.join(home, 'team.env')), TMPDIR: fwd(path.join(home, 'tmp')), TEAM_PACKAGES_RETRY_MS: '300', npm_config_cache: path.join(home, 'npm'), npm_config_update_notifier: 'false', FREEZE_FILE: fwd(path.join(home, 'none')) };
-for (const k of ['TESTDECK_DISABLE', 'GATE_EXCL_HELD', 'JT_SLOT_HELD', 'TD_TICKET', 'NODE_OPTIONS', 'TEAM_REPO', 'TEAM_WORKTREES_DIR', 'TEAM_PROJECT_ENV', 'TEAM_INTEGRATION_BRANCH', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_GATE_WORKTREE', 'TEAM_PACKAGES_CHECK_CMD']) delete env[k];
+for (const k of ['GATE_EXCL_HELD', 'JT_SLOT_HELD', 'TD_TICKET', 'NODE_OPTIONS', 'TEAM_REPO', 'TEAM_WORKTREES_DIR', 'TEAM_PROJECT_ENV', 'TEAM_INTEGRATION_BRANCH', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_GATE_WORKTREE', 'TEAM_PACKAGES_CHECK_CMD']) delete env[k];
 fs.mkdirSync(path.join(home, 'tmp'));
 const sh = (cmd, args, cwd, extra = {}) => {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', env, windowsHide: true, ...extra });
@@ -96,12 +96,12 @@ const app = http.createServer((q, r) => {
     setTimeout(() => r.end(JSON.stringify(answer)), q.url === '/acquire' && answer.status === 'waiting' ? 300 : 0);
   });
 });
-const start = (cmd, args, extra = {}, cwd = main) => new Promise((done) => {
+const start = (cmd, args, extra = {}, cwd = main, heard = () => {}) => new Promise((done) => {
   const p = spawn(cmd, args, { cwd, env: { ...env, TESTDECK_PORT: String(port), ...extra }, windowsHide: true });
-  let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
+  let out = ''; p.stdout.on('data', (d) => { out += d; heard(out); }); p.stderr.on('data', (d) => { out += d; });
   p.on('close', (rc) => done({ rc, out }));
 });
-const slipway = (args = [], extra = {}) => start('bash', [fwd(path.join(__dirname, 'slipway-packages.sh')), ...args], extra);
+const slipway = (args = [], extra = {}, heard) => start('bash', [fwd(path.join(__dirname, 'slipway-packages.sh')), ...args], extra, main, heard);
 /** One step of packages.mjs, as slipway-packages.sh starts it. */
 const step = (name, extra = {}) => start(process.execPath, [path.join(__dirname, 'packages.mjs'), name], { TEAM_REPO: main, TEAM_WORKTREES_DIR: root, TEAM_SHARED_INSTALL_WORKTREE: 'wShared', TEAM_GATE_WORKTREE: 'wGate', TEAM_INTEGRATION_BRANCH: 'staging', PACKAGES_OWNER: String(process.pid), GATE_EXCL_HELD: '1', ...extra });
 const seen = () => ['server/node_modules/a', 'client/node_modules/c'].map((p) => { try { return JSON.parse(fs.readFileSync(path.join(root, 'w1', p, 'package.json'), 'utf8')).version[0]; } catch { return '-'; } }).join('');
@@ -142,7 +142,12 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
     folder(client, ['c@2.0.0']); put(schema, good.replace('}\n', '  output = "../../../elsewhere"\n}\n')); save('a client outside');
     await step('begin'); r = await step('build');
     assert.strictEqual(r.rc, 1); assert.match(r.out, /writes its client outside the new install/); await step('drop'); old();
-    put(schema, good); folder(client, ['c@2.0.0']); save('good again');
+    put(schema, good); folder(client, ['c@2.0.0']);
+    const lock = path.join(client, 'package-lock.json'); const plain = fs.readFileSync(lock, 'utf8'); const withLink = JSON.parse(plain);
+    withLink.packages['node_modules/local'] = { resolved: 'local', link: true }; put(lock, JSON.stringify(withLink)); save('a link');
+    await step('begin'); r = await step('build');
+    assert.strictEqual(r.rc, 1); assert.match(r.out, /client: the lock file makes node_modules.local a link to a folder/); await step('drop'); old();
+    put(lock, plain); save('good again');
   }
 
   // ---- no turn: the place in the queue is given back ----
@@ -184,6 +189,19 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
   again(); r = await step('swap', { TEAM_PACKAGES_CHECK_CMD: 'cat server/node_modules/a/index.js; exit 1' });
   assert.strictEqual(r.rc, 1); assert.match(r.out, /NOT renewed: the test run in wGate is red: module\.exports = '2\.0\.0'/);
   assert.strictEqual(seen(), '11'); assert.deepStrictEqual(leftovers(), ['wShared.next']);
+  // ---- a check that hangs: all it started ends, and the old install goes back ----
+  const gone = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  const inside = `require('fs').writeFileSync('${fwd(path.join(home, 'pid'))}', String(process.pid)); setInterval(() => {}, 1000)`;
+  again(); r = await step('swap', { TEAM_PACKAGES_CHECK_MS: '2500', TEAM_PACKAGES_CHECK_CMD: `cd server/node_modules/a && node -e "${inside}"; true` });
+  const hung = Number(fs.readFileSync(path.join(home, 'pid'), 'utf8'));
+  assert.strictEqual(r.rc, 1); assert.match(r.out, /NOT renewed: the test run in wGate is red: it did not end within 3 s/);
+  assert.doesNotMatch(r.out, /BROKEN/); assert.ok(gone(hung)); assert.strictEqual(seen(), '11'); assert.deepStrictEqual(leftovers(), ['wShared.next']);
+
+  // ---- somebody committed in the shared worktree: its files stay ----
+  again(); const was0 = git(top, 'rev-parse', 'HEAD'); git(top, 'commit', '-q', '--allow-empty', '-m', 'only here'); const own = git(top, 'rev-parse', 'HEAD');
+  r = await step('finish'); assert.match(r.out, /wShared has a commit that staging does not have, so its files stay at/); assert.strictEqual(git(top, 'rev-parse', 'HEAD'), own);
+  git(top, 'checkout', '-q', '--detach', was0);
+
   const outside = path.join(home, 'outside'); put(path.join(outside, 'precious.txt'), 'x');
   let p;
   if (all) {
@@ -210,10 +228,39 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
     r = await step('begin'); assert.strictEqual(r.rc, 0, r.out); assert.match(r.out, /wShared\.trash-1 is still in use and stays for now/); await end(p); await step('drop');
   }
 
+  // ---- another renewal starts while this one looks at what is left ----
+  if (all) {
+    put(path.join(home, 'plant.cjs'), `if (process.argv[2] === 'begin') { const fs = require('fs'); const next = process.env.PLANT_IN; let done = false;
+      const plant = () => { if (done || fs.readdirSync(require('path').dirname(next)).includes('wShared.next')) return; done = true; fs.writeFileSync(process.env.PLANTED, ''); fs.mkdirSync(next); fs.writeFileSync(next + '/slipway-packages.json', JSON.stringify({ owner: '${process.pid}', started: Date.now() })); };
+      for (const [f, end] of [['lstatSync', '.old'], ['rmSync', '-1']]) { const real = fs[f]; fs[f] = (p, ...a) => { if (process.env.PLANT_AT === f && String(p).includes('wShared' + (end === '-1' ? '.trash-1' : end))) plant(); return real(p, ...a); }; } }`);
+    for (const at of ['lstatSync', 'rmSync']) {
+      for (const l of leftovers()) fs.rmSync(path.join(root, l), { recursive: true });
+      put(path.join(`${top}.trash-1`, 'slipway-packages.json'), '{}'); put(path.join(`${top}.trash-1`, 'server', 'x'), 'x');
+      r = await step('begin', { PACKAGES_OWNER: '1', NODE_OPTIONS: `--require ${fwd(path.join(home, 'plant.cjs'))}`, PLANT_AT: at, PLANT_IN: `${top}.next`, PLANTED: path.join(home, `planted-${at}`) });
+      const owner = JSON.parse(fs.readFileSync(path.join(`${top}.next`, 'slipway-packages.json'), 'utf8')).owner;
+      // The other one came first: this one stops and leaves its folder. From the moment the old folders are deleted none can come first.
+      if (at === 'lstatSync') { assert.strictEqual(r.rc, 1, r.out); assert.match(r.out, /another renewal runs/); assert.strictEqual(owner, String(process.pid)); }
+      else { assert.strictEqual(r.rc, 0, r.out); assert.ok(!fs.existsSync(path.join(home, 'planted-rmSync')), 'the folder of another renewal was deleted'); }
+    }
+    for (const l of leftovers()) fs.rmSync(path.join(root, l), { recursive: true });
+
+    // ---- the old install cannot go back at once: the queue stays held until it is back ----
+    asked.length = 0; let held; app.kind = ''; let freed = 0;
+    const stays = `node -e "const p = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: 'server/node_modules/a', detached: true, stdio: 'ignore' }); require('fs').writeFileSync('${fwd(path.join(home, 'pid'))}', String(p.pid)); p.unref()"; exit 1`;
+    r = await slipway(['--renew'], { TEAM_PACKAGES_CHECK_CMD: stays }, (out) => {
+      if (freed || !/BROKEN: the test run in wGate is red.*cannot go back yet.*The queue stays held/.test(out)) return;
+      freed = Number(fs.readFileSync(path.join(home, 'pid'), 'utf8')); held = asked.slice(asked.lastIndexOf('/acquire')); process.kill(freed);
+    });
+    assert.ok(freed, r.out); assert.ok(!held.includes('/release'), 'no release while the new install is in place'); assert.ok(asked.slice(asked.lastIndexOf('/acquire')).includes('/release'));
+    assert.strictEqual(r.rc, 1); assert.match(r.out, /NOT renewed: the test run in wGate is red/); old();
+  }
+
   // ---- the whole renewal, from a swap that stopped half-way ----
   again(); await step('swap', { NODE_OPTIONS: `--require ${fwd(path.join(home, 'kill.cjs'))}`, KILL_AT: '3' }); assert.strictEqual(seen(), '-2');
   put(path.join(`${top}.next`, 'slipway-packages.json'), JSON.stringify({ owner: '999999', started: Date.now() }));
-  r = await slipway(['--renew'], { TEAM_PACKAGES_CHECK_CMD: 'test "$(node -p "require(\'./server/node_modules/a\')")" = 2.0.0 && test -n "$GATE_EXCL_HELD"' });
+  // In the middle of the swap somebody ends the command: it goes on to its end, and only then the queue is free.
+  const term = 'kill -TERM "$(ps | awk -v w="$PACKAGES_OWNER" \'$4 == w { print $1 }\')" && ';
+  r = await slipway(['--renew'], { TEAM_PACKAGES_CHECK_CMD: term + 'test "$(node -p "require(\'./server/node_modules/a\')")" = 2.0.0 && test -n "$GATE_EXCL_HELD"' });
   assert.strictEqual(r.rc, 0, r.out);
   assert.match(r.out, new RegExp(`renewed client, server to staging ${c3.slice(0, 9)}; checked before and after, with a test run; queue held \\d+ s`));
   assert.match(r.out, /wOwn has its own Prisma client and no link to d in server/);
@@ -226,11 +273,15 @@ const end = (p) => new Promise((done) => { p.once('exit', done); p.kill(); });
   put(a, text.replace('2.0.0', '1.0.0')); r = await slipway(); assert.strictEqual(r.rc, 1); assert.match(r.out, /a: the folder has 1\.0\.0, the list says 2\.0\.0/); put(a, text);
   // ---- a stored test result from before a renewal is not one after it ----
   const key = () => sh('bash', ['-c', `. "${fwd(path.join(__dirname, 'testdeck-client.sh'))}"; td_cache_key x`], path.join(root, 'w1'));
+  assert.strictEqual(spawnSync('bash', ['-c', `. "${fwd(path.join(__dirname, 'testdeck-client.sh'))}"; td_cache_key x`], { cwd: path.join(root, 'wOwn'), env, encoding: 'utf8' }).status, 1, 'no key with an own Prisma client');
   const k = key(); assert.match(k, /^[0-9a-f]{40}([0-9a-f]{12}){3}$/); assert.strictEqual(key(), k);
   const list = path.join(nm('wShared', 'client'), '.package-lock.json'); const was = fs.readFileSync(list, 'utf8');
   put(list, `${was} `); assert.notStrictEqual(key(), k); put(list, was); assert.strictEqual(key(), k);
+  fs.cpSync(nm('wShared', 'server'), path.join(server, 'node_modules'), { recursive: true });
+  r = await slipway(); assert.doesNotMatch(r.out, /own Prisma client of server/);
   put(schema, `${good}model B { id Int @id }\n`); save('schema');
   r = await slipway(); assert.strictEqual(r.rc, 1); assert.match(r.out, /STALE: the Prisma client of server\. Run: .*regen-prisma-clients\.sh/);
+  assert.match(r.out, /the main checkout's own Prisma client of server is old\. Run: bash .*regen-prisma-clients\.sh/);
 
   app.close(); app.closeAllConnections();
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });

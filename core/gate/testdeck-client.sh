@@ -304,6 +304,8 @@ td_cache_key() {
   names=$(git -C "$top" grep --untracked -IohE "process\.env(\.|\[[\"'])[A-Za-z_][A-Za-z0-9_]*" 2>/dev/null) || [ $? = 1 ] || return 1
   names=$(printf '%s\n' "$names" | sed -E 's/^process\.env(\.|\[.)//' | grep -vxE 'PATH|SystemRoot' | LC_ALL=C sort -u | paste -sd'|' -)
   envs=$(env | grep -E "^(TEST_[A-Za-z0-9_]*|CUSTOM_[A-Za-z0-9_]*|REAL_DB_[A-Za-z0-9_]*|RDB_[A-Za-z0-9_]*|CI|NODE_[A-Za-z0-9_]*|JEST_[A-Za-z0-9_]*${names:+|$names}${TEAM_JT_CACHE_ENV:+|$TEAM_JT_CACHE_ENV})=" | LC_ALL=C sort)
+  # A worktree with its own Prisma client has links into the shared install and a copy of npm's list, which stays as it was: no key.
+  for f in "$top"{,/*}/node_modules/.own-prisma-client; do [ ! -e "$f" ] || return 1; done
   for f in "$top"/node_modules/.package-lock.json "$top"/*/node_modules/{.package-lock.json,.prisma/client/schema.prisma}; do
     [ -r "$f" ] && inst+=("$f")
   done

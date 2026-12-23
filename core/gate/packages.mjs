@@ -9,7 +9,7 @@
 // Each of the three carries the file `slipway-packages.json`; without it a folder is not ours and nothing in it is deleted.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const self = fileURLToPath(import.meta.url);
@@ -188,6 +188,7 @@ function look() {
     else if (schema !== null && !clientFits(schema, path.join(top, pkg))) notes.unshift(`STALE: the Prisma client of ${pkg}. Run: bash ~/.claude/gate/regen-prisma-clients.sh`);
     else fine.push(pkg);
     if (isFolder(modules(main, pkg)) && differences(lock, path.join(main, pkg)).length) mainStale.push(pkg);
+    if (schema !== null && isFolder(modules(main, pkg)) && !clientFits(schema, path.join(main, pkg))) notes.push(`the main checkout's own Prisma client of ${pkg} is old. Run: bash ~/.claude/gate/regen-prisma-clients.sh`);
   }
   if (mainStale.length) notes.push(`the main checkout has its own install, and it is old too: ${mainStale.join(', ')}. This command does not renew it.`);
   if (isFolder(path.join(top, 'node_modules'))) notes.push('the packages of the top folder itself are not looked at');
@@ -225,9 +226,11 @@ function begin() {
     say('a renewal stopped half-way: the old install goes back first');
     if (!putBack(true)) return 3;
   }
-  for (const t of trashes()) try { remove(t); } catch (e) { say(`${path.basename(t)} is still in use and stays for now (${e.code || e.message})`); }
+  const now = other();   // again: another one may have started while the old folders went back
+  if (now) throw new Stop(`another renewal runs (process ${now})`);
   remove(next);
   try { make(next, { owner: env.PACKAGES_OWNER, started: Date.now() }); } catch (e) { throw new Stop(e.code === 'EEXIST' ? 'another renewal started just now' : e.message); }
+  for (const t of trashes()) try { remove(t); } catch (e) { say(`${path.basename(t)} is still in use and stays for now (${e.code || e.message})`); }
   const { commit, stale, fine, notes } = look();
   if (!stale.length) {
     remove(next);
@@ -261,6 +264,8 @@ function build() {
     return `${what} ${((Date.now() - t) / 1000).toFixed(0)} s`;
   };
   for (const pkg of pkgs) {
+    const linked = Object.entries(json(git(['show', `${commit}:${pkg}/package-lock.json`]))?.packages ?? {}).find(([, v]) => v.link);
+    if (linked) throw new Stop(`${pkg}: the lock file makes ${linked[0]} a link to a folder, and npm would point it into ${path.basename(next)}, which is gone after the swap`);
     const dir = path.join(next, pkg);
     const tar = git(['archive', commit, pkg], { encoding: 'buffer' });
     const x = spawnSync('tar', ['-xf', '-'], { cwd: next, input: tar, encoding: 'utf8', windowsHide: true });
@@ -295,6 +300,19 @@ foreach ($p in Get-CimInstance Win32_Process -ErrorAction Stop) { $c = "$($p.Exe
   return [...new Set(lines)];
 }
 
+/** Ctrl+C must not land between two renames: with a handler Node goes on to the end of the step. */
+const noSignals = () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => {}); };
+
+/** Puts the old install back, however long that takes: the queue is held as long as this runs, and no job may start on half an install. */
+function undo(why) {
+  noSignals();
+  for (let said; exists(old);) try { putBack(); } catch (e) {
+    if (e.message !== said) say(`BROKEN: ${why ? `${why.message}; ` : ''}the old install cannot go back yet: ${e.message}. End that program. The queue stays held until then, and this goes on by itself.`);
+    said = e.message;
+    sleep(1000);
+  }
+}
+
 function swap() {
   if (!env.GATE_EXCL_HELD) throw new Stop('the swap runs only while slipway-packages.sh holds the queue');
   const { commit, pkgs, owner } = plan() ?? {};
@@ -307,8 +325,7 @@ function swap() {
   const links = (w, pkg) => { try { return same(fs.readlinkSync(modules(w, pkg)), modules(top, pkg)); } catch { return false; } };
   const linked = trees.filter((w) => pkgs.some((p) => links(w, p))).sort((a, b) => Number(same(b, gate || b)) - Number(same(a, gate || a)));
   const knownBad = Object.fromEntries(pkgs.map((p) => [p, badNative(path.join(top, p))]));
-  // Ctrl+C must not land between two renames: with a handler here Node goes on to the end of this step.
-  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(s, () => {});
+  noSignals();
   try {
     make(old, { owner, started: Date.now() });
     for (const pkg of pkgs) {
@@ -320,17 +337,30 @@ function swap() {
     const command = env.TEAM_PACKAGES_CHECK_CMD;
     if (command && !linked.length) throw new Stop('no worktree links to the install, so TEAM_PACKAGES_CHECK_CMD has no place to run');
     if (command) {
-      const r = spawnSync('bash', ['-c', command], { cwd: linked[0], env: { ...env, TESTDECK_NO_CACHE: '1' }, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 300e3, windowsHide: true });
-      if (r.status !== 0) throw new Stop(`the test run in ${path.basename(linked[0])} is red: ${last(r)}`);
+      // Its output goes to a file: a pipe would keep this step waiting for every process the command leaves behind.
+      const log = path.join(next, 'check.log'); const fd = fs.openSync(log, 'w');
+      const r = spawnSync(process.execPath, [self, 'command'], { cwd: linked[0], env: { ...env, TESTDECK_NO_CACHE: '1' }, stdio: ['ignore', fd, fd], windowsHide: true });
+      fs.closeSync(fd);
+      if (r.status !== 0) throw new Stop(`the test run in ${path.basename(linked[0])} is red: ${last({ stdout: read(log) }) || `exit ${r.status}, it printed nothing`}`);
     }
     move(old, `${top}.trash-${Date.now()}`);
   } catch (e) {
-    try { if (exists(old)) putBack(); } catch (again) {
-      say(`BROKEN: ${e.message}; and the old install could not be put back: ${again.message}. Run: slipway packages --renew`);
-      return 1;
-    }
+    undo(e);
     throw e;
   }
+}
+
+/** TEAM_PACKAGES_CHECK_CMD with its time limit: the whole tree ends while bash, its root, still lives. */
+function command() {
+  const p = spawn('bash', ['-c', env.TEAM_PACKAGES_CHECK_CMD], { stdio: 'inherit', windowsHide: true });
+  const limit = Number(env.TEAM_PACKAGES_CHECK_MS || 300e3);
+  const timer = setTimeout(() => {
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore', windowsHide: true });
+    console.log(`it did not end within ${Math.round(limit / 1000)} s`);
+    process.exit(1);
+  }, limit);
+  p.on('error', (e) => { console.log(e.message); process.exit(1); });
+  p.on('exit', (code) => { clearTimeout(timer); process.exit(code ?? 1); });
 }
 
 function finish() {
@@ -340,6 +370,7 @@ function finish() {
   // The files of the shared install follow its packages; a branch or a change of somebody stays.
   const at = (args) => spawnSync('git', ['-C', top, ...args], { encoding: 'utf8', windowsHide: true });
   if (at(['symbolic-ref', '-q', 'HEAD']).status === 0 || at(['status', '--porcelain']).stdout.trim()) say(`${name} is on a branch or has changes, so its files stay at ${at(['rev-parse', '--short=9', 'HEAD']).stdout.trim()}`);
+  else if (at(['merge-base', '--is-ancestor', 'HEAD', commit]).status !== 0) say(`${name} has a commit that ${branch} does not have, so its files stay at ${at(['rev-parse', '--short=9', 'HEAD']).stdout.trim()}`);
   else { const r = at(['checkout', '-q', '--detach', commit]); if (r.status !== 0) say(`the files of ${name} stay at the old commit: ${last(r)}`); }
   remove(next);
   ownClients().forEach(say);
@@ -349,7 +380,7 @@ if (mode === 'native') {
   for (const f of fs.readFileSync(0, 'utf8').split('\n').filter(Boolean)) try { process.dlopen({ exports: {} }, f); fs.writeSync(1, `${f}\n`); } catch { /* not printed: it does not load */ }
   process.exit(0);
 }
-const steps = { state, begin, build, swap, finish, undo: () => { if (exists(old)) putBack(); }, drop: () => { if (plan()?.owner === env.PACKAGES_OWNER) remove(next); } };
+const steps = { state, begin, build, swap, finish, undo: () => undo(), command, drop: () => { if (plan()?.owner === env.PACKAGES_OWNER) remove(next); } };
 if (!steps[mode]) { say(`there is no step ${mode}`); process.exit(2); }
 try { process.exitCode = steps[mode]() ?? 0; } catch (e) {
   if (!(e instanceof Stop)) console.error(e.stack);
