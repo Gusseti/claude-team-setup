@@ -17,7 +17,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const HOUR: u64 = 3600;
 /// A folder without a merged pull request of its own must be this quiet: a new worktree has no commits yet, so all of
@@ -33,11 +33,10 @@ const OWN_CLIENT: &str = ".own-prisma-client";
 const KEEP: [&str; 2] = [".claude/agent-memory", ".claude/reports"];
 /// Folders and files that builds and test runs write again. Any other file git ignores was written by somebody (a local
 /// `.env`, a data file) and exists nowhere else, so it keeps the worktree.
-const MADE_DIRS: [&str; 14] = [
+const MADE_DIRS: [&str; 13] = [
     "node_modules",
     ".next",
     "dist",
-    "build",
     "out",
     "coverage",
     ".cache",
@@ -193,6 +192,8 @@ pub struct Tree {
     pub unmerged: u64,
     /// The links that may be taken away, below `path`.
     links: Vec<PathBuf>,
+    /// The last write in the folder to the full precision of the disk: two edits can be in one second.
+    last: Option<SystemTime>,
     /// Commit, branch, `git status` and ignored files: a click counts only for the state the owner saw.
     state: String,
 }
@@ -385,12 +386,14 @@ fn known_link(top: &Path, rel: &Path) -> bool {
 
 /// Whether the ignored file `rel` (with `/`, as git writes it) is one that is made again or copied before the delete.
 fn made(rel: &str) -> bool {
+    // Git takes upper and lower case apart when it lists the reports to copy.
+    let copied = KEEP.iter().any(|k| rel.starts_with(&format!("{k}/")));
     let rel = rel.to_lowercase();
     let mut dirs: Vec<&str> = rel.split('/').collect();
     let name = dirs.pop().unwrap_or_default();
     dirs.iter().any(|d| MADE_DIRS.contains(d))
         || MADE_FILES.iter().any(|end| name.ends_with(end))
-        || KEEP.iter().any(|k| rel.starts_with(&format!("{k}/")))
+        || copied
 }
 
 /// The files at or below `rel` that are not `made`. Links are taken away on their own and lead elsewhere.
@@ -596,6 +599,7 @@ impl Keeper<'_> {
             reason: String::new(),
             unmerged: 0,
             links: Vec::new(),
+            last: None,
             state: String::new(),
         };
         let mut git_dir = PathBuf::new();
@@ -626,7 +630,7 @@ impl Keeper<'_> {
             return Err("The full check runs here".into());
         }
         let found = survey(&e.path).map_err(|e| format!("Cannot be read: {e}"))?;
-        (t.size, t.newest) = (found.size, found.newest);
+        (t.size, t.newest, t.last) = (found.size, found.newest(), found.last);
         if e.locked {
             return Err("Locked in git".into());
         }
@@ -815,7 +819,7 @@ impl Keeper<'_> {
             _ => return Err(kept(&tree.reason)),
         }
         // A second edit of a changed file leaves `git status` as it was, so the time counts too.
-        if tree.state != shown.state || tree.newest != shown.newest {
+        if tree.state != shown.state || tree.last != shown.last {
             return Err(kept("It changed since you looked. Look again"));
         }
         let end = |name: &str| self.repo.root.join(format!("{}{name}", tree.name));
@@ -873,7 +877,7 @@ impl Keeper<'_> {
             return Err("It changed at the last moment".into());
         }
         let found = survey(moved).map_err(|e| e.to_string())?;
-        if found.newest > tree.newest {
+        if found.last > tree.last {
             return Err("Something was written in it at the last moment".into());
         }
         let links = found.links;
@@ -970,11 +974,12 @@ impl Keeper<'_> {
             .flatten()
             .map(|e| (e.path(), e.file_name().to_string_lossy().into_owned()))
             .collect();
+        let mut changed = false;
         for (from, name) in &all {
             if let Some(first) = name.strip_suffix(REMOVING) {
                 let path = self.repo.root.join(first);
                 if !path.exists() {
-                    let _ = removal::rename(from, &path);
+                    changed |= removal::rename(from, &path).is_ok();
                 }
             }
         }
@@ -986,9 +991,13 @@ impl Keeper<'_> {
                 };
                 if found.links.is_empty() && delete(path).is_ok() {
                     log(path, found.size, "the rest of a removed worktree");
-                    let _ = self.prune();
+                    changed = true;
                 }
             }
+        }
+        // A folder that waited kept git from forgetting the ones removed meanwhile.
+        if changed {
+            let _ = self.prune();
         }
     }
 
@@ -1076,6 +1085,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::removal::tests::{age, file, junction, scratch, Sleeper};
     use std::cell::RefCell;
+    use std::time::UNIX_EPOCH;
 
     const DAY: u64 = 24 * HOUR;
 
@@ -1435,6 +1445,14 @@ pub(crate) mod tests {
         let out = y.keeper(&[], late, |k| k.remove(&shown, true, &|_, _, _| ()));
         assert!(out.unwrap_err().text().contains("changed since you looked"));
         assert!(w.join("server/.env").exists());
+        // Git does not find it below `.claude/reports`, so nothing would copy it.
+        let w = y.tree("spelled");
+        file(&w.join(".claude/Reports/r.md"), "x");
+        is(
+            y.verdict("spelled", &[], late),
+            Verdict::Stays,
+            "A file git ignores: .claude/Reports/r.md",
+        );
         let w = y.tree("inner");
         g(&w, &["init", "-q", "x.log"]);
         is(
@@ -1593,6 +1611,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_edit_in_the_same_second_counts_too() {
+        let y = Yard::new("second");
+        let w = y.tree("w1");
+        let a = w.join("server/a.js");
+        // Later than every folder of the worktree, so that only this file decides.
+        let first = UNIX_EPOCH + Duration::from_secs(unix(SystemTime::now()) + 60);
+        let write = |text: &str, ms: u64| {
+            file(&a, text);
+            let f = std::fs::File::options().write(true).open(&a).unwrap();
+            f.set_modified(first + Duration::from_millis(ms)).unwrap();
+        };
+        write("2\n", 100);
+        let shown = y.tree_of("w1", &[], 0);
+        write("3\n", 200);
+        assert_eq!(shown.newest, y.tree_of("w1", &[], 0).newest);
+        let out = y.keeper(&[], 0, |k| k.remove(&shown, true, &|_, _, _| ()));
+        assert!(out.unwrap_err().text().contains("changed since you looked"));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "3\n");
+
+        // The same between the last look and the rename.
+        let shown = y.tree_of("w1", &[], 0);
+        write("4\n", 300);
+        let moved = y.root().join("w1.testdeck-removing");
+        std::fs::rename(&w, &moved).unwrap();
+        let git_dir = y.main().join(".git/worktrees/w1");
+        let out = y.keeper(&[], 0, |k| k.empty_of_links(&shown, &git_dir, &moved));
+        assert!(out.unwrap_err().contains("written in it at the last"));
+        assert!(moved.join("server/node_modules/typescript").exists());
+        y.intact();
+    }
+
+    #[test]
     fn a_scanner_that_holds_a_file_for_a_moment_does_not_stop_the_removal() {
         let y = Yard::new("scanner");
         let w = y.tree("w1");
@@ -1617,6 +1667,10 @@ pub(crate) mod tests {
         drop(open);
         y.keeper(&[], 0, |k| k.auto(&|_, _, _| ())).unwrap();
         assert!(w.exists() && y.listed(&w));
+        assert!(
+            !y.listed(&y.root().join("w2")),
+            "its name can be used again"
+        );
         assert!(g(&w, &["status", "--porcelain"]).is_empty());
         y.intact();
     }

@@ -44,7 +44,7 @@ time, path, size and reason.
 
 - **Test folders** (`folders.rs`): run folders older than a day, and the oldest jest caches above the size limit. While
   tests run, only the caches of the checkouts with a running or waiting job stay.
-- **Finished worktrees** (`worktrees.rs`), off until the switch "Remove finished worktrees and leftovers" is on. The
+- **Finished worktrees** (`worktrees.rs`), with the switch "Remove finished worktrees and leftovers". The
   repository, the shared install and the gate worktree come from `team-setup.env`. A worktree goes when its work is safe:
   a merged pull request with exactly its last commit and an hour without a change, or every commit in the integration
   branch and a day without a change. It stays when a program or a job uses it, when it holds changed or unknown files,

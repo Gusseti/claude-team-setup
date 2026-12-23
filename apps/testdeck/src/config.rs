@@ -126,7 +126,7 @@ impl Default for Config {
             disk_auto_clean_jt: true,
             disk_cache_cap_enabled: false,
             disk_cache_cap_gb: 10.0,
-            auto_remove: false,
+            auto_remove: true,
             look: Look::Windows,
         };
         c.set_limits(32, 32.0);

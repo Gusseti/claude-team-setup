@@ -49,7 +49,7 @@ pub fn find(temp: &Path, known: Option<&HashSet<String>>, now: u64) -> Vec<Lefto
     let mut add = |path: PathBuf, hours: u64, why: &'static str| {
         // What cannot be read to the end is in use or not ours.
         let Ok(s) = survey(&path) else { return };
-        if now.saturating_sub(s.newest) >= hours * HOUR {
+        if now.saturating_sub(s.newest()) >= hours * HOUR {
             let size = s.size;
             out.push(Leftover { path, size, why });
         }
@@ -266,10 +266,12 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_is_off_until_the_owner_turns_it_on() {
+    fn the_switch_turns_it_off() {
         let (t, _guard) = scratch("switch");
         let old = profile(&t.join("temp").join("shots"), 99);
         let s = state();
+        assert!(s.lock().config.auto_remove, "on by default");
+        s.lock().config.auto_remove = false;
         auto_remove(&s, &t.join("temp"), &[]);
         assert!(old.exists() && s.lock().removals.last.is_none());
         s.lock().config_path = Some(t.join("config.toml"));
