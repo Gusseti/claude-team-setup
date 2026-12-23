@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **`slipway clean` answers at the first call, 2026-12-23.** Slipway looks at the worktrees when it starts. Before, the first calls after a start only said to ask again.
+- **The project's core paths command can warn on a receipt, 2026-12-23.** It gets the receipt's lines in `RECEIPT_LINES`, and its first line that starts with WARN becomes a line of its own. It never blocks.
 - **A waiting job keeps its place when the app is started anew, 2026-12-23.** Before, all jobs lined up again in the order in which they noticed it. The job says how long it waited; the app counts at most the age of the process that asks, and nothing when it cannot read that.
 - **The button "Request changes" on GitHub stops a merge, 2026-12-23.** An APPROVE comment on the head no longer wins over it. It ends when that review is dismissed or a newer APPROVE covers the head; a `No-review` comment does not end it. In a review comment the word after "Verdict:" counts, not the first one in the text.
 - **`slipway worktree <name> <branch>` makes a worktree and never loses a commit, owner 2026-12-23.** It refuses a local branch with commits that its new start does not hold (before, it moved the branch away from them), a branch another worktree has, a folder another call is making, and a missing or half renewed shared install; a link that is missing is named and gives exit 1 instead of READY. A branch that changes the Prisma schema gets its own client at once, `--own-client` renews it, and `worktree-guard.js` refuses all of this to a subagent.

@@ -18,9 +18,9 @@ good, 2 wrong use, 5 the app does not answer.
 - `slipway check [<pr>]`: the quick checks of `check-receipt.sh`; `--full` is the full check with receipt.
 - `slipway clean`: which finished worktrees and leftovers go by themselves, which worktrees stay and why (unsaved or unmerged
   work first), and programs without a job (`clean.rs`). It only shows; "What it removes by itself" has the rules. It prints
-  the last look of the Cleanup page with its age. When that is over 10 minutes old it looks again first and waits 45 seconds for
-  it; exit 1 when there is no list to show. Test folders are not in it. A worktree in use is not checked for work, and the
-  test cache of a finished worktree goes with it without being counted.
+  the last look of the Cleanup page with its age; the first look starts with the app. When it is over 10 minutes old
+  it looks again first and waits 45 seconds for it; exit 1 when there is no list to show. Test folders are not in it. A
+  worktree in use is not checked for work, and the test cache of a finished worktree goes with it without being counted.
 - `slipway land <pr> --close <issue>`: full check, merge, deploy, close, without the agent. `slipway land --help` has the options.
   - `core/gate/land.sh` does the work and `core/hooks/merge-guard.js` keeps the rules; the app only gives the turn
     (`POST /landing`, `landing.rs`), so one landing at a time takes the integration branch in and merges. The full check and the

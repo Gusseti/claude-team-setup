@@ -63,6 +63,19 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   r = check(lists, '--fresh', '--delta', '5', `cd tests && bash ${fwd('gate/jt.sh')} two.test.ts`);
   assert.deepStrictEqual(r.ran, ['plain: two.test.ts'], 'a delta check runs what is typed');
 
+  // The project's core paths command reads the lines of this receipt and may add one WARN line. It never blocks.
+  write('core.js', 'if (!process.env.RECEIPT_LINES.includes("echo core-run")) console.log("WARN: no core run\\nWARN: second");\nconsole.log("core: none");\n');
+  const core = { ...lists, TEAM_CORE_PATHS_CMD: `node ${fwd('core.js')}` };
+  r = check(core, '--fresh', '5');
+  assert.strictEqual(r.rc, 0, r.out);
+  assert.match(r.out, /^- INFO: core paths: core: none\n- WARN: no core run$/m); assert.doesNotMatch(r.out, /^- WARN: second/m);
+  r = check(core, '5', 'echo core-run');
+  assert.strictEqual(r.rc, 0, r.out); assert.doesNotMatch(r.out, /^- WARN/m, 'the run is in the receipt');
+  r = check(core, '5', 'echo core-run');
+  assert.strictEqual(r.rc, 0, r.out); assert.match(r.out, /\[\d\] kept, not run [^\n]*echo core-run/); assert.doesNotMatch(r.out, /^- WARN/m, 'a kept pass counts');
+  r = check(core, '--fresh', '--delta', '5', `cd tests && bash ${fwd('gate/jt.sh')} two.test.ts`);
+  assert.strictEqual(r.rc, 0, r.out); assert.doesNotMatch(r.out, /^- WARN/m, 'a delta check runs only a part');
+
   // A typed `slipway test` counts as the jt.sh run it starts: not put inside heavy.sh, and red without totals.
   write('bin/slipway', '#!/usr/bin/env bash\nshift; exec bash "$(dirname "$0")/../gate/jt.sh" "$@"\n'); fs.chmodSync(fwd('bin/slipway'), 0o755);
   write('gate/heavy.sh', '#!/usr/bin/env bash\necho "heavy: $*" >> "$LOG"\nexec "$@"\n');

@@ -184,6 +184,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         }
         leftovers::auto_remove(&s, &temp, &jobs);
     });
+    // The first look takes minutes on a full disk: made now, `slipway clean` and the Cleanup page have it when somebody asks.
+    clean::start(&shared, |_| None);
     lanes::spawn_poller(shared.clone());
     let s = shared.clone();
     std::thread::spawn(move || staging::watch(&s));

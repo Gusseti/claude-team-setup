@@ -550,13 +550,16 @@ if [ -n "${TEAM_UNTESTED_CHANGES_CMD:-}" ] && [ -z "$failed" ] && [ -z "$delta" 
   lines="$lines- $res: untested changes: ${usum:0:200}"$'\n'
 fi
 # Receipt note (learn R263): TEAM_CORE_PATHS_CMD names a project command whose last output line says what the diff
-# touches (for example its core files). The line is information: a failing command adds a WARN line, never a FAIL.
+# touches (for example its core files). The line is information: a failing command adds a WARN line, never a FAIL. It gets the
+# lines of this receipt in RECEIPT_LINES; in a full check its first line that starts with WARN becomes a line of its own.
 if [ -n "${TEAM_CORE_PATHS_CMD:-}" ] && [ -z "$failed" ]; then
-  cout="$(bash -c "$TEAM_CORE_PATHS_CMD" 2>&1)"; crc=$?
+  cout="$(RECEIPT_LINES="$lines" bash -c "$TEAM_CORE_PATHS_CMD" 2>&1)"; crc=$?
   printf '%s\n' "$cout" >&2
   csum="$(printf '%s\n' "$cout" | sed 's/\x1b\[[0-9;]*m//g' | grep -v '^[[:space:]]*$' | tail -1)"
   if [ "$crc" = 0 ]; then res="INFO"; else res="WARN (exit $crc)"; fi
   lines="$lines- $res: core paths: ${csum:0:200}"$'\n'
+  cwarn="$(printf '%s\n' "$cout" | grep -m1 '^WARN')"
+  [ -z "$cwarn" ] || [ -n "$delta" ] || { cwarn="${cwarn#WARN}"; cwarn="${cwarn#:}"; lines="$lines- WARN: ${cwarn# }"$'\n'; }
 fi
 if [ -n "$failed" ]; then
   printf 'Check: FAIL (head %s), nothing posted\n%s' "$head" "$lines"; exit 1
