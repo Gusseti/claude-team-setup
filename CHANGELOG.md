@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`slipway land` merges a PR of a GitHub stack, 2026-12-24.** GitHub refuses such a PR on the normal merge call. The landing stopped there, the PR was then merged by hand, and Slipway kept showing it as stopped. Now it asks for the merge through the background call and waits for the merge commit.
 - **Slipway knows when a team is done, owner 2026-12-23.** The hook `team-start.js` also reads the report of a batch to the Master (`Report B<n>: done`) and tells the app. The worktrees and stopped landings that team leaves behind leave the Jobs page at once, also after a restart, and come back only when somebody works in them again.
 - **Slipway drops a quiet change after 45 minutes, 2026-12-23.** Before, a work folder that a finished team left behind counted as a change on the way for three hours, when its work had landed from another branch. It comes back with the next write, job or landing.
 - **Slipway is compact, owner 2026-12-23.** Smaller text, buttons and rows on all four pages, a job on one line, and the controls of the queue in the top bar, so about twice as much fits without scrolling. The names of the steps stay at the top while the changes scroll, and in a wide window the steps stand beside a change.

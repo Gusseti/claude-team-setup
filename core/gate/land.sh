@@ -247,6 +247,16 @@ done
 # merged_as: the merge commit when GitHub says that this head is merged
 merged_as() { gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,headRefOid,mergeCommit 2>/dev/null | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); if (j.state==="MERGED" && j.headRefOid===process.argv[1]) process.stdout.write(j.mergeCommit.oid)' "$head" 2>/dev/null; }
 rc=0; merge="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge" -f merge_method=merge -f sha="$head" --jq .sha 2>&1)" || rc=$?
+# A PR of a GitHub stack merges only through the background call. That call takes the open PRs below along; there are none, for
+# the base was read above and is the integration branch.
+if [ $rc != 0 ] && [[ "$merge" == *"stacked PR"* ]]; then
+  rc=0; asked="$(gh api -X PUT "repos/$TEAM_GH_REPO/pulls/$pr/merge-async" -f merge_method=merge -f merge_action=direct_merge -f sha="$head" --jq '.details.uuid // ""' 2>&1)" || rc=$?
+  merge="$asked"
+  if [ $rc = 0 ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do merge="$(merged_as)"; [ -z "$merge" ] || break; sleep "${TEAM_LAND_POLL_SECS:-5}"; done
+    [ -n "$merge" ] || merge="$(gh api "repos/$TEAM_GH_REPO/pulls/$pr/merge-async/$asked" --jq '.status + ": " + .details.message' 2>&1)"
+  fi
+fi
 if [ $rc != 0 ] || [[ ! "$merge" =~ ^[0-9a-f]+$ ]]; then
   # Only a 4xx is a clear no. After anything else GitHub may have merged, or still be at it: ask the PR itself.
   said="$merge"; merge="$(merged_as)"
