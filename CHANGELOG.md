@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A batch has at most two issues, owner 2026-12-24.** Before, 2 to 5. About 95% of the tokens were threads reading their own conversation again, and that grows with the length of a thread.
 - **Git commands that cannot be undone are blocked, owner 2026-12-24.** `hooks/git-undo-guard.js` refuses `reset --hard`, `clean`, `restore` and `checkout` of files, `checkout --force`, every `stash` that changes something, and a push that forces, and says what to do instead. The written rule alone did not hold: about 25 such commands ran in three days.
 - **`slipway land` merges a PR of a GitHub stack, 2026-12-24.** GitHub refuses such a PR on the normal merge call. The landing stopped there, the PR was then merged by hand, and Slipway kept showing it as stopped. Now it asks for the merge through the background call and waits for the merge commit.
 - **Slipway knows when a team is done, owner 2026-12-23.** The hook `team-start.js` also reads the report of a batch to the Master (`Report B<n>: done`) and tells the app. The worktrees and stopped landings that team leaves behind leave the Jobs page at once, also after a restart, and come back only when somebody works in them again.
