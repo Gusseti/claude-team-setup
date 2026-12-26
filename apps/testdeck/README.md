@@ -15,6 +15,12 @@ good, 2 wrong use, 5 the app does not answer.
 
 - `slipway status`: what runs, what waits and what holds it, and whether another team fits (`summary.rs`).
 - `slipway test [<files>]`: runs test files through `jt.sh`, from any folder; without files, those the worktree changes.
+- `slipway chain <step>...`: runs command lines in order, `+` between two runs them side by side; the Jobs page and
+  `slipway status` show every step from the start (`core/gate/slipway-chain.sh`; `--help` has the options).
+  - It and `gate.sh all` tell the app their steps (`POST /plan`, `steps.rs`). For show only: a planned step takes no
+    turn, cores or memory and never changes the order of the queue. The steps go when the command's process ends, and
+    without the app, or with one that does not know the call, the command runs as before.
+  - The chain itself takes no turn. Each step waits as the same command typed alone would.
 - `slipway check [<pr>]`: the quick checks of `check-receipt.sh`; `--full` is the full check with receipt.
 - `slipway clean`: which finished worktrees and leftovers go by themselves, which worktrees stay and why (unsaved or unmerged
   work first), and programs without a job (`clean.rs`). It only shows; "What it removes by itself" has the rules. It prints
@@ -67,7 +73,7 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
 ## What it does
 
 - **Pages:** Jobs (one sentence that says how it goes, the cores and the memory coloured by what uses them, each landing
-  with its four steps, each team with what it runs and waits for, the running
+  with its four steps, the steps of each running chain and release gate, each team with what it runs and waits for, the running
   jobs under Tests, Checks, Builds and Browser checks, the waiting list in its real order with the reason each job
   waits, what just finished, and the details of the job you click), Databases (the local database lanes that
   real-database jest runs use), Cleanup (leftover processes, orphans, git worktrees, jest

@@ -137,6 +137,9 @@ function segments(cmd) {
     const w = words(seg);
     const at = w.findIndex((x) => SHELL.test(x));
     if (at >= 0) for (const x of w.slice(at + 1)) if (/\s/.test(x)) out.push(...segments(x));
+    // `slipway chain` runs each of its arguments as a command line, behind an optional "name :: ".
+    const chain = w.findIndex((x, i) => /slipway-chain\.sh$/.test(x) || (x === 'chain' && /(?:^|[\\/])slipway(?:\.sh)?$/.test(w[i - 1] || '')));
+    if (chain >= 0) for (const x of w.slice(chain + 1)) if (/\s/.test(x)) out.push(...segments(x.replace(/^.*? :: /, '')));
   }
   return out;
 }

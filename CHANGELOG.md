@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Slipway shows what a command does next, owner 2026-12-26.** The Jobs page and `slipway status` list the steps of a release gate (build, tests, browser, wide) and of a new `slipway chain`, which runs several command lines in order: done, running and still to come. For show only: a planned step takes no turn and holds nobody back, and without the app, or with an older one, the commands run as before.
 - **A batch has at most two issues, owner 2026-12-24.** Before, 2 to 5. About 95% of the tokens were threads reading their own conversation again, and that grows with the length of a thread.
 - **Git commands that cannot be undone are blocked, owner 2026-12-24.** `hooks/git-undo-guard.js` refuses `reset --hard`, `clean`, `restore` and `checkout` of files, `checkout --force`, every `stash` that changes something, and a push that forces, and says what to do instead. The written rule alone did not hold: about 25 such commands ran in three days.
 - **`slipway land` merges a PR of a GitHub stack, 2026-12-24.** GitHub refuses such a PR on the normal merge call. The landing stopped there, the PR was then merged by hand, and Slipway kept showing it as stopped. Now it asks for the merge through the background call and waits for the merge commit.

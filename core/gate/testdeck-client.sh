@@ -386,3 +386,35 @@ td_in_list() {
   done <<<"$2"
   return 1
 }
+
+# ---- The steps of one command, for the Jobs page and `slipway status` only (POST /plan): a listed step takes no turn,
+# holds nobody back and does not change the queue. The app drops the list when this process ends. Every failure is
+# ignored: an older app, or none, changes nothing for the command.
+#   td_plan_add <name> [<command>] [1]   one step; without a name the app names it by the command; 1 = beside the one before
+#   td_plan_send <title>                 the whole list, at the start of the command
+#   td_plan_step <index> run|passed|failed
+td_plan_add() {
+  local n c w=false
+  _td_esc n "$1"; _td_esc c "${2:-}"
+  [ "${3:-}" = 1 ] && w=true
+  TD_PLAN_STEPS="${TD_PLAN_STEPS:+$TD_PLAN_STEPS,}{\"name\":\"$n\",\"command\":\"$c\",\"with\":$w}"
+}
+
+td_plan_send() {
+  local t tm f
+  TD_PLAN_PID=""
+  command -v curl >/dev/null 2>&1 || return 0
+  # Windows pid with the builtin read, as in td_acquire.
+  { read -r TD_PLAN_PID < "/proc/$$/winpid"; } 2>/dev/null
+  [ -n "$TD_PLAN_PID" ] || TD_PLAN_PID=$$
+  _td_esc t "$1"; _td_esc tm "${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"; _td_esc f "$(_td_requester)"
+  # No answer at all: no app, so the steps are not told either.
+  _td_post /plan "{\"win_pid\":$TD_PLAN_PID,\"title\":\"$t\",\"team\":\"$tm\",\"folder\":\"$f\",\"steps\":[${TD_PLAN_STEPS:-}]}" 2 >/dev/null 2>&1 || TD_PLAN_PID=""
+  TD_PLAN_STEPS=""
+  return 0
+}
+
+td_plan_step() {
+  [ -n "${TD_PLAN_PID:-}" ] && [ -n "$1" ] || return 0
+  _td_post /plan "{\"win_pid\":$TD_PLAN_PID,\"step\":$1,\"state\":\"$2\"}" 2 >/dev/null 2>&1 || true
+}

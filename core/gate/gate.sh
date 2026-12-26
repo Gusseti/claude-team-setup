@@ -101,9 +101,25 @@ classify() {
   TIER_WHY="only$PKGS changed, no risky area"
 }
 
+# The steps of `all`, told to the Jobs page and `slipway status` (td_plan_* in testdeck-client.sh). For show only: it
+# takes no turn and changes nothing that runs. GP_BROWSER and GP_WIDE are the numbers of the two steps a project may not have.
+gate_plan() {
+  local n=2
+  GP_BROWSER=""; GP_WIDE=""
+  td_plan_add "Build"; td_plan_add "Tests" "" 1
+  if [ -f "$WT/scripts/browser-check.mjs" ]; then td_plan_add "Browser checks"; GP_BROWSER=$n; n=$((n + 1)); fi
+  if [ -n "${TEAM_GATE_WIDE_CMD:-}" ]; then td_plan_add "Wide tests"; GP_WIDE=$n; fi
+  td_plan_send "Release gate"
+}
+# gate_done <step> <exit code>: that step has ended; an empty <step> is one the list does not have.
+gate_done() { if [ "$2" = 0 ]; then td_plan_step "$1" passed; else td_plan_step "$1" failed; fi; }
+
 # Machine-wide queue (owner rule 2026-11-17, slots.sh): every running mode takes the whole PC. It waits until the
 # jt.sh/heavy.sh slots drain, blocks new ones until it exits, and does so before the rdb lane lock (same lock order).
-case "${1:-}" in jest|full-jest|build|scoped-jest|auto|browser|wide|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"; slot_excl ;; esac
+case "${1:-}" in jest|full-jest|build|scoped-jest|auto|browser|wide|all) . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
+  # Before the wait for the turn, so the page shows what the gate is going to do.
+  if [ "$1" = all ]; then gate_plan; fi
+  slot_excl ;; esac
 # Jest workers of a gate run: its budget, but never more than the free RAM carries when jest starts (#3462 E2).
 gate_workers() {
   local w="$1" r; r="$(slot_ram_workers)"
@@ -333,7 +349,8 @@ tests/x
   all)
     need_wt
     start=$(date +%s)
-    ( bash "$0" build >"$OUT/lane-build.txt" 2>&1; echo $? >"$OUT/lane-build.rc" ) &
+    td_plan_step 0 run; td_plan_step 1 run
+    ( bash "$0" build >"$OUT/lane-build.txt" 2>&1; rc=$?; echo $rc >"$OUT/lane-build.rc"; gate_done 0 $rc ) &
     bpid=$!
     j1=0; j2=0
     rm -f "$OUT/full-1of1.log"   # learn R194: also when the lane lock fails before full-jest runs
@@ -344,11 +361,16 @@ tests/x
     # count by free RAM when jest starts (gate_workers).
     gw=${TD_WORKERS:-9}; [ -n "$(build_pkgs)" ] && gw=$(( gw - 2 )); [ "$gw" -lt 1 ] && gw=1
     GATE_WORKERS="${GATE_WORKERS:-$gw}" bash "$0" full-jest 1/1 >"$OUT/lane-jest1.txt" 2>&1 || j1=1
+    gate_done 1 $j1
     : >"$OUT/lane-jest2.txt"
     wait "$bpid"
     brc=$(cat "$OUT/lane-build.rc" 2>/dev/null || echo 1)
+    td_plan_step "$GP_BROWSER" run
     bw=0; bash "$0" browser >"$OUT/lane-browser.txt" 2>&1 || bw=1   # learn R256: after the build lane has ended
+    gate_done "$GP_BROWSER" $bw
+    td_plan_step "$GP_WIDE" run
     ww=0; bash "$0" wide >"$OUT/lane-wide.txt" 2>&1 || ww=1   # learn B650-1: the project's wide suites, once per release
+    gate_done "$GP_WIDE" $ww
     echo "== build";    tail -n 25 "$OUT/lane-build.txt"
     echo "== browser";  tail -n 30 "$OUT/lane-browser.txt"
     echo "== wide";     tail -n 30 "$OUT/lane-wide.txt"

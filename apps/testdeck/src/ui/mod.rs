@@ -12,6 +12,7 @@ mod lanes;
 mod lists;
 mod machine;
 mod orphans;
+mod plans;
 mod settings;
 pub(crate) mod theme;
 mod worktrees;
@@ -83,6 +84,8 @@ pub(crate) struct Snapshot {
     /// Where each change is, stopped first, and the PR that has the turn to merge.
     pub changes: Vec<crate::changes::Change>,
     pub turn: Option<u32>,
+    /// The steps of the commands that said them (`steps.rs`).
+    pub plans: Vec<crate::steps::Plan>,
     /// The teams that were started and show nothing else yet, and since when.
     pub reading: Vec<(String, f64)>,
     /// Suite progress of the running jest jobs.
@@ -191,6 +194,7 @@ impl Hub {
             reading: c.changes.reading(now),
             changes,
             turn: crate::landing::holder(),
+            plans: c.plans.list(),
             progress: c.progress.clone(),
             leftovers: c.leftovers().cloned().collect(),
             paused: c.sched.paused,
@@ -287,6 +291,7 @@ impl TestdeckApp {
             || !snap.queue.is_empty()
             || !snap.changes.is_empty()
             || !snap.reading.is_empty()
+            || !snap.plans.is_empty()
             || (live && snap.lanes.lanes.iter().any(starting))
         {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -739,6 +744,49 @@ mod tests {
                 assert!(at("Changes  ") < at("Teams  "));
                 assert!(at("Teams  ") < at("Running  1 job"));
             }
+        }
+    }
+
+    #[test]
+    fn the_jobs_page_shows_the_steps_of_each_command() {
+        let (mut app, shared) = app();
+        busy(&shared);
+        let ctx = egui::Context::default();
+        let drawn = draw(&mut app, &ctx, JOBS_PAGE, 1200.0).0;
+        assert!(!drawn.contains("Steps"), "no list, no group");
+        let say = |body: serde_json::Value| {
+            let body = serde_json::from_value(body).unwrap();
+            let now = shared.now();
+            shared.lock().plans.report(body, now, &|_| None, &|_| true);
+        };
+        say(
+            serde_json::json!({"win_pid": 1, "title": "Release gate", "folder": "wb470-x",
+            "steps": [{"name": "Build"}, {"name": "Tests", "with": true},
+                {"name": "Browser checks"}, {"name": "Wide tests"}]}),
+        );
+        say(serde_json::json!({"win_pid": 1, "step": 0, "state": "failed"}));
+        say(serde_json::json!({"win_pid": 1, "step": 1, "state": "run"}));
+        for width in [1200.0, 800.0, 600.0, 420.0] {
+            let drawn = draw(&mut app, &ctx, JOBS_PAGE, width).0;
+            has(
+                &drawn,
+                &[
+                    "Steps  of each command that runs, in order",
+                    "Release gate",
+                    "B470",
+                    "Build",
+                    "failed",
+                    "Tests",
+                    "at the same time",
+                    "running 0:0",
+                    "Browser checks",
+                    "next",
+                    "Wide tests",
+                    "later",
+                ],
+            );
+            let at = |words: &str| drawn.find(words).unwrap();
+            assert!(at("Steps  ") < at("Running  1 job"), "over the jobs");
         }
     }
 

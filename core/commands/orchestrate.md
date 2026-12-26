@@ -51,6 +51,7 @@ A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent
 
 ## Limits
 
+- Several long runs one after the other: `slipway chain '<command>' '<command>'` (`+` between two runs them side by side), not `&&`, so the owner sees what comes next.
 - Questions only the owner can answer (who may see what, prices, legal text, which personal data we keep, a real choice between options) go to the Master with options and a recommendation. A question about a switch does not hold the merge: take the recommended choice and say so.
 - A batch issue that grows past its size is left out with a line to the Master. No search for new problems.
 - Usage limit near: write `.claude/reports/<date>-B<n>-handoff.md`, send the report, stop.

@@ -1,6 +1,7 @@
-//! `POST /landing/step`: where each landing is, for the Jobs page only; `changes.rs` has the steps before it. Nothing
-//! here gives, takes or holds the turn to merge (`landing.rs` does that). `core/gate/land.sh` reports at each step; the
-//! list lives in memory and is bounded.
+//! What scripts say about where they are, for the Jobs page and `slipway status` only. `POST /landing/step`: where each
+//! landing is (`core/gate/land.sh`; `changes.rs` has the steps before it). `POST /plan`: the list of steps of one
+//! command (the release gate, `slipway chain`). Nothing here gives, takes or holds a turn, cores or memory, and nothing
+//! here changes the queue (`landing.rs` and `scheduler.rs` do that). Both lists live in memory and are bounded.
 use crate::scheduler::Secs;
 use crate::state::Shared;
 use axum::extract::State;
@@ -224,6 +225,168 @@ impl Landings {
     }
 }
 
+/// Far more lists than a PC runs at once, and more steps than a command has: bounds against a broken sender.
+const MOST_PLANS: usize = 12;
+const MOST_STEPS: usize = 30;
+
+/// How a step of a command is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Is {
+    #[default]
+    Waiting,
+    Run,
+    Passed,
+    Failed,
+}
+
+#[derive(Deserialize)]
+struct Planned {
+    #[serde(default)]
+    name: String,
+    /// Names the step when `name` is empty.
+    #[serde(default)]
+    command: String,
+    /// It runs beside the step before it.
+    #[serde(default)]
+    with: bool,
+}
+
+/// The whole list at the start (`steps`), or one step of it, counted from 0, and how it is now (`step`, `state`).
+#[derive(Deserialize)]
+pub struct PlanBody {
+    win_pid: u32,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    team: String,
+    /// The folder the command was started in.
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    steps: Vec<Planned>,
+    step: Option<usize>,
+    state: Option<Is>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanStep {
+    pub name: String,
+    pub is: Is,
+    pub with: bool,
+    /// When it started to run.
+    since: Option<Secs>,
+    /// How long it ran, once it has ended.
+    took: Option<Secs>,
+}
+
+/// The steps of one command, as long as its process lives.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub title: String,
+    pub team: String,
+    pub steps: Vec<PlanStep>,
+    win_pid: u32,
+    born: Option<u64>,
+    /// When it sent its list.
+    pub since: Secs,
+}
+
+impl Plan {
+    /// Each step with the words after its name: "passed 3:12", "running 0:40", "next" for what starts next (more
+    /// than one when they run side by side), "later" for the rest.
+    pub fn rows(&self, now: Secs) -> Vec<(&PlanStep, String)> {
+        let after = |word: &str, secs: Option<Secs>| match secs {
+            Some(s) => format!("{word} {}", crate::ui::clock(s)),
+            None => word.to_string(),
+        };
+        let next = self.steps.iter().position(|s| s.is == Is::Waiting);
+        let mut starts_next = false;
+        let rows = self.steps.iter().enumerate();
+        rows.map(|(i, step)| {
+            let words = match step.is {
+                Is::Passed => after("passed", step.took),
+                Is::Failed => after("failed", step.took),
+                Is::Run => after("running", step.since.map(|t| now - t)),
+                Is::Waiting => {
+                    starts_next = Some(i) == next || (starts_next && step.with);
+                    if starts_next { "next" } else { "later" }.to_string()
+                }
+            };
+            (step, words)
+        })
+        .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Plans(Vec<Plan>);
+
+impl Plans {
+    pub(crate) fn report(
+        &mut self,
+        b: PlanBody,
+        now: Secs,
+        born: &dyn Fn(u32) -> Option<u64>,
+        alive: &dyn Fn(u32) -> bool,
+    ) {
+        if !b.steps.is_empty() {
+            // One list per process: a new one takes the place of the old.
+            self.0.retain(|p| p.win_pid != b.win_pid);
+            let folder = short(b.folder, 200);
+            let team =
+                crate::naming::batch_name(&[&folder, &b.team]).unwrap_or_else(|| folder.clone());
+            let steps = b.steps.into_iter().take(MOST_STEPS).map(|s| {
+                let name = match s.name.trim() {
+                    "" => crate::naming::step_name(&s.command, &folder),
+                    name => name.to_string(),
+                };
+                PlanStep {
+                    name: short(name, 60),
+                    is: Is::Waiting,
+                    with: s.with,
+                    since: None,
+                    took: None,
+                }
+            });
+            self.0.push(Plan {
+                title: short(b.title, 80),
+                team,
+                steps: steps.collect(),
+                win_pid: b.win_pid,
+                born: born(b.win_pid),
+                since: now,
+            });
+        } else if let (Some(i), Some(is)) = (b.step, b.state) {
+            let plan = self.0.iter_mut().find(|p| p.win_pid == b.win_pid);
+            if let Some(step) = plan.and_then(|p| p.steps.get_mut(i)) {
+                step.is = is;
+                match is {
+                    Is::Run => (step.since, step.took) = (Some(now), None),
+                    Is::Passed | Is::Failed => step.took = step.since.map(|t| now - t),
+                    Is::Waiting => (step.since, step.took) = (None, None),
+                }
+            }
+        }
+        self.sweep(born, alive);
+    }
+
+    /// The list of a command that ended, or was ended, is gone, with the steps it never ran.
+    pub fn sweep(&mut self, born: &dyn Fn(u32) -> Option<u64>, alive: &dyn Fn(u32) -> bool) {
+        self.0
+            .retain(|p| alive(p.win_pid) && (p.born.is_none() || born(p.win_pid) == p.born));
+        let over = self.0.len().saturating_sub(MOST_PLANS);
+        self.0.drain(..over);
+    }
+
+    /// By team, so that the lists of one team stand together, each oldest first.
+    pub fn list(&self) -> Vec<Plan> {
+        let mut list = self.0.clone();
+        list.sort_by(|a, b| a.team.cmp(&b.team).then(a.since.total_cmp(&b.since)));
+        list
+    }
+}
+
 fn short(mut text: String, most: usize) -> String {
     if let Some((end, _)) = text.char_indices().nth(most) {
         text.truncate(end);
@@ -243,6 +406,16 @@ pub async fn post(State(s): State<Shared>, Json(b): Json<Body>) -> Json<Value> {
     c.landings
         .report(b, now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));
     drop(c);
+    s.repaint();
+    Json(json!({"status": "ok"}))
+}
+
+pub async fn plan(State(s): State<Shared>, Json(b): Json<PlanBody>) -> Json<Value> {
+    let ctl = &s.proc_ctl;
+    let now = s.now();
+    s.lock()
+        .plans
+        .report(b, now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));
     s.repaint();
     Json(json!({"status": "ok"}))
 }
@@ -443,5 +616,87 @@ mod tests {
         let prs: Vec<u32> = w.shows().iter().map(|r| r.0).collect();
         assert_eq!(prs.len(), MOST_STOPPED + MOST_OPEN);
         assert_eq!((prs[3], prs[22]), (110, 129), "the oldest went");
+    }
+
+    /// The lists as the page shows them, after `bodies` said at the seconds given. Process 1 lives.
+    fn plans(bodies: &[(Secs, Value)]) -> Plans {
+        let mut list = Plans::default();
+        for (now, body) in bodies {
+            let body = serde_json::from_value(body.clone()).unwrap();
+            list.report(body, *now, &|_| Some(5), &|pid| pid == 1);
+        }
+        list
+    }
+
+    fn words(list: &Plans, now: Secs) -> Vec<String> {
+        let plan = &list.list()[0];
+        let rows = plan.rows(now).into_iter();
+        rows.map(|(step, words)| format!("{}: {words}", step.name))
+            .collect()
+    }
+
+    #[test]
+    fn a_command_says_its_steps_and_how_each_one_is() {
+        let start = json!({"win_pid": 1, "title": "Release gate", "folder": "wb70-x", "steps": [
+            {"name": "Build"}, {"name": "Tests", "with": true},
+            {"command": "slipway test a.test.ts"}, {"command": "node scripts/core-set.mjs"}]});
+        let set = |step: usize, state: &str| json!({"win_pid": 1, "step": step, "state": state});
+        let mut said = vec![(0.0, start)];
+        assert_eq!(
+            words(&plans(&said), 1.0),
+            [
+                "Build: next",
+                "Tests: next",
+                "Tests, a: later",
+                "node scripts/core-set.mjs: later"
+            ]
+        );
+        assert_eq!(plans(&said).list()[0].team, "B70");
+        said.extend([(10.0, set(0, "run")), (10.0, set(1, "run"))]);
+        said.push((100.0, set(0, "passed")));
+        assert_eq!(
+            words(&plans(&said), 130.0),
+            [
+                "Build: passed 1:30",
+                "Tests: running 2:00",
+                "Tests, a: next",
+                "node scripts/core-set.mjs: later"
+            ]
+        );
+        // A step that never was said to run has no time; a step or a process nobody listed changes nothing.
+        said.push((200.0, set(2, "failed")));
+        said.push((201.0, set(9, "run")));
+        said.push((202.0, json!({"win_pid": 2, "step": 0, "state": "failed"})));
+        assert_eq!(words(&plans(&said), 203.0)[2], "Tests, a: failed");
+        assert_eq!(words(&plans(&said), 203.0)[0], "Build: passed 1:30");
+    }
+
+    #[test]
+    fn the_steps_of_a_command_go_with_its_process() {
+        let start = |pid: u32| json!({"win_pid": pid, "title": "x", "steps": [{"name": "a"}]});
+        assert_eq!(plans(&[(0.0, start(2))]).list().len(), 0, "no such process");
+        let mut list = plans(&[(0.0, start(1)), (1.0, start(1))]);
+        assert_eq!(list.list().len(), 1, "one list per process");
+        list.sweep(&|_| Some(5), &|_| true);
+        assert_eq!(list.list().len(), 1);
+        list.sweep(&|_| Some(6), &|_| true);
+        assert_eq!(list.list().len(), 0, "another process with the same id");
+        let mut list = plans(&[(0.0, start(1))]);
+        list.sweep(&|_| Some(5), &|_| false);
+        assert_eq!(list.list().len(), 0);
+    }
+
+    #[test]
+    fn the_steps_of_a_command_stay_few() {
+        let steps: Vec<Value> = (0..40).map(|i| json!({"name": format!("{i}")})).collect();
+        let mut list = Plans::default();
+        for pid in 1..=20 {
+            let body = json!({"win_pid": pid, "steps": steps});
+            let body = serde_json::from_value(body).unwrap();
+            list.report(body, f64::from(pid), &|_| None, &|_| true);
+        }
+        let all = list.list();
+        assert_eq!((all.len(), all[0].steps.len()), (MOST_PLANS, MOST_STEPS));
+        assert_eq!(all[0].since, 9.0, "the oldest went");
     }
 }

@@ -109,6 +109,40 @@ pub fn name(w: &Work) -> Named {
     }
 }
 
+/// What a planned step is called when its command gave it no name: as the job it becomes is called.
+pub fn step_name(command: &str, folder: &str) -> String {
+    let line = strip_shell(command.trim());
+    let words: Vec<&str> = line.split_whitespace().collect();
+    for (i, word) in words.iter().enumerate() {
+        let then = words.get(i + 1).copied().unwrap_or_default();
+        let tests = |from: usize| {
+            let args = words.get(from..).unwrap_or_default().join(" ");
+            jest_name(&args, is_rdb(false, line))
+        };
+        match (file_name(word), then) {
+            ("slipway" | "slipway.sh", "test") => return tests(i + 2),
+            ("jt.sh" | "slipway-test.sh", _) => return tests(i + 1),
+            ("slipway" | "slipway.sh", "check") => {
+                let full = words.contains(&"--full");
+                return if full { "Full check" } else { "Quick checks" }.into();
+            }
+            ("slipway" | "slipway.sh", "land") => return "Landing".into(),
+            ("gate.sh", "prepare") => return "Prepare the release gate".into(),
+            ("gate.sh", "all" | "auto") => return "Release gate".into(),
+            _ => {}
+        }
+    }
+    command_name(&Work {
+        kind: Kind::Script,
+        command: line,
+        cwd: folder,
+        requester: folder,
+        label: None,
+        rdb: false,
+    })
+    .name
+}
+
 /// The same work in another checkout has the same key: the kind, the package and the command without its gate script.
 /// Usual times are kept by it. ESLint on a few named files has a new file list each time: they all share one key, else
 /// each one is unknown work that waits for `ram_flat_gb` (measured 2026-12-22: at most 1.1 GB, usually under 20 s).
@@ -937,6 +971,31 @@ mod tests {
                 want,
                 "{requester} {cwd}"
             );
+        }
+    }
+
+    #[test]
+    fn a_planned_step_is_named_as_its_job_will_be() {
+        for (command, want) in [
+            (
+                "bash ~/.claude/gate/gate.sh prepare",
+                "Prepare the release gate",
+            ),
+            ("bash ~/.claude/gate/gate.sh all", "Release gate"),
+            ("slipway check", "Quick checks"),
+            ("slipway check --full", "Full check"),
+            ("slipway land 5 --close 6", "Landing"),
+            ("slipway test tests/a/goods-in.test.ts", "Tests, goods-in"),
+            (
+                "cd tests && slipway test --rdb a.real.test.ts b.real.test.ts",
+                "Database tests, a and 1 more",
+            ),
+            ("slipway test", "Tests"),
+            ("bash /c/x/gate/jt.sh a.test.ts", "Tests, a"),
+            ("cd client && npm run lint", "Lint, client"),
+            ("node scripts/core-set.mjs", "node scripts/core-set.mjs"),
+        ] {
+            assert_eq!(step_name(command, "repo"), want, "{command}");
         }
     }
 }

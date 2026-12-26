@@ -7,7 +7,8 @@ for (const c of ['git reset --hard', 'git reset -q --hard origin/staging', 'git 
   'git checkout -- a.ts', 'git checkout -q -- a.ts b.ts', 'git checkout origin/staging -- a.ts', 'git checkout .', 'git checkout -q -f staging', 'git checkout -qf staging', 'git switch --discard-changes a', 'git switch -f a',
   'git stash', 'git stash push -u -m x', 'git stash pop', 'git stash drop stash@{1}', 'git stash clear', 'git stash -u',
   'git push --force', 'git push -f origin a', 'git push -uf origin a', 'git push origin a --force-with-lease', 'git push --force-with-lease=a:b origin a', 'git push origin +a', 'git push --mirror x',
-  "bash -c 'git reset --hard'", 'echo "$(git stash pop)"', 'x=1 git.exe reset --hard', 'if true; then git clean -fd; fi']) assert.ok(judgeCommand(c), `should refuse: ${c}`);
+  "bash -c 'git reset --hard'", 'echo "$(git stash pop)"', 'x=1 git.exe reset --hard', 'if true; then git clean -fd; fi',
+  "slipway chain 'git status' 'git reset --hard'", "bash ~/.claude/gate/slipway.sh chain 'Tidy :: git clean -fd'", "slipway chain --title x 'a' + 'cd y && git stash pop'"]) assert.ok(judgeCommand(c), `should refuse: ${c}`);
 
 for (const c of ['git reset -q', 'git reset -q -- a.ts', 'git reset HEAD~1', 'git reset --soft HEAD~1', 'git clean -n', 'git clean -nfd', 'git clean --dry-run -d', 'git restore --staged a.ts', 'git restore -S a.ts',
   'git checkout staging', 'git checkout -q -b fix/a origin/staging', 'git checkout -q --detach origin/staging', 'git checkout --ours -- a.ts', 'git checkout --theirs a.ts', 'git checkout --help', 'git checkout -h', 'git checkout -q -B a origin/a', 'git switch -c fix/a', 'git switch staging',

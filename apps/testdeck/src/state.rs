@@ -377,6 +377,8 @@ pub struct Core {
     pub staging: Option<String>,
     /// Where each landing is, as `land.sh` reports it (`steps.rs`).
     pub landings: crate::steps::Landings,
+    /// The steps the running commands said they have (`steps.rs`). For show only.
+    pub plans: crate::steps::Plans,
     /// The changes before their landing (`changes.rs`).
     pub changes: crate::changes::Changes,
     /// The tray toggle.
@@ -778,6 +780,7 @@ impl AppState {
             look: Default::default(),
             staging: None,
             landings: Default::default(),
+            plans: Default::default(),
             changes: Default::default(),
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
@@ -1106,9 +1109,13 @@ impl AppState {
     pub fn tick(&self) {
         let now = self.now();
         let ctl = &self.proc_ctl;
-        self.lock()
-            .landings
-            .sweep(now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));
+        {
+            let mut c = self.lock();
+            let born = |p: u32| ctl.start_of(p);
+            let alive = |p: u32| ctl.is_alive(p);
+            c.landings.sweep(now, &born, &alive);
+            c.plans.sweep(&born, &alive);
+        }
         let (mut load, jobs, ended) = {
             let c = self.lock();
             let jobs: Vec<(Ticket, Option<u32>)> = c

@@ -12,7 +12,8 @@ const http = require('http');
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
 const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
-const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
+// `slipway chain` puts each of its steps through `wrap` itself, and must not hold a turn while the steps wait for theirs.
+const SKIP = /slipway(?:\.sh)?\s+(?:test|chain)\b|slipway-(?:test|chain)\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 
 // Command segments split on && || ; | and newlines outside quotes, so a | inside grep "a|b" is not a pipe.
@@ -70,9 +71,9 @@ function quietWait(cmd) {
   return out === cmd ? null : out;
 }
 
-// A segment that runs jt.sh/heavy.sh or slipway test (optionally behind env vars, timeout or bash), not one that only mentions it (echo, grep).
+// A segment that runs jt.sh/heavy.sh, slipway test or slipway chain (optionally behind env vars, timeout or bash), not one that only mentions it (echo, grep).
 // Needs "bash <path>" or a path with a slash, so a regex alternative like grep "a|jt.sh" (split on its |) is no call.
-const CALLS_GATE_SEG = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(?:bash\s+\S*?|\S*\/)(?:jt|heavy|slipway-test)\.sh\b|(?:bash\s+)?(?:\S*\/)?slipway(?:\.sh)?\s+test\b)/;
+const CALLS_GATE_SEG = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(?:bash\s+\S*?|\S*\/)(?:jt|heavy|slipway-test|slipway-chain)\.sh\b|(?:bash\s+)?(?:\S*\/)?slipway(?:\.sh)?\s+(?:test|chain)\b)/;
 const callsGate = (cmd) => segmentsOf(cmd).some((s) => CALLS_GATE_SEG.test(s));
 
 // Slipway's /status, or null when it does not answer within 300 ms.
@@ -135,7 +136,12 @@ async function hook(input) {
 }
 
 module.exports = { hook };
-if (require.main === module && process.argv[2] !== '--self-test') {
+if (require.main === module && process.argv[2] === '--wrap') {
+  // For `slipway chain`: the command line on stdin, as it has to run, on stdout.
+  let cmd = '';
+  process.stdin.on('data', (d) => (cmd += d));
+  process.stdin.on('end', () => process.stdout.write(wrap(cmd) || cmd));
+} else if (require.main === module && process.argv[2] !== '--self-test') {
   let raw = '';
   process.stdin.on('data', (d) => (raw += d));
   process.stdin.on('end', async () => {
@@ -163,6 +169,7 @@ if (require.main === module && process.argv[2] !== '--self-test') {
   for (const c of ['slipway check 5', "slipway check --full 5 --check 'cd server && npx tsc'", 'bash ~/.claude/gate/slipway.sh check', 'bash ~/.claude/gate/check-receipt.sh --quick 5']) { g(c, false); t(c, false); t(`cd server && npm run typecheck && ${c}`, true); }
   for (const c of ['slipway why', 'slipway status', 'slipway land 5', 'slipway packages', 'slipway why test', 'echo slipway test', 'grep -rn "slipway test" core', 'git commit -m "slipway test"']) g(c, false);
   for (const c of ['why', 'status', 'land 5', 'packages']) t(`npm run typecheck; slipway ${c}`, true);
+  g("slipway chain 'npm run build' 'slipway test a'", true); g('bash ~/.claude/gate/slipway-chain.sh a', true); t("slipway chain 'npm run build' 'npx jest a'", false);
   const dt = (st, ti, want) => { const got = JSON.stringify(decide(st, ti)?.input ?? null); if (got !== want) { console.error('FAIL decide', got, want); process.exitCode = 1; } };
   dt(null, {}, 'null'); dt({ running: [], queue: [] }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [] }, { timeout: 5 }, 'null');
   dt({ running: [{}, {}], queue: [] }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [{ why: 'x' }] }, {}, '{"run_in_background":true}');

@@ -3,7 +3,7 @@
 //! place in a narrow window.
 use super::machine::{self, Filter, Usage};
 use super::theme::{self, cat_colors, line, mix, put, Button, Icon, Look, Palette, Weight};
-use super::{clock, detail, landings, plural, processes, QueueRow, RunRow, Snapshot};
+use super::{clock, detail, landings, plans, plural, processes, QueueRow, RunRow, Snapshot};
 use crate::naming::Cat;
 use crate::others::{Group, Part};
 use crate::progress::JobProgress;
@@ -448,6 +448,10 @@ fn list(
     let mut go = None;
     if all {
         go = notes(ui, st, snap, usage);
+        let steps: Vec<_> = snap.plans.iter().filter(|p| of(&p.team)).collect();
+        if !steps.is_empty() {
+            plans::show(ui, &steps, snap.now);
+        }
     }
     let mut shown = 0;
     let jobs: Vec<&RunRow> = Cat::ALL

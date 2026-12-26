@@ -44,6 +44,22 @@ fn text(s: &AppState) -> String {
             crate::hold::sentence(&c)
         );
     }
+    let plans = c.plans.list();
+    for plan in plans.iter().take(SHOWN) {
+        let steps = plan.rows(now).into_iter();
+        let steps: Vec<String> = steps
+            .map(|(step, words)| format!("{} ({words})", step.name))
+            .collect();
+        out += &format!(
+            "Steps of {}, {}: {}\n",
+            plan.team,
+            plan.title,
+            steps.join("; ")
+        );
+    }
+    if plans.len() > SHOWN {
+        out += &format!("Steps of {} more commands\n", plans.len() - SHOWN);
+    }
     out += &crate::landing::text(now);
     if let Some(wrong) = &c.staging {
         out += &format!("Staging: {wrong}\n");

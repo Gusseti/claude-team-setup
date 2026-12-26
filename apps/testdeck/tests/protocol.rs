@@ -193,6 +193,37 @@ fn a_job_asks_for_a_turn_runs_and_gives_it_back() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// The steps a command says it has: shown while its process lives, and no part of the queue.
+#[test]
+fn a_command_says_its_steps_and_the_summary_shows_them() {
+    let data = scratch("plan");
+    let run = spawn(&data, 0, None);
+    let port = listening_port(&run);
+    let say = |body: String| {
+        let (code, said) = http(port, "POST", "/plan", Some(("application/json", &body)));
+        assert_eq!((code, json(&said)["status"].as_str()), (200, Some("ok")));
+    };
+    let me = std::process::id();
+    say(format!(
+        r#"{{"win_pid":{me},"title":"Release gate","folder":"wb70-x","steps":[{{"name":"Build"}},{{"name":"Tests"}}]}}"#
+    ));
+    say(format!(r#"{{"win_pid":{me},"step":0,"state":"passed"}}"#));
+    // A process nobody can find has no list.
+    say(r#"{"win_pid":4000000000,"title":"gone","steps":[{"name":"a"}]}"#.to_string());
+    let (_, said) = http(port, "GET", "/summary", None);
+    assert!(
+        said.contains("Steps of B70, Release gate: Build (passed); Tests (next)\n"),
+        "{said}"
+    );
+    assert!(!said.contains("gone"), "{said}");
+    assert!(
+        said.starts_with("Slipway: 0 running, 0 waiting"),
+        "a planned step is no job: {said}"
+    );
+    drop(run);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 /// The turn to merge: one has it, the next is told who has it, a process that is gone holds nothing.
 #[test]
 fn one_landing_at_a_time_has_the_turn() {
