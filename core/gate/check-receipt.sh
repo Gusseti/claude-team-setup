@@ -149,7 +149,7 @@ fi
 
 run="$(mktemp -d)"
 # tree_of and kill_tree <pid>: a process with its descendants.
-. "$(dirname "${BASH_SOURCE[0]}")/kill-tree.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/kill-tree.sh" || exit 1
 # learn R196: a stopped call (TaskStop, Ctrl+C, a killed shell) left its jest, real-DB lane and queue slot running
 # (B466). Every command's process is recorded; the exit trap ends their trees, and a watchdog does the same when
 # this shell is killed without running its traps.

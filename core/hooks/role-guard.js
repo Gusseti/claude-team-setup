@@ -91,8 +91,12 @@ const chainAt = (w) => w.findIndex((x, i) => /slipway-chain\.sh$/i.test(x) || (/
 /** The arguments of a shell that are command lines ("bash -c '...'"), from the words of one command. */
 function shellLines(w) {
   const at = w.findIndex((x) => SHELL.test(x));
-  // "bash slipway.sh chain ..." hands its arguments to the chain, not to that shell.
-  return at < 0 || chainAt(w) >= 0 ? [] : w.slice(at + 1).filter((x) => /\s/.test(x));
+  if (at < 0) return [];
+  // "bash slipway.sh chain ..." hands its arguments to the chain, not to that shell: only when the chain is what the shell
+  // runs, right after it. Elsewhere in the command the words change nothing.
+  const c = chainAt(w);
+  if (c >= 0 && c - at === (/slipway-chain\.sh$/i.test(w[c]) ? 1 : 2)) return [];
+  return w.slice(at + 1).filter((x) => /\s/.test(x));
 }
 /** The command lines that `slipway chain` runs: each of its arguments, behind an optional "name :: ". */
 function chainSteps(w) {

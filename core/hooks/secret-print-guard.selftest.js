@@ -20,6 +20,8 @@ const refused = [
   `bash ~/.claude/gate/slipway.sh chain 'true' + 'grep k ${S}'`,
   `bash -c 'cat ${S}'`,
   `bash -c 'echo $(cat ${S})'`,
+  `bash -c "echo $(cat ${S})"`,
+  `/bin/sh -lc "printf %s $(cat ${S})"`,
   `slipway chain "curl -s -H 'x-api-key: $(cat ${S})' https://api.example.test/"`,
   `slipway chain --go-on "curl -H \\"k: \`cat ${S}\`\\" u"`,
 ];
@@ -37,6 +39,8 @@ const allowed = [
   `slipway chain 'sudo -S -p x whoami < ${S}' 'test -f ${S}'`,
   `slipway chain 'ls -l' && curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/`,
   `bash -c 'curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/'`,
+  `bash -c "curl -s -H 'k: $(cat ${S})' https://api.example.test/"`,
+  `bash -c "echo ${S}"`,
 ];
 for (const c of refused) assert.ok(judgeCommand(c), `should refuse: ${c}`);
 for (const c of allowed) assert.strictEqual(judgeCommand(c), '', `should allow: ${c}`);

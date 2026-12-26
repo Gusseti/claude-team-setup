@@ -130,5 +130,9 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   git('checkout', '-q', '-b', 'docs', 'staging'); write('repo/notes.md', 'x\n'); git('add', '-A'); git('commit', '-q', '-m', 'docs');
   r = check({}, '5');
   assert.strictEqual(r.rc, 2, r.out); assert.match(r.out, /nothing to run\. .*No-check \(head [0-9a-f]{9}\)/);
+  // Without kill-tree.sh a stopped check could leave its commands running: it does not start at all.
+  fs.rmSync(fwd('gate', 'kill-tree.sh'));
+  r = check({}, '5');
+  assert.strictEqual(r.rc, 1, r.out); assert.match(r.out, /kill-tree\.sh/); assert.deepStrictEqual(r.ran, []);
   console.log('check-receipt.selftest: PASS');
 } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }

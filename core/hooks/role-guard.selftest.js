@@ -47,6 +47,9 @@ assert.strictEqual(pushesIn('git push --no-verify origin b')[0].noVerify, true);
 assert.strictEqual(pushesIn('git -c core.hooksPath=/dev/null push origin b')[0].noVerify, true);
 assert.strictEqual(pushesIn('SKIP_PREPUSH=1 git push origin b')[0].noVerify, true);
 assert.deepStrictEqual(pushesIn('git log --grep push'), []);
+// The chain's words behind a shell command do not hide what that shell runs.
+for (const c of ["bash -c 'git push origin main' slipway chain", "sh -c 'git push origin main' x slipway.sh chain", "bash -c 'git push origin main' core/gate/slipway-chain.sh"]) assert.deepStrictEqual(pushesIn(c).flatMap((p) => p.refs), ['main'], c);
+assert.deepStrictEqual(pushesIn("bash ~/.claude/gate/slipway.sh chain 'git push origin main'").flatMap((p) => p.refs), ['main'], 'read once, by the chain');
 // Each step of `slipway chain` has its own shell: its `cd` ends with it, the chain's own counts for every step.
 const dirs = (c) => pushesIn(c).map((p) => p.dir);
 assert.deepStrictEqual(dirs("slipway chain 'cd /c/other' 'git push origin main'"), ['']);

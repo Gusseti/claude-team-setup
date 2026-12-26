@@ -12,12 +12,13 @@
 # The chain stops after a step (or steps side by side) that failed, as `&&` does; --go-on runs the rest too.
 # Each step runs with `pipefail`: a pipe fails when any part of it fails, so `x | head` can fail with 141.
 # Ending the chain ends the steps that run.
+# Call it on its own: beside a raw heavy command in the same line it is refused; put that command in as a step.
 # A step waits for its turn as the same command typed alone would; the chain itself takes no turn and holds nobody back.
 # Exit: 0 all passed, else the code of the first step that failed; 2 wrong use.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/testdeck-client.sh"
-. "$here/kill-tree.sh"
+. "$here/kill-tree.sh" || exit 1
 
 wrong() { echo "slipway chain: $1" >&2; echo "usage: slipway chain [--title <text>] [--go-on] <step> [[+] <step>]..." >&2; exit 2; }
 title=""; go_on=0

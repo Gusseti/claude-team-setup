@@ -62,7 +62,8 @@ function judgeLine(cmd, extra) {
   // An echo or printf whose own arguments hold the secret (also through a substitution) prints it.
   for (const seg of String(cmd || '').replace(/\\/g, '/').toLowerCase().split(/;|&&|\|\||\||\n/)) {
     const p = parts.find((x) => seg.includes(x));
-    if (p && /^\s*(echo|printf|write-output|write-host)\b/.test(seg) && !outerText(seg).includes(p)) return `the command prints a value read from a file under ${p} with \`${seg.trim().split(/\s+/)[0]}\`. Pass the file only into the command that uses it, never into echo or printf (learn R154).`;
+    // Also behind "bash -c" in double quotes, where this shell reads the file before the inner one echoes it.
+    if (p && /^\s*(?:(?:\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+["']\s*)?(echo|printf|write-output|write-host)\b/.test(seg) && !outerText(seg).includes(p)) return `the command prints a value read from a file under ${p} with \`${/\b(echo|printf|write-output|write-host)\b/.exec(seg)[1]}\`. Pass the file only into the command that uses it, never into echo or printf (learn R154).`;
   }
   // A reader and a secrets path in one pipeline, outside substitutions and input redirects. A pipe joins: `cat <file> | sed` prints.
   let part = '';

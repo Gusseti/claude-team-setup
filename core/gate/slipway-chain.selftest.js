@@ -112,6 +112,15 @@ const run = (script, args, env) => new Promise((done) => {
   assert.match(fed.stdout, /got this/);
   said.length = 0;
 
+  // Without the file that ends a step's processes nothing starts.
+  const bare = path.join(dir, 'bare');
+  fs.mkdirSync(bare);
+  for (const f of ['slipway-chain.sh', 'testdeck-client.sh', 'nap.sh']) fs.copyFileSync(path.join(__dirname, f), path.join(bare, f));
+  r = await run(fwd(path.join(bare, 'slipway-chain.sh')), ['echo not-run'], env);
+  assert.strictEqual(r.rc, 1, r.out);
+  assert.match(r.out, /kill-tree\.sh/);
+  assert.doesNotMatch(r.out, /not-run/);
+
   // A raw heavy command waits for its turn, as when it is typed alone.
   fs.writeFileSync(path.join(dir, 'package.json'), '{"scripts":{"build":"echo built"}}');
   fs.mkdirSync(path.join(dir, 'home', '.claude', 'gate'), { recursive: true });
