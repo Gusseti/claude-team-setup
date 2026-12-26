@@ -14,6 +14,14 @@ const refused = [
   `echo "key: $(cat ${S})"`,
   `Get-Content D:\\agent\\.claude\\secrets\\staging-key.txt`,
   `cd /tmp && cat ${S}`,
+  `slipway chain 'cat ${S}'`,
+  `slipway chain 'echo $(cat ${S})'`,
+  `slipway chain 'ls -l' 'Show :: head -c 40 ${S}'`,
+  `bash ~/.claude/gate/slipway.sh chain 'true' + 'grep k ${S}'`,
+  `bash -c 'cat ${S}'`,
+  `bash -c 'echo $(cat ${S})'`,
+  `slipway chain "curl -s -H 'x-api-key: $(cat ${S})' https://api.example.test/"`,
+  `slipway chain --go-on "curl -H \\"k: \`cat ${S}\`\\" u"`,
 ];
 const allowed = [
   `curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/api/version`,
@@ -25,6 +33,10 @@ const allowed = [
   `echo "key file: ${S}"`,
   `test -r ${S} || echo "missing: ${S}"`,
   `grep -rn secrets docs/`,
+  `slipway chain 'curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/'`,
+  `slipway chain 'sudo -S -p x whoami < ${S}' 'test -f ${S}'`,
+  `slipway chain 'ls -l' && curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/`,
+  `bash -c 'curl -s -H "x-api-key: $(cat ${S})" https://api.example.test/'`,
 ];
 for (const c of refused) assert.ok(judgeCommand(c), `should refuse: ${c}`);
 for (const c of allowed) assert.strictEqual(judgeCommand(c), '', `should allow: ${c}`);

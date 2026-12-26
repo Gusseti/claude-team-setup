@@ -11,7 +11,7 @@ const fwd = (...p) => path.join(dir, ...p).replace(/\\/g, '/');
 const write = (name, text) => { fs.mkdirSync(path.dirname(fwd(name)), { recursive: true }); fs.writeFileSync(fwd(name), text); };
 try {
   fs.mkdirSync(fwd('gate'));
-  for (const f of ['check-receipt.sh', 'config.sh', 'nap.sh', 'checks.mjs', 'jt-filter.js', 'jt-proven.js', 'jt-projects.js']) fs.copyFileSync(path.join(__dirname, f), fwd('gate', f));
+  for (const f of ['check-receipt.sh', 'config.sh', 'nap.sh', 'kill-tree.sh', 'checks.mjs', 'jt-filter.js', 'jt-proven.js', 'jt-projects.js']) fs.copyFileSync(path.join(__dirname, f), fwd('gate', f));
   write('gate/jt.sh', '#!/usr/bin/env bash\nrdb=plain; [ "$1" != --rdb ] || { rdb=rdb; shift; }\n[ "$1" = --files-from ] && set -- $(cat "$2")\necho "$rdb: $*" >> "$LOG"\necho "Tests: 1 passed, 1 total"\n');
   write('gate/heavy.sh', '#!/usr/bin/env bash\nexec "$@"\n');
   write('bin/gh', '#!/usr/bin/env bash\ngit rev-parse HEAD\n');

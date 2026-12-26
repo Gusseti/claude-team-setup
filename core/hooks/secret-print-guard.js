@@ -18,6 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { linesRun } = require('./role-guard.js');
+const { segmentsOf, CHAIN_CALL } = require('./test-queue-wrap.js');
 
 const READERS = /(^|[\s;|&(!{])(cat|head|tail|sed|awk|gawk|grep|egrep|rg|less|more|type|nl|cut|od|xxd|hexdump|strings|tac|get-content|gc|select-string|sls)(\.exe)?(?=\s|$)/i;
 
@@ -38,6 +40,24 @@ function secretParts(extra) {
 
 /** A short reason when the command prints a secrets file, else ''. */
 function judgeCommand(cmd, extra) {
+  // The line itself, and each command line that it hands to "bash -c" or to `slipway chain`.
+  for (const line of [cmd, ...linesRun(cmd)]) { const why = judgeLine(line, extra); if (why) return why; }
+  return shownByChain(cmd, secretParts(extra));
+}
+
+/** `slipway chain` prints each step: a step in double quotes is filled in by the shell before, so its secret would show. */
+function shownByChain(cmd, parts) {
+  for (const call of segmentsOf(String(cmd || ''))) {
+    if (!CHAIN_CALL.test(call)) continue;
+    // What stands in single quotes reaches the chain as it was typed, and is safe to print.
+    const filled = call.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, (q) => (q[0] === "'" ? "''" : q)).replace(/\\/g, '/').toLowerCase();
+    const p = parts.find((x) => (filled.match(/\$\([^()]*\)|`[^`]*`/g) || []).some((sub) => sub.includes(x)));
+    if (p) return `the shell puts the content of a file under ${p} into a step of \`slipway chain\`, which prints every step. Put the step in single quotes, so the file is read only when the step runs (learn R154).`;
+  }
+  return '';
+}
+
+function judgeLine(cmd, extra) {
   const parts = secretParts(extra);
   // An echo or printf whose own arguments hold the secret (also through a substitution) prints it.
   for (const seg of String(cmd || '').replace(/\\/g, '/').toLowerCase().split(/;|&&|\|\||\||\n/)) {

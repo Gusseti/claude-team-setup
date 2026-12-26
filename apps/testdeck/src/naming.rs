@@ -339,7 +339,11 @@ fn cut(text: &str, most: usize) -> String {
 }
 
 fn strip_shell(text: &str) -> &str {
-    text.strip_prefix("bash -c ").unwrap_or(text).trim_start()
+    // `slipway chain` wraps a heavy step with `pipefail`.
+    text.strip_prefix("bash -o pipefail -c ")
+        .or_else(|| text.strip_prefix("bash -c "))
+        .unwrap_or(text)
+        .trim_start()
 }
 
 /// The package and the rest of a command that first goes there: `cd client && npm run lint`.
@@ -853,6 +857,10 @@ mod tests {
         );
         assert_eq!(
             shown_command("bash /c/x/gate/heavy.sh bash -c cd client && npm run lint"),
+            "cd client && npm run lint"
+        );
+        assert_eq!(
+            shown_command("bash /c/x/gate/heavy.sh bash -o pipefail -c cd client && npm run lint"),
             "cd client && npm run lint"
         );
         assert_eq!(shown_command("npx jest"), "npx jest");

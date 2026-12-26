@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const http = require('node:http');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chain-'));
 const fwd = (p) => p.replace(/\\/g, '/');
@@ -52,15 +52,16 @@ const run = (script, args, env) => new Promise((done) => {
   assert.deepStrictEqual(marks(), ['0 run', '0 passed', '1 run', '1 failed']);
 
   said.length = 0;
-  r = await chain(['--title', 'After the gate', '--go-on', 'echo "quo\\"ted"; false', 'sleep 1; echo left', '+', 'echo right; exit 4']);
+  r = await chain(['--title', 'After the gate', '--go-on', 'echo "quo\\"ted"; false', 'Left :: while [ ! -e go ]; do sleep 0.2; done; echo left', '+', 'echo right; touch go; exit 4']);
   assert.strictEqual(r.rc, 1, r.out);
   assert.strictEqual(said[0].title, 'After the gate');
   assert.deepStrictEqual(said[0].steps.map((s) => s.with), [false, false, true]);
-  // The two side by side both start before either ends; the quick one ends first.
-  assert.deepStrictEqual(marks(), ['0 run', '0 failed', '1 run', '2 run', '2 failed', '1 passed']);
+  // The two side by side run at the same time: the first ends only when the second has run. Which says its end first is open.
+  assert.deepStrictEqual(marks().slice(0, 4), ['0 run', '0 failed', '1 run', '2 run']);
+  assert.deepStrictEqual(marks().slice(4).sort(), ['1 passed', '2 failed']);
   // Their output comes step by step, not as it was made.
-  assert.match(r.out, /output of step 2: sleep 1; echo left\nleft\nslipway chain: step 2 passed\nslipway chain: output of step 3: echo right; exit 4\nright\n/);
-  assert.match(r.out, /Failed: step 1 \(.*\), 3 \(echo right; exit 4\)\./);
+  assert.match(r.out, /output of step 2: Left\nleft\nslipway chain: step 2 passed\nslipway chain: output of step 3: echo right; touch go; exit 4\nright\n/);
+  assert.match(r.out, /Failed: step 1 \(.*\), 3 \(echo right; touch go; exit 4\)\./);
   assert.doesNotMatch(r.out, /not run/);
   assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.startsWith('slipway-chain-')), [], 'no file left');
 
@@ -75,12 +76,48 @@ const run = (script, args, env) => new Promise((done) => {
   assert.match((await chain(['--help'])).out, /slipway chain .*\n[\s\S]*A `\+` between two steps/);
   assert.match((await run(slipway, ['help'], env)).out, /^ {2}slipway chain /m);
 
+  // A pipe fails when any part of it fails.
+  r = await chain(['false | cat', 'echo second']);
+  assert.strictEqual(r.rc, 1, r.out);
+  assert.match(r.out, /not run:\n {2}step 2: echo second/);
+
+  // Ending a chain ends what its steps started: by a signal at once, and killed outright through its watchdog.
+  const sh = (line) => spawnSync('bash', ['-c', line], { cwd: dir, windowsHide: true }).status;
+  const until = async (what, ok) => {
+    for (let i = 0; i < 150; i++) { if (ok()) return; await new Promise((f) => setTimeout(f, 100)); }
+    assert.fail(what);
+  };
+  const text = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8').trim(); } catch { return ''; } };
+  const left = () => fs.readdirSync(dir).filter((f) => f.startsWith('slipway-chain-'));
+  // Each step notes a process that it starts itself. The chain's own process is noted before it takes that process over.
+  const long = (n) => `sleep 60 & echo $! > child${n}.pid; wait`;
+  const chainSh = fwd(path.join(__dirname, 'slipway-chain.sh'));
+  for (const [signal, steps] of [['TERM', [long(1)]], ['TERM', [long(1), '+', long(2)]], ['HUP', [long(1)]], ['KILL', [long(1), '+', long(2)]]]) {
+    for (const f of ['chain.pid', 'child1.pid', 'child2.pid']) fs.rmSync(path.join(dir, f), { force: true });
+    const p = spawn('bash', ['-c', 'echo $$ > chain.pid; exec bash "$0" "$@"', chainSh, ...steps], { cwd: dir, env: { ...process.env, TMPDIR: fwd(dir), ...env }, stdio: 'ignore', windowsHide: true });
+    const ended = new Promise((f) => p.on('exit', f));
+    const children = steps.length > 1 ? ['child1.pid', 'child2.pid'] : ['child1.pid'];
+    await until(`${signal}: the steps did not start`, () => text('chain.pid') && children.every(text));
+    const pids = children.map(text);
+    assert.strictEqual(sh(`kill -${signal} ${text('chain.pid')}`), 0, signal);
+    // Long before the steps would end by themselves.
+    let done = false;
+    ended.then(() => { done = true; });
+    await until(`${signal}: the chain still runs`, () => done);
+    await until(`${signal}: a step still runs`, () => pids.every((pid) => sh(`kill -0 ${pid} 2>/dev/null`) !== 0));
+    await until(`${signal}: a file is left: ${left()}`, () => left().length === 0);
+  }
+  // A step that runs alone still reads what the chain is given.
+  const fed = spawnSync('bash', [slipway, 'chain', 'read x; echo "got $x"'], { cwd: dir, env: { ...process.env, TMPDIR: fwd(dir), ...env }, input: 'this\n', encoding: 'utf8', timeout: 30000, windowsHide: true });
+  assert.match(fed.stdout, /got this/);
+  said.length = 0;
+
   // A raw heavy command waits for its turn, as when it is typed alone.
   fs.writeFileSync(path.join(dir, 'package.json'), '{"scripts":{"build":"echo built"}}');
   fs.mkdirSync(path.join(dir, 'home', '.claude', 'gate'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'home', '.claude', 'gate', 'heavy.sh'), 'echo "IN heavy.sh: $*"\n');
   r = await chain(['npm run build'], { HOME: fwd(path.join(dir, 'home')) });
-  assert.match(r.out, /IN heavy\.sh: bash -c npm run build/);
+  assert.match(r.out, /IN heavy\.sh: bash -o pipefail -c npm run build/);
 
   // The release gate says its steps; its lanes are a stub here, and the browser one fails.
   const gate = path.join(dir, 'gate');

@@ -12,9 +12,10 @@ const http = require('http');
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
 const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
-// `slipway chain` puts each of its steps through `wrap` itself, and must not hold a turn while the steps wait for theirs.
-const SKIP = /slipway(?:\.sh)?\s+(?:test|chain)\b|slipway-(?:test|chain)\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
+const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
+// A part of a command line that calls `slipway chain`, not one that only names it (a commit message, a search).
+const CHAIN_CALL = /^\(?\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|timeout\s+\S+|nohup|env|time|command|exec|if|then|do|else|!|\{)\s+)*(?:(?:ba)?sh\s+-\w*c\s+["']\s*)?(?:bash\s+)?["']?(?:\S*[\\/])?(?:slipway(?:\.sh|\.ps1)?["']?\s+chain\b|slipway-chain\.sh\b)/i;
 
 // Command segments split on && || ; | and newlines outside quotes, so a | inside grep "a|b" is not a pipe.
 function segmentsOf(cmd) {
@@ -30,13 +31,31 @@ function segmentsOf(cmd) {
   return out;
 }
 
-function wrap(cmd) {
-  if (SKIP.test(cmd)) return null;
+// `pipefail`: the inner shell fails when any part of a pipe fails, as the shell of a chain step does.
+function wrap(cmd, pipefail) {
   const segments = segmentsOf(cmd);
-  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s))) return null;
-  let inner = cmd;
-  if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
-  return `bash ~/.claude/gate/heavy.sh bash -c '${inner.replace(/'/g, "'\\''")}'`;
+  const inside = (line) => {
+    const inner = WORKER_FLAG.test(line) ? line : line.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
+    return `bash ~/.claude/gate/heavy.sh bash ${pipefail ? '-o pipefail ' : ''}-c '${inner.replace(/'/g, "'\\''")}'`;
+  };
+  if (!segments.some((s) => CHAIN_CALL.test(s))) {
+    if (SKIP.test(cmd) || !segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s))) return null;
+    return inside(cmd);
+  }
+  // `slipway chain` gives each of its steps a turn itself and must not hold one while they wait for theirs: the line is
+  // not wrapped as a whole, only each other heavy part of it.
+  let out = '';
+  let at = 0;
+  for (const s of segments) {
+    if (!HEAVY.test(s) || SKIP.test(s) || OPEN_ENDED.test(s)) continue;
+    let part = s;
+    // The closing bracket of a subshell is not part of the command.
+    while (part.endsWith(')') && part.split('(').length < part.split(')').length) part = part.slice(0, -1).trimEnd();
+    const from = cmd.indexOf(part, at);
+    out += cmd.slice(at, from) + inside(part);
+    at = from + part.length;
+  }
+  return at ? out + cmd.slice(at) : null;
 }
 
 // The wait loop of the old house rule, `timeout 270 bash -c 'until grep -qF "[exited with code" <file>; do sleep 5; done'`, becomes
@@ -135,12 +154,12 @@ async function hook(input) {
   return out;
 }
 
-module.exports = { hook };
+module.exports = { hook, segmentsOf, CHAIN_CALL };
 if (require.main === module && process.argv[2] === '--wrap') {
   // For `slipway chain`: the command line on stdin, as it has to run, on stdout.
   let cmd = '';
   process.stdin.on('data', (d) => (cmd += d));
-  process.stdin.on('end', () => process.stdout.write(wrap(cmd) || cmd));
+  process.stdin.on('end', () => process.stdout.write(wrap(cmd, true) || cmd));
 } else if (require.main === module && process.argv[2] !== '--self-test') {
   let raw = '';
   process.stdin.on('data', (d) => (raw += d));
@@ -170,6 +189,14 @@ if (require.main === module && process.argv[2] === '--wrap') {
   for (const c of ['slipway why', 'slipway status', 'slipway land 5', 'slipway packages', 'slipway why test', 'echo slipway test', 'grep -rn "slipway test" core', 'git commit -m "slipway test"']) g(c, false);
   for (const c of ['why', 'status', 'land 5', 'packages']) t(`npm run typecheck; slipway ${c}`, true);
   g("slipway chain 'npm run build' 'slipway test a'", true); g('bash ~/.claude/gate/slipway-chain.sh a', true); t("slipway chain 'npm run build' 'npx jest a'", false);
+  // Only the part that calls the chain is left alone: its name elsewhere, and what stands beside it, wait for a turn.
+  t("git commit -m 'use slipway chain' && npm run build", true); t('grep -rn "slipway chain" core; npx jest a', true); t('cat core/gate/slipway-chain.sh && npm run lint', true);
+  const HEAVY_SH = 'bash ~/.claude/gate/heavy.sh bash -c';
+  for (const [c, want] of [
+    ["slipway chain 'npm run build' && npm run lint", `slipway chain 'npm run build' && ${HEAVY_SH} 'npm run lint'`],
+    ["(cd client && npm run build) && bash ~/.claude/gate/slipway.sh chain 'a b' 2>&1 | tail -3", `(cd client && ${HEAVY_SH} 'npm run build') && bash ~/.claude/gate/slipway.sh chain 'a b' 2>&1 | tail -3`],
+  ]) if (wrap(c) !== want) { console.error('FAIL chain part', c, wrap(c)); process.exitCode = 1; }
+  if (!wrap('npm run build | cat', true).includes('heavy.sh bash -o pipefail -c ')) { console.error('FAIL pipefail'); process.exitCode = 1; }
   const dt = (st, ti, want) => { const got = JSON.stringify(decide(st, ti)?.input ?? null); if (got !== want) { console.error('FAIL decide', got, want); process.exitCode = 1; } };
   dt(null, {}, 'null'); dt({ running: [], queue: [] }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [] }, { timeout: 5 }, 'null');
   dt({ running: [{}, {}], queue: [] }, {}, '{"run_in_background":true}'); dt({ running: [], queue: [{ why: 'x' }] }, {}, '{"run_in_background":true}');

@@ -84,13 +84,31 @@ const unquote = (w) => w.replace(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g, (m, a, b
 /** The words of one command, without their quotes. */
 const words = (s) => (s.match(/(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|[^\s"']|["'])+/g) || []).map(unquote);
 const SHELL = /^(?:.*[\\/])?(?:(?:ba|z|da)?sh|pwsh|powershell|cmd|eval)(?:\.exe)?$/i;
+const SLIPWAY = /(?:^|[\\/])slipway(?:\.sh|\.ps1)?$/i;
+
+/** Where the words of one command call `slipway chain`, or -1. */
+const chainAt = (w) => w.findIndex((x, i) => /slipway-chain\.sh$/i.test(x) || (/^chain$/i.test(x) && SLIPWAY.test(w[i - 1] || '')));
+/** The arguments of a shell that are command lines ("bash -c '...'"), from the words of one command. */
+function shellLines(w) {
+  const at = w.findIndex((x) => SHELL.test(x));
+  // "bash slipway.sh chain ..." hands its arguments to the chain, not to that shell.
+  return at < 0 || chainAt(w) >= 0 ? [] : w.slice(at + 1).filter((x) => /\s/.test(x));
+}
+/** The command lines that `slipway chain` runs: each of its arguments, behind an optional "name :: ". */
+function chainSteps(w) {
+  const at = chainAt(w);
+  return at < 0 ? [] : w.slice(at + 1).filter((x) => /\s/.test(x)).map((x) => x.replace(/^.*? :: /, ''));
+}
+/** Every command line that a command hands to a shell or to `slipway chain`, at any depth, each still whole. */
+const linesRun = (cmd) => segments(cmd).flatMap((seg) => [...shellLines(words(seg)), ...chainSteps(words(seg))]);
 
 /**
  * The commands in a command line, each as its own text: split at ; & | ( ) { } and line ends outside quotes, with the content
  * of $( ), of backticks and of "bash -c '...'" as commands of their own. Comments and text that a heredoc or a PowerShell
  * here-string writes to a file are left out. It reads ordinary commands, not every trick of a shell: git's pre-push sees the rest.
+ * The steps of `slipway chain` are commands of their own too, unless `chain` is false.
  */
-function segments(cmd) {
+function segments(cmd, chain = true) {
   const text = String(cmd || '').replace(/\r/g, '')
     .replace(/@(["'])\n[\s\S]*?\n\1@/g, "''")
     .replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n([\s\S]*?)\n[ \t]*\3(?=[ \t)]*(?:\n|$))/gm, (all, before, q, tag, after, body) => (/(?:^|[\s|;&(/])(?:ba|z|da)?sh(?:\s|$)/.test(before + ' ' + after) ? before + after + '\n' + body + '\n' : before + after))
@@ -104,7 +122,7 @@ function segments(cmd) {
       if (text[i] === '$') i = scan(i + 2, ')');
       else {
         const end = text.indexOf('`', i + 1);
-        if (end > 0) { out.push(...segments(text.slice(i + 1, end))); i = end + 1; } else i += 1;
+        if (end > 0) { out.push(...segments(text.slice(i + 1, end), chain)); i = end + 1; } else i += 1;
       }
       cur += '$_';
     };
@@ -135,11 +153,8 @@ function segments(cmd) {
   scan(0, '');
   for (const seg of [...out]) {
     const w = words(seg);
-    const at = w.findIndex((x) => SHELL.test(x));
-    if (at >= 0) for (const x of w.slice(at + 1)) if (/\s/.test(x)) out.push(...segments(x));
-    // `slipway chain` runs each of its arguments as a command line, behind an optional "name :: ".
-    const chain = w.findIndex((x, i) => /slipway-chain\.sh$/.test(x) || (x === 'chain' && /(?:^|[\\/])slipway(?:\.sh)?$/.test(w[i - 1] || '')));
-    if (chain >= 0) for (const x of w.slice(chain + 1)) if (/\s/.test(x)) out.push(...segments(x.replace(/^.*? :: /, '')));
+    for (const x of shellLines(w)) out.push(...segments(x, chain));
+    if (chain) for (const x of chainSteps(w)) out.push(...segments(x));
   }
   return out;
 }
@@ -161,39 +176,44 @@ const GH = /^(?:.*[\\/])?gh(?:\.exe)?$/i;
  */
 function pushesIn(cmd) {
   const out = [];
-  let dir = '';
   let moved = false;
-  const parts = segments(cmd);
-  const noCheck = parts.some((seg) => /^(?:(?:export|env)\s+)?(?:\w+=\S*\s+)*(?:\$env:)?SKIP_PREPUSH\s*=\s*['"]?1/i.test(seg));
-  for (const seg of parts) {
-    const cd = words(seg);
-    if (/^(cd|pushd|set-location)$/i.test(cd[0] || '') && cd[1]) { dir = cd.slice(1).find((x) => !x.startsWith('-')) || dir; continue; }
-    const w = callOf(seg, GIT);
-    if (!w) continue;
-    let i = 0;
-    const p = { dir, remote: '', refs: [], all: false, noVerify: noCheck, moved };
-    for (; i < w.length && w[i].startsWith('-'); i += 1) {
-      if (w[i] === '-C') p.dir = w[i + 1] || dir;
-      if (w[i] === '-c' && /^core\.hookspath=/i.test(w[i + 1] || '')) p.noVerify = true;
-      if (/^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)$/.test(w[i])) i += 1;
+  const noCheck = segments(cmd).some((seg) => /^(?:(?:export|env)\s+)?(?:\w+=\S*\s+)*(?:\$env:)?SKIP_PREPUSH\s*=\s*['"]?1/i.test(seg));
+  // A `cd` counts for the rest of its command line. A step of `slipway chain` has its own shell: it starts where the chain
+  // starts, and its `cd` ends with it. A switch changes the folder itself, so it counts for every later step.
+  const read = (line, start) => {
+    let dir = start;
+    for (const seg of segments(line, false)) {
+      const cd = words(seg);
+      if (/^(cd|pushd|set-location)$/i.test(cd[0] || '') && cd[1]) { dir = cd.slice(1).find((x) => !x.startsWith('-')) || dir; continue; }
+      for (const step of chainSteps(cd)) read(step, dir);
+      const w = callOf(seg, GIT);
+      if (!w) continue;
+      let i = 0;
+      const p = { dir, remote: '', refs: [], all: false, noVerify: noCheck, moved };
+      for (; i < w.length && w[i].startsWith('-'); i += 1) {
+        if (w[i] === '-C') p.dir = w[i + 1] || dir;
+        if (w[i] === '-c' && /^core\.hookspath=/i.test(w[i + 1] || '')) p.noVerify = true;
+        if (/^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)$/.test(w[i])) i += 1;
+      }
+      if (/^(switch|checkout)$/.test(w[i])) moved = true;
+      if (w[i] !== 'push') continue;
+      const args = [];
+      let tags = false;
+      for (i += 1; i < w.length; i += 1) {
+        if (/^\d*>/.test(w[i])) break;
+        if (w[i] === '--no-verify') p.noVerify = true;
+        else if (/^--(all|mirror|branches)$/.test(w[i])) p.all = true;
+        else if (w[i] === '--tags') tags = true;
+        else if (/^(-o|--push-option|--receive-pack|--exec)$/.test(w[i])) i += 1;
+        else if (!w[i].startsWith('-')) args.push(w[i]);
+      }
+      p.remote = args[0] || '';
+      p.refs = args.slice(1).map((r) => (r.includes(':') ? r.slice(r.lastIndexOf(':') + 1) : r).replace(/^\+/, '')).filter(Boolean);
+      if (tags) p.refs.push('refs/tags/*');
+      out.push(p);
     }
-    if (/^(switch|checkout)$/.test(w[i])) moved = true;
-    if (w[i] !== 'push') continue;
-    const args = [];
-    let tags = false;
-    for (i += 1; i < w.length; i += 1) {
-      if (/^\d*>/.test(w[i])) break;
-      if (w[i] === '--no-verify') p.noVerify = true;
-      else if (/^--(all|mirror|branches)$/.test(w[i])) p.all = true;
-      else if (w[i] === '--tags') tags = true;
-      else if (/^(-o|--push-option|--receive-pack|--exec)$/.test(w[i])) i += 1;
-      else if (!w[i].startsWith('-')) args.push(w[i]);
-    }
-    p.remote = args[0] || '';
-    p.refs = args.slice(1).map((r) => (r.includes(':') ? r.slice(r.lastIndexOf(':') + 1) : r).replace(/^\+/, '')).filter(Boolean);
-    if (tags) p.refs.push('refs/tags/*');
-    out.push(p);
-  }
+  };
+  read(cmd, '');
   return out;
 }
 
@@ -315,5 +335,5 @@ async function main() {
 }
 
 // The exports come first: merge-guard.js, which main() loads, requires this file back.
-module.exports = { BROKEN, GH, segments, callOf, okWords, markerIn, roleSetup, judgeMain, judgeRefs, pushesIn, apiWrites, developerOnly, repoOf, logOk, hook };
+module.exports = { BROKEN, GH, segments, linesRun, callOf, okWords, markerIn, roleSetup, judgeMain, judgeRefs, pushesIn, apiWrites, developerOnly, repoOf, logOk, hook };
 if (require.main === module) main();

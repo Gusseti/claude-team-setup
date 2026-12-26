@@ -47,6 +47,14 @@ assert.strictEqual(pushesIn('git push --no-verify origin b')[0].noVerify, true);
 assert.strictEqual(pushesIn('git -c core.hooksPath=/dev/null push origin b')[0].noVerify, true);
 assert.strictEqual(pushesIn('SKIP_PREPUSH=1 git push origin b')[0].noVerify, true);
 assert.deepStrictEqual(pushesIn('git log --grep push'), []);
+// Each step of `slipway chain` has its own shell: its `cd` ends with it, the chain's own counts for every step.
+const dirs = (c) => pushesIn(c).map((p) => p.dir);
+assert.deepStrictEqual(dirs("slipway chain 'cd /c/other' 'git push origin main'"), ['']);
+assert.deepStrictEqual(dirs("cd /x/y && slipway chain 'cd /c/other' 'git push origin main' + 'git -C ../z push'"), ['/x/y', '../z']);
+assert.deepStrictEqual(dirs("bash core/gate/slipway-chain.sh 'cd /x/y && git push' 'git push'"), ['/x/y', '']);
+assert.deepStrictEqual(pushesIn("slipway chain 'git switch feature' 'git push'").map((p) => p.moved), [true]);
+assert.strictEqual(pushesIn("SKIP_PREPUSH=1 slipway chain 'git push origin b'")[0].noVerify, true);
+for (const c of ['slipway', 'slipway.sh', 'slipway.ps1', 'Slipway', 'SLIPWAY.PS1', 'D:\\tools\\bin\\slipway.ps1']) assert.deepStrictEqual(pushesIn(`${c} chain 'git push origin main'`).flatMap((p) => p.refs), ['main'], c);
 // The forms in which an agent really writes a push (review of 2026-12-16): each one pushes to main.
 const FORMS = [
   '(cd sub && git push origin HEAD:main)', '(git push origin HEAD:main)', 'out=$(git push origin HEAD:main 2>&1); echo "$out"',
@@ -109,6 +117,9 @@ try {
   assert.strictEqual(bash('developer', 'git push origin abc:main'), 'deny');
   assert.strictEqual(bash('', 'git push origin abc:main'), 'deny', 'no role counts as developer');
   assert.strictEqual(bash('developer', `OWNER_OK_MAIN="${OK}" git push origin abc:main`), 'deny', 'the marker does not help a developer');
+  // The `cd` of one chain step does not move the next: the push is judged in the folder where the chain starts.
+  assert.strictEqual(bash('developer', "slipway chain 'cd ../other' 'git push origin main'"), 'deny');
+  assert.strictEqual(bash('developer', "slipway chain 'cd ../other && git push origin main'"), 'pass', 'a step that moves to another repository');
   assert.strictEqual(bash('developer', 'git push'), 'deny', 'a bare push on main');
   assert.strictEqual(bash('developer', 'git push origin HEAD'), 'deny', 'HEAD is the current branch');
   assert.strictEqual(bash('developer', 'git push origin HEAD:staging'), 'deny');

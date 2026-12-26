@@ -38,7 +38,8 @@ function worktreeParts(extra) {
 /** A short reason when the command removes a worktree by hand, else ''. */
 function judgeCommand(cmd, extra) {
   const parts = worktreeParts(extra);
-  for (const raw of String(cmd || '').split(/;|&&|\|\||\||\r?\n/)) {
+  // The parts of the line, and the commands it hands to a shell or to `slipway chain`.
+  for (const raw of [...String(cmd || '').split(/;|&&|\|\||\||\r?\n/), ...require('./role-guard.js').segments(cmd)]) {
     const seg = raw.replace(LEAD, '');
     if (GIT_REMOVE.test(seg)) return `the command runs \`git worktree remove\`. ${HOW}`;
     const del = DELETE.exec(seg);

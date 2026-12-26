@@ -20,6 +20,12 @@ const refused = [
   `Remove-Item -Recurse -Force D:\\repo\\.claude\\worktrees\\b12-fix`,
   `rmdir /s /q D:\\repo\\.claude\\worktrees\\b12-fix`,
   `rm -rf .claude/worktrees`,
+  `slipway chain 'git worktree remove ${W}'`,
+  `slipway chain 'ls -l' 'Clean up :: rm -rf ${W}'`,
+  `bash ~/.claude/gate/slipway.sh chain 'rm -rf ${W}' + 'ls -l'`,
+  `slipway.ps1 chain 'Remove-Item -Recurse -Force ${W}'`,
+  `bash -c 'git worktree remove ${W}'`,
+  `bash -c "rm -rf ${W}"`,
 ];
 const allowed = [
   `git worktree list`,
@@ -32,6 +38,8 @@ const allowed = [
   `rm -rf /tmp/scratch/build`,
   `ls ${W}`,
   `cp -r ${W}/reports /tmp/keep`,
+  `slipway chain 'ls ${W}' 'git worktree list'`,
+  `slipway chain 'grep -rn "git worktree remove" core/'`,
 ];
 for (const c of refused) assert.ok(judgeCommand(c), `should refuse: ${c}`);
 for (const c of allowed) assert.strictEqual(judgeCommand(c), '', `should allow: ${c}`);
