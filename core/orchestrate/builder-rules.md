@@ -6,9 +6,13 @@ Read this before your first edit. The project's rules for your kind of work are 
 
 1. Find the callers, the tests and the code that already does the job. Before you rename, move, delete or change the meaning of something shared, grep its name in the whole repository, tests and docs too, and handle every hit.
 2. Write the failing test first and see it fail for the right reason: the wrong behaviour, not an import error. A run that proves a failure sets `TESTDECK_NO_CACHE=1`.
-3. Make the smallest change that turns it green. Match the code around you. Edit only the files in your brief.
+3. Make the smallest change that turns it green. Take the first that fully works: nothing new; what the repository has; the platform; an installed package; one plain line; new code. A comment says only why, in one line. Match the code around you. Edit only the files in your brief.
 4. Run `slipway test`, once, and the linter on the files you touched. Nothing wider: no full suite, no type check, no build. The lead does that.
 5. Go through "Before you commit", commit, push, report.
+
+**Reading (owner).** A code file over 300 lines: first `slipway outline <file>`, then only the parts you need, with `offset` and `limit`, or `slipway outline <file> <name>`. What you read is paid again in every later answer.
+
+**A full memory (owner).** Was your conversation summarised? Finish the step you are in, commit, push and report `STATUS: PARTIAL` with what is left. A fresh builder goes on.
 
 ## Expected results
 

@@ -11,7 +11,7 @@ assert.strictEqual(streak([a('1', 'Read'), a('2', 'Read'), a('2', 'Grep')]), 0);
 assert.strictEqual(streak([a('1', 'Read'), a('2', 'Edit'), a('3', 'Read')]), 1);
 assert.strictEqual(streak([a('1', 'Read'), '{"type":"user","message":{"content":"next"}}', a('2', 'Read')]), 1);
 assert.strictEqual(streak([a('1', 'Read'), a('2', 'Read'), a('3', 'Read').replace('"tool_use"', '"tool_use","id":"me"')], 'me'), 2); // the call itself, before it runs
-assert(due(2) && !due(1) && !due(3) && due(8));
+assert(due(2) && !due(1) && !due(3) && !due(4) && due(5));
 // the real hook: the main transcript, a subagent's own transcript, and no transcript at all (fails open, silent)
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-'));
 try {

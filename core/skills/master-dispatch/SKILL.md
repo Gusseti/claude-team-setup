@@ -13,7 +13,7 @@ The Master Thread gives out work, keeps the overview and talks to the owner. It 
 - **At most 6 working threads (owner)**, everything counted. Before each launch `slipway status` must say `Room for another team: yes`. A red staging is repaired at once, also above the limit: run the red suite once on clean `origin/staging` first; when it passes, there is nothing to repair.
 - Order: red staging, bugs by priority, then the rest, unless the owner says otherwise. No search for new work while planned issues are open (owner).
 - Two running batches never share an area (service folder, page, test folder).
-- Work that a batch finds goes into a new issue for a later batch, not into the same thread. Each PR of a batch has at most 15 changed files (owner), at most 3 critical ones. A migration goes alone. An issue that two batches left unfinished is split first.
+- Work that a batch finds goes into a new issue for a later batch, not into the same thread. Each PR of a batch has at most 25 changed files, 15 when it touches stock, login or the database (owner), at most 3 critical ones. A migration goes alone. An issue that two batches left unfinished is split first.
 - New threads only: a finished thread is not used again.
 
 ## Launch
@@ -22,7 +22,7 @@ The Master Thread gives out work, keeps the overview and talks to the owner. It 
 2. **Check each premise yourself** on `origin/staging` (`git grep`, `git show`), never in the working tree: is the problem still there, which code writes and reads it, which other places have the same shape? A claim about behaviour is read in the code or marked as not checked. An issue without a clear goal and `E` lines gets them (`issue-lint.sh --template`), or becomes a question to the owner. Who may see or do what is always the owner's choice.
 3. Compare the files with the open PRs. Where two would change the same lines, one waits and its message says for which PR.
 4. Show the owner the plan (issues, reason, model) and ask, unless they already ordered this work.
-5. `t3_thread_launch`: `title: "Batch B<n>: #<a> #<b> ..."`, `modelSelection: { instanceId: "claudeAgent", model, options: { effort } }`, `runtimeMode: "full-access"`, a `clientRequestId`, no `workspaceStrategy`. Model: the owner's latest word; without one `claude-sonnet-5-6`, high for critical areas and medium for the rest, and `claude-opus-5-6` for severe work (data loss, leak, outage, open security hole, destructive migration).
+5. `t3_thread_launch`: `title: "Batch B<n>: #<a> #<b> ..."`, `modelSelection: { instanceId: "claudeAgent", model, options: { effort } }`, `runtimeMode: "full-access"`, a `clientRequestId`, no `workspaceStrategy`. Model: the owner's latest word; without one `claude-sonnet-5-6`, high for critical areas and medium for the rest, and `claude-opus-5-6` only for severe work (data loss, leak, outage, open security hole, destructive migration). Research, planning, tests and an ordinary migration are not severe (owner).
 
 ```
 Master batch B<n>. Read ~/.claude/commands/orchestrate.md first and work by it.

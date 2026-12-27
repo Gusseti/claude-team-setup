@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Fewer tokens per change, owner 2026-12-27.** Measured on the threads of one project: 46% of the cost was looking at code, issues and diffs, and a builder whose memory was summarised twice or more cost six times as much as one whose memory never was (its job was often bigger too). Measure again after three days and take out what does not help.
+  - The lead builds alone under about 1,000 changed lines; a bigger part goes to a builder that fits its memory, and a fresh one takes over. Building runs at medium effort, critical areas at high. Opus leads only severe work.
+  - A PR may have 25 changed files; 15 stays for stock, login and the database.
+  - `slipway outline <file> [<name>...]` lists the parts of a code file, or shows one of them, so nobody reads a whole big file. A trial.
+  - Settings: a command shows at most 12,000 characters (the rest is in a file), and skills hardly anybody used stand in the list by name only; they still run. The note to group look-ups comes at every third single one, not every sixth.
 - **Slipway shows what a command does next, owner 2026-12-26.** The Jobs page and `slipway status` list the steps of a release gate (build, tests, browser, wide) and of a new `slipway chain`, which runs several command lines in order: done, running and still to come. For show only: a planned step takes no turn and holds nobody back, and without the app, or with an older one, the commands run as before.
 - **A batch has at most two issues, owner 2026-12-24.** Before, 2 to 5. About 95% of the tokens were threads reading their own conversation again, and that grows with the length of a thread.
 - **Git commands that cannot be undone are blocked, owner 2026-12-24.** `hooks/git-undo-guard.js` refuses `reset --hard`, `clean`, `restore` and `checkout` of files, `checkout --force`, every `stash` that changes something, and a push that forces, and says what to do instead. The written rule alone did not hold: about 25 such commands ran in three days.

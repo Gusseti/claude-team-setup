@@ -10,12 +10,12 @@ Read the project's `CLAUDE.md` and `.claude/team/orchestrate.md` (commands of th
 ## How much machinery
 
 - A question or a small edit: do it yourself.
-- One module: build it yourself or with one builder.
-- Several modules: one builder per part, at the same time, with separate file lists. Never one agent per small task.
+- Under about 1,000 changed lines: build it yourself, without a builder (owner). The review stays as it is.
+- Bigger: one builder per part, at the same time, with separate file lists. A part is one builder's work without its memory being summarised: one issue or one layer, at most about 800 changed lines. What is left goes to a fresh builder that starts from the pushed commit, never to the old one (owner). Never one agent per small task.
 
 | Model (owner) | For |
 |---|---|
-| the model the launch message names, else `sonnet` | building and tests |
+| the model the launch message names, else `sonnet` | building and tests: `effort` medium, high in a critical area (owner) |
 | `opus`, high | the review of a risky change; severe work; taking over from a builder that is stuck |
 | `haiku` | look-ups, small exact edits, log reads; never security, permissions, deletion or migrations |
 
@@ -43,7 +43,7 @@ A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent
 
 ## The PR
 
-- One PR per batch, at most 15 changed files (owner; deleted, locale and recorded files do not count). A bigger one is cut between issues; the second part is built while the first lands (owner). A red staging gets its own small PR at once.
+- One PR per batch, at most 25 changed files, 15 when it touches stock, login or the database (owner; deleted, locale and recorded files do not count). A bigger one is cut between issues; the second part is built while the first lands (owner). A red staging gets its own small PR at once.
 - The body: `Refs #<n>` per issue (fully or partly), every `E` line with its test or `manual:` step, `Review path: R (<area>)` or `S (<why none>)`, `Reuse: <searched for> -> <found and used, or none found>` when files were added, a `Test changes` section when a test got weaker or a recorded file changed. The merge guard reads these lines. Keep it up to date instead of adding comments.
 - One release note fragment, as the project says.
 - Never push to a branch after its merge.

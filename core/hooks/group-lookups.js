@@ -36,8 +36,8 @@ function streak(lines, self) {
   return n;
 }
 
-// At the second one, then every sixth.
-const due = (n) => n % 6 === 2;
+// At the second one, then every third.
+const due = (n) => n % 3 === 2;
 
 function tail(file, bytes = 200000) {
   const fd = fs.openSync(file, 'r');
