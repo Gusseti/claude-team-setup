@@ -1,5 +1,5 @@
-//! The window: a bar with the four pages and the test load, the page itself, and what makes it a tray app: closing hides the window,
-//! `--hidden` starts it hidden, and a failed start (a taken port) is explained in the window with a Try again button.
+//! What is in the window: a bar with the four pages and the test load, and the page itself. A failed start (a taken port)
+//! is explained there with a Try again button.
 use crate::tray;
 use crate::{ui, Core, Options, PAGES};
 use egui::{vec2, Align2, Id, Role, Sense, Ui, WidgetInfo};
@@ -12,32 +12,26 @@ pub struct App {
     error: Option<String>,
     pages: Option<ui::TestdeckApp>,
     page: usize,
-    hwnd: isize,
-    /// `--hidden`: the window goes to the tray as soon as eframe has shown it. A failed start keeps it open.
-    hide_first: bool,
 }
 
 impl App {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        opts: Options,
-        hide: bool,
-    ) -> anyhow::Result<Self> {
-        crate::style::apply(&cc.egui_ctx);
-        let hwnd = tray::find_window()?;
-        tray::install(cc.egui_ctx.clone(), hwnd)?;
+    pub fn new(ctx: &egui::Context, opts: Options, hwnd: isize) -> anyhow::Result<Self> {
+        crate::style::apply(ctx);
+        tray::install(ctx.clone(), hwnd)?;
         let mut app = Self {
             opts,
             core: None,
             error: None,
             pages: None,
             page: 0,
-            hwnd,
-            hide_first: false,
         };
         app.start();
-        app.hide_first = hide && app.error.is_none();
         Ok(app)
+    }
+
+    /// Whether the queue did not start; the window says why.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
     }
 
     /// Starts the queue; a failure becomes the message of the window, not an exit.
@@ -114,27 +108,9 @@ impl App {
             }
         }
     }
-}
 
-impl eframe::App for App {
-    /// Runs also while the window is hidden: closing the window hides it, it never ends the program.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            tray::show(self.hwnd, false);
-        }
-        // eframe shows the window after its first painted frame, so `--hidden` hides it on the first update after that.
-        if self.hide_first {
-            if tray::is_visible(self.hwnd) {
-                tray::show(self.hwnd, false);
-                self.hide_first = false;
-            } else {
-                ctx.request_repaint();
-            }
-        }
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    /// One frame: the bar and the page under it.
+    pub fn ui(&mut self, ui: &mut Ui) {
         if let Some(core) = &self.core {
             let look = core.shared.lock().config.look;
             crate::style::set_look(ui.ctx(), look);

@@ -1,7 +1,7 @@
 // Release builds use the windows subsystem (no console window); `--headless` attaches to the parent console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use anyhow::{anyhow, bail};
-use testdeck::{icon, tray, Options};
+use testdeck::{tray, Options};
 
 const USAGE: &str = "usage: testdeck [--hidden] [--headless] [--port N]\n  \
     --hidden    start in the tray, without the window\n  \
@@ -57,27 +57,5 @@ fn run(args: &[String], headless: bool) -> anyhow::Result<()> {
             std::thread::park();
         }
     }
-    gui(opts, hidden)
-}
-
-fn gui(opts: Options, hidden: bool) -> anyhow::Result<()> {
-    let icon = egui::IconData {
-        rgba: icon::rgba(64),
-        width: 64,
-        height: 64,
-    };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(tray::TITLE)
-            .with_icon(icon)
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([400.0, 480.0]),
-        ..Default::default()
-    };
-    eframe::run_native(
-        tray::TITLE,
-        options,
-        Box::new(move |cc| Ok(Box::new(testdeck::app::App::new(cc, opts, hidden)?))),
-    )
-    .map_err(|e| anyhow!("{e}"))
+    testdeck::window::run(opts, hidden)
 }

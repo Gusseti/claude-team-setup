@@ -5,7 +5,7 @@ How the Slipway pages look and behave. Product context is in `../PRODUCT.md`. Th
 
 ## Platform
 
-egui 0.37 in an eframe window: panels, labels, buttons, flat rectangles and text. The font is Onest
+egui 0.37 in a winit window, drawn by the processor (`src/raster.rs`): panels, labels, buttons, flat rectangles and text. The font is Onest
 (`assets/Onest.ttf`, a variable font; `assets/README.md`), with Segoe UI and egui's own fonts as the fallback; commands
 are in Consolas. No spinner and no animation.
 

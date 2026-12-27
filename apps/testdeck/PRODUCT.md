@@ -4,7 +4,7 @@
 
 ## Platform
 
-A native Windows program (egui 0.37 in an eframe window, with a tray icon). Every screen is built from egui panels, labels, buttons, flat rectangles, lines and text.
+A native Windows program (egui 0.37 in a winit window, drawn without the graphics card, with a tray icon). Every screen is built from egui panels, labels, buttons, flat rectangles, lines and text.
 
 ## Users
 

@@ -2,8 +2,8 @@
 //! calls that hide the window instead of closing it.
 //!
 //! Tray and menu events are handled in the `tray-icon` event handlers, which run on the main thread inside the message
-//! loop that eframe pumps. They act on the shared state and on the window through Win32 directly, so they work while
-//! the window is hidden and eframe runs no frames.
+//! loop that `window` runs. They act on the shared state and on the window through Win32 directly, so they work while
+//! the window is hidden and no frames are drawn.
 use crate::state::Shared;
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, MB_ICONINFORMATION, MB_OK, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
-/// Window title and app name; `find_window` looks the eframe window up by it.
+/// Window title and app name; `find_window` looks the window up by it.
 pub const TITLE: &str = "Slipway";
 
 struct Tray {
@@ -45,7 +45,7 @@ fn shared() -> Option<Shared> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Builds the tray on the eframe main thread (which pumps its messages).
+/// Builds the tray on the main thread (which pumps its messages).
 pub fn install(ctx: egui::Context, hwnd: isize) -> anyhow::Result<()> {
     let open = MenuItem::new("Open", true, None);
     let user = CheckMenuItem::new("User mode", true, false, None);
@@ -220,7 +220,7 @@ pub fn is_visible(hwnd: isize) -> bool {
     unsafe { IsWindowVisible(HWND(hwnd as *mut core::ffi::c_void)) }.as_bool()
 }
 
-/// The eframe window: the top-level window titled `TITLE` that belongs to this process.
+/// Our window: the top-level window titled `TITLE` that belongs to this process.
 pub fn find_window() -> anyhow::Result<isize> {
     find_titled(&HSTRING::from(TITLE))
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Slipway draws its window without the graphics card, owner 2026-12-27.** It takes about 47 MB instead of 450 MB. The OpenGL driver kept memory of every frame, 13.7 GB in 34 hours, and DirectX took 200 to 450 MB in every variant we tried. In place of eframe there are two small files, `window.rs` (the window) and `raster.rs` (the pixels). While the window is in the tray nothing is drawn. The Copy button in Settings now reaches the Windows clipboard; before, the text never left Slipway.
 - **Fewer tokens per change, owner 2026-12-27.** Measured on the threads of one project: 46% of the cost was looking at code, issues and diffs, and a builder whose memory was summarised twice or more cost six times as much as one whose memory never was (its job was often bigger too). Measure again after three days and take out what does not help.
   - The lead builds alone under about 1,000 changed lines; a bigger part goes to a builder that fits its memory, and a fresh one takes over. Building runs at medium effort, critical areas at high. Opus leads only severe work.
   - A PR may have 25 changed files; 15 stays for stock, login and the database.

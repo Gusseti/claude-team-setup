@@ -26,6 +26,7 @@ pub mod others;
 pub mod portcheck;
 pub mod priority;
 pub mod progress;
+pub mod raster;
 pub mod removal;
 pub mod scheduler;
 pub mod scripts;
@@ -37,6 +38,7 @@ pub mod summary;
 pub mod sysmon;
 pub mod tray;
 pub mod ui;
+pub mod window;
 pub mod winproc;
 pub mod worktrees;
 
