@@ -83,9 +83,47 @@ async function cargoCases() {
   check(await why('rust'), 1, [/got: \[E0308\] mismatched types/, /at crates\/b\/src\/lib\.rs:1 /], 'why on a compile error');
   write('rust/crates/b/src/lib.rs', 'pub fn four() -> u32 { a::two() + a::two() }\n');
 
+  // Two packages with a test file of one name: each failure keeps its own file.
+  write('rust/crates/a/tests/it.rs', '#[test]\nfn same() { assert_eq!(1, 2); }\n');
+  write('rust/crates/c/tests/it.rs', '#[test]\nfn same() { assert_eq!(1, 2); }\n');
+  check(await test('rust', {}, '-q'), 101, [/FAIL crates\/a\/tests\/it\.rs > same/, /FAIL crates\/c\/tests\/it\.rs > same/, /Tests: +2 failed/], 'one name, two packages');
+  write('rust/crates/a/tests/it.rs', '#[test]\n#[should_panic]\nfn must_panic() {}\n#[test]\nfn fine() { println!("hello"); }\n');
+  fs.rmSync(fwd('rust/crates/c/tests'), { recursive: true });
+  const shows = await test('rust', {}, 'crates/a/tests/it.rs', '--', '--show-output');
+  check(shows, 101, [/FAIL crates\/a\/tests\/it\.rs > must_panic: note: test did not panic as expected/, /Tests: +1 failed, 1 passed/], 'should_panic and --show-output');
+  assert.doesNotMatch(shows.out, /FAIL .* > fine/);
+  fs.rmSync(fwd('rust/crates/a/tests'), { recursive: true });
+
+  // A file another package compiles in, prose too: that package runs.
+  write('rust/crates/b/tests/sum.rs', '#[test]\nfn adds() { assert_eq!(b::four(), 4); }\n');
+  write('rust/docs/notes.md', 'two\n');
+  add('crates/c/src/lib.rs', 'pub const NOTES: &str = include_str!("../../../docs/notes.md");\n');
+  base();
+  write('rust/docs/notes.md', 'three\n');
+  check(await test('rust', {}), 0, /cargo test --no-fail-fast -p c$/m, 'a compiled-in file outside its package');
+  base();
+  // Who only tests with a changed package runs, and does not pass it on; a threads number is the workers given.
+  write('rust/crates/d/Cargo.toml', manifest('d', '[dev-dependencies]\nc = { path = "../c" }\n'));
+  write('rust/crates/d/src/lib.rs', '');
+  write('rust/crates/e/Cargo.toml', manifest('e', '[dependencies]\nd = { path = "../d" }\n'));
+  write('rust/crates/e/src/lib.rs', '');
+  base();
+  add('crates/c/src/lib.rs', '// more\n');
+  const dev = await test('rust', { TD_WORKERS: '3' }, '--full');
+  check(dev, 0, [/cargo test --no-fail-fast -p c -p d$/m, /3 worker\(s\)/], 'a dev-dependency');
+  base();
+
+  // A raw cargo command through heavy.sh: the grant holds it, and it waits for the run that uses the folder.
+  write('rust/raw.sh', `exec bash "${gate}/heavy.sh" bash -c 'cargo check -q && echo jobs=$CARGO_BUILD_JOBS threads=$RUST_TEST_THREADS'\n`);
+  const first = test('rust', {}, '-p', 'c');
+  await new Promise((done) => setTimeout(done, 3000));
+  const raw = await sh('../rust/raw.sh', 'rust', { TD_WORKERS: '3', CARGO_BUILD_JOBS: '64' }, []);
+  check(raw, 0, [/queue: waiting for the cargo run that uses this target folder/, /jobs=3 threads=3/], 'a raw command');
+  check(await first, 0, /slipway: pass/, 'the run beside it');
+
   // Two runs on one target folder: one at a time, and the test threads are the workers given.
   const two = await Promise.all([1, 2].map(() => test('rust', {}, '--full', '-p', 'c', '--', '--nocapture')));
-  for (const r of two) check(r, 0, [/threads=\d+/, /slipway: pass/], 'both ran');
+  for (const r of two) check(r, 0, [/threads=[1-9]\d*/, /slipway: pass/], 'both ran');
   assert.match(two.map((r) => r.out).join(), /queue: waiting for the cargo run that uses this target folder/);
 }
 
@@ -130,8 +168,13 @@ async function cargoCases() {
   check(await why('own', fwd('mixed.txt')), 1, [/holds more than those runs/, /error TS2322: planted type error/], 'an error behind a green run');
   write('clean.txt', fine.out);
   check(await why('own', fwd('clean.txt')), 0, /nothing here is red/, 'a saved green run');
-  write('open.txt', `${fine.out}slipway: command, 4 worker(s)\n`);
-  check(await why('own', fwd('open.txt')), 1, /a run with no end line/, 'a second run that has not ended');
+  // Also when the second one only waits or was cancelled, and when `tail` cut the start of the first.
+  const starts = 'slipway: run jt-1-2 starts\nqueue: waiting for a free test slot (JT_SLOTS=1)\n';
+  for (const [name, text] of [['waits', fine.out + starts], ['cancelled', `${fine.out}${starts}slipway: request cancelled in the Slipway queue\n`],
+    ['cut', fine.out.trimEnd().split('\n').slice(-2).join('\n') + `\n${starts}`]]) {
+    write(`${name}.txt`, text);
+    check(await why('own', fwd(`${name}.txt`)), 1, /a run with no end line/, `a second run that ${name}`);
+  }
 
   // A saved --full run: an indented first line, colour codes and no last newline are all its own.
   repo('full', { '.claude/team-setup.env': 'TEAM_TEST_CMD="bash run.sh"\n', 'run.sh': "printf ' RUN  v1\\n\\033[32mok 1\\033[0m\\n2\\n3\\n4\\n5\\n6\\n6 passed'\n" });

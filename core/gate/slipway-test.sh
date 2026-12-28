@@ -9,7 +9,7 @@
 # Output and exit code are those of jt.sh; of two runs, the first that is not 0. 2: wrong use, nothing ran.
 #
 # A project without a jest config goes to runner.mjs: the command it names as TEAM_TEST_CMD in .claude/team-setup.env (its
-# exit code says passed or not; `slipway why` shows the end of its log).
+# exit code says passed or not; `slipway why` shows the end of its log), else `cargo test` where there is a Cargo.toml.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 stop() { echo "slipway: $*" >&2; exit 2; }

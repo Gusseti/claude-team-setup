@@ -4,6 +4,7 @@
 //   a test target tests/<x>.rs    only that target; another file under tests/, benches/ or examples/: that package only
 //   Cargo.lock, the workspace's Cargo.toml, rust-toolchain, .cargo/config, a file in no package: the whole workspace
 //   *.md, docs/, a dot folder outside the packages, and files outside every workspace: nothing
+//   any file but a .rs that a .rs file names: also the packages that name it, for include_str! and fixtures of others
 // Names: a file or folder runs its package (a test target only itself), -t <name> filters, --all runs everything, -p and
 // cargo's other choices of targets are handed over as they are, and what stands behind -- goes to the test programs.
 // Workers: CARGO_BUILD_JOBS and RUST_TEST_THREADS. Run slipway test on one target folder one at a time (cargo-turn.sh).
@@ -45,7 +46,7 @@ function workspaces(ctx) {
     if (r.status) {
       // A manifest inside a workspace that is no member of it (a fixture, a vendored copy) is not a project of its own.
       if (found.some((w) => under(w.root, dir))) continue;
-      ctx.stop(`cargo cannot read ${file}: ${r.stderr.trim().split('\n').slice(0, 3).join(' | ')}`);
+      ctx.stop(`cargo cannot read ${file} (TEAM_TEST_CMD can name another command): ${r.stderr.trim().split('\n').slice(0, 3).join(' | ')}`);
     }
     const meta = JSON.parse(r.stdout);
     const root = fromTop(ctx.top, meta.workspace_root);
@@ -54,7 +55,8 @@ function workspaces(ctx) {
       name: p.name,
       dir: fromTop(ctx.top, path.dirname(p.manifest_path)),
       targets: p.targets.map((t) => ({ name: t.name, kind: t.kind, src: fromTop(ctx.top, t.src_path) })),
-      deps: p.dependencies.filter((d) => d.path).map((d) => ({ dir: fromTop(ctx.top, d.path), dev: d.kind === 'dev' })),
+      // Without a path: by name, as `[patch]` puts a package of the worktree in its place.
+      deps: p.dependencies.map((d) => ({ name: d.name, dir: d.path ? fromTop(ctx.top, d.path) : null, dev: d.kind === 'dev' })),
     }));
     for (const p of packages) members.add(p.dir);
     found.push({ root, target: slash(meta.target_directory), packages });
@@ -72,8 +74,18 @@ function changedFiles(ctx) {
   return { branch, files: [...new Set([...lines0(ctx.top, 'diff', '--name-only', '--no-renames', '-z', base), ...lines0(ctx.top, 'ls-files', '-o', '--exclude-standard', '-z')])] };
 }
 
+/** The packages whose Rust sources name this file: compiled in (include_str!) or read by a test. */
+function namedBy(top, spaces, file) {
+  const r = spawnSync('git', ['-C', top, 'grep', '-lzF', '--untracked', '-e', path.posix.basename(file), '--', '*.rs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  return (r.stdout ?? '').split('\0').filter(Boolean).flatMap((source) => {
+    const w = deepest(spaces, source, (x) => x.root);
+    const pkg = w && deepest(w.packages, source, (p) => p.dir);
+    return pkg ? [{ w, pkg }] : [];
+  });
+}
+
 /** What the changed files touch: per workspace, why all of it runs, or its packages and test targets. */
-function touched(spaces, files) {
+function touched(top, spaces, files) {
   const picks = new Map(spaces.map((w) => [w, { why: '', packages: new Set(), tests: new Map() }]));
   const changed = [];
   const all = (w, why) => { picks.get(w).why ||= why; };
@@ -84,6 +96,8 @@ function touched(spaces, files) {
       for (const w of spaces) if (under(dir, w.root) || under(w.root, dir)) all(w, `${file} changed`);
       continue;
     }
+    // Before the rules below: a file of one package, prose or a file outside every workspace can be compiled into another.
+    if (!/\.rs$|(^|\/)Cargo\.toml$/.test(file)) changed.push(...namedBy(top, spaces, file));
     const w = deepest(spaces, file, (x) => x.root);
     if (!w) continue;
     if (file === (w.root === '.' ? 'Cargo.toml' : `${w.root}/Cargo.toml`)) { all(w, `${file} changed`); continue; }
@@ -111,7 +125,7 @@ function touched(spaces, files) {
     seen.add(pkg.dir);
     for (const other of spaces) {
       for (const p of other.packages) {
-        const uses = p.deps.filter((d) => d.dir === pkg.dir);
+        const uses = p.deps.filter((d) => (d.dir ? d.dir === pkg.dir : d.name === pkg.name));
         if (!uses.length) continue;
         if (uses.some((d) => !d.dev)) changed.push({ w: other, pkg: p });
         else picks.get(other).packages.add(p.name);
@@ -151,6 +165,7 @@ function words(ctx) {
     if (a === '--all') got.all = true;
     else if (a === '-t' || a === '--testNamePattern') got.filters.push(ctx.args[++i] ?? ctx.stop(`${a} needs a name`));
     else if (a.startsWith('--testNamePattern=')) got.filters.push(a.slice(a.indexOf('=') + 1));
+    else if (a === '-q' || a === '--quiet') continue;
     else if (a.startsWith('-')) {
       got.chosen ||= CHOOSES.test(a);
       got.options.push(a);
@@ -172,7 +187,7 @@ function plan(ctx) {
     argv: ['cargo', 'test', '--no-fail-fast', ...which, ...options, ...(after.length ? ['--', ...after] : [])],
     top: ctx.top,
     target: w.target,
-    targets: w.packages.flatMap((p) => p.targets),
+    targets: w.packages.flatMap((p) => p.targets.map((t) => ({ ...t, pkg: p.name }))),
   });
   const where = (w) => (w.root === '.' ? '' : ` in ${w.root}`);
   if (chosen) {
@@ -191,7 +206,7 @@ function plan(ctx) {
         notes.push(`this runs every test, because ${changed.why}`);
         picks = new Map(spaces.map((w) => [w, { why: 'all', packages: new Set(), tests: new Map() }]));
       } else {
-        picks = touched(spaces, changed.files);
+        picks = touched(ctx.top, spaces, changed.files);
         for (const [w, p] of picks) if (p.why) notes.push(`every test${where(w)}, because ${p.why}`);
       }
     }
@@ -222,16 +237,19 @@ function read(step, text) {
     const rel = fromTop(top, path.resolve(step.cwd, file));
     return { file: rel.startsWith('..') || path.isAbsolute(rel) ? slash(file) : rel, line: Number(line) };
   };
-  const add = (f) => { if (!failures.some((x) => x.suite === f.suite && x.name === f.name && x.message === f.message && x.at?.line === f.at?.line)) failures.push(f); };
+  const add = (f) => { if (!failures.some((x) => x.suite === f.suite && x.name === f.name && x.message === f.message && x.at?.file === f.at?.file && x.at?.line === f.at?.line)) failures.push(f); };
 
   let part = null; // the test program whose output this is
   const close = () => {
     if (!part) return;
-    for (const name of part.red) if (!part.told.has(name)) add({ suite: part.suite, name, message: 'failed, and said nothing' });
-    if (part.crashed && !part.counted) add({ suite: part.suite, name: '', message: `the test program ended without a result: ${part.crashed}` });
+    for (const name of part.red) if (!part.found.some((f) => f.name === name)) part.found.push({ name, message: 'failed; what it printed is in the log' });
+    if (part.crashed && !part.counted) part.found.push({ name: '', message: `the test program ended without a result: ${part.crashed}` });
+    // Cargo names a program from its package's folder: of several with that name, its rerun line says whose this is.
+    const suite = part.targets.length === 1 ? part.targets[0].src : part.targets.find((t) => t.pkg === part.pkg)?.src ?? part.suite;
+    for (const f of part.found) add({ suite, ...f });
     part = null;
   };
-  const open = (suite) => { close(); part = { suite, red: new Set(), told: new Set(), counted: false, crashed: '' }; };
+  const open = (suite, targets = []) => { close(); part = { suite, targets, pkg: '', found: [], section: '', red: new Set(), counted: false, crashed: '' }; };
 
   for (let i = 0; i < all.length; i++) {
     const line = all[i];
@@ -239,8 +257,7 @@ function read(step, text) {
     if ((m = /^\s+Running (?:unittests )?(.+) \((.+)\)\s*$/.exec(line))) {
       const file = slash(m[1]);
       const program = path.basename(slash(m[2])).replace(/(-[0-9a-f]{16})?(\.exe)?$/, '').replace(/-/g, '_');
-      const target = step.targets.find((t) => t.name.replace(/-/g, '_') === program && (t.src === file || t.src.endsWith(`/${file}`)));
-      open(target ? target.src : file);
+      open(file, step.targets.filter((t) => t.name.replace(/-/g, '_') === program && (t.src === file || t.src.endsWith(`/${file}`))));
     } else if ((m = /^\s+Doc-tests (\S+)/.exec(line))) {
       open(`doc tests of ${m[1]}`);
     } else if (!part) {
@@ -253,23 +270,28 @@ function read(step, text) {
       total.passed += Number(m[1]);
       total.failed += Number(m[2]);
       total.skipped += Number(m[3]);
-    } else if ((m = /^test (.+?)(?: - should panic)? \.\.\. FAILED$/.exec(line))) {
+    } else if ((m = /to rerun pass `(?:-p|--package) ([^ @`]+)/.exec(line))) {
+      part.pkg = m[1];
+    } else if (/^(successes|failures):$/.test(line)) {
+      // With --show-output a passed test has a block as a failed one does.
+      part.section = line;
+    } else if ((m = /^test (.+?)(?: - should panic| - compile fail| - compile)? \.\.\. FAILED$/.exec(line))) {
       part.red.add(m[1]);
     } else if ((m = /process didn't exit successfully: .*\((.+)\)\s*$/.exec(line))) {
       part.crashed = m[1];
-    } else if ((m = /^---- (.+) stdout ----$/.exec(line))) {
+    } else if (part.section !== 'successes:' && (m = /^---- (.+) stdout ----$/.exec(line))) {
       const name = m[1];
       const block = [];
       while (i + 1 < all.length && !/^---- .+ stdout ----$|^failures:$|^test result: /.test(all[i + 1])) block.push(all[++i]);
       const panic = block.findIndex((l) => PANIC.test(l));
       let said = panic < 0 ? block : block.slice(panic + 1);
-      const note = said.findIndex((l) => /^note: |^stack backtrace:/.test(l));
+      // Other notes say why a test is red (a #[should_panic] that did not).
+      const note = said.findIndex((l) => /^note: (run with|Some details)|^stack backtrace:/.test(l));
       if (note >= 0) said = said.slice(0, note);
       said = said.filter((l) => l.trim());
-      const found = panic < 0 ? null : PANIC.exec(block[panic]);
+      const found = panic < 0 ? block.map((l) => /did not panic as expected at (.+?):(\d+):\d+/.exec(l)).find(Boolean) : PANIC.exec(block[panic]);
       const doc = /^(.+?) - .*\(line (\d+)\)$/.exec(name);
-      add({ suite: part.suite, name, message: (panic < 0 ? said.slice(-6) : said.slice(0, 8)).join('\n') || 'failed, and said nothing', ...(doc ? { at: at(doc[1], doc[2]) } : found ? { at: at(found[1], found[2]) } : {}) });
-      part.told.add(name);
+      part.found.push({ name: name.replace(/ - compile( fail)?$/, ''), message: (panic < 0 ? said.slice(-6) : said.slice(0, 8)).join('\n') || 'failed, and said nothing', ...(doc ? { at: at(doc[1], doc[2]) } : found ? { at: at(found[1], found[2]) } : {}) });
     }
   }
   close();

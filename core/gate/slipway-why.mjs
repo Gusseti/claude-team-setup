@@ -267,8 +267,11 @@ const otherRun = (dir) => readJson(path.join(dir, 'run.json'));
 // Lines of a saved output that say nothing about it.
 const NOISE = /^(queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/;
 
-/** A run of runner.mjs says when it starts and when it ends: more starts than ends means one has no end here. */
-const unended = (lines) => lines.filter((l) => /^slipway: \S+, \d+ worker\(s\)$/.test(l)).length > lines.filter((l) => /^slipway: (pass|exit \d+), full log /.test(l)).length;
+/** A run of runner.mjs names its run folder when it starts and when it ends: true when one has started and not ended. */
+function unended(lines) {
+  const ended = new Set(lines.map((l) => /^slipway: (?:pass|exit \d+), full log .*\/(jt-\d+-\d+)\/run\.log/.exec(l)?.[1]));
+  return lines.some((l) => { const id = /^slipway: run (jt-\d+-\d+) starts$/.exec(l)?.[1]; return id && !ended.has(id); });
+}
 
 /** What the named runs printed themselves, as a saved output is read: without colour codes. */
 function saidBy(dirs) {
