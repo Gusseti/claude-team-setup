@@ -93,8 +93,57 @@ async function vitestRoots() {
   check(await test('vt-listed', {}, '--all', '--full'), 0, [/^VT run --reporter/m, /Tests: +1 passed, 1 total/], 'a listed project');
 }
 
+/** What the configs say is read with care: a case that cannot be read runs twice or is red, never skipped. */
+async function vitestUnsure() {
+  const test2 = "// line 1\n// line 2\n";
+  const none = 'export default {}\n';
+  const runs = (r) => r.out.match(/^VT .*$/gm) ?? [];
+  // Only what `projects: [...]` itself lists counts: not another include, exclude or comment.
+  repo('vt-mention', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST,
+    'vitest.config.ts': `export default { test: {
+  projects: [{ test: { include: ['src/**'] } }, /* 'gone' */
+    // 'gone'
+  ], // was: ['gone']
+  coverage: { include: ['packages/**'] }, exclude: ['server'] } }
+/* projects: ['gone'] */
+`,
+    'src/a.test.ts': test2, 'packages/a/vitest.config.ts': none, 'packages/a/a.test.ts': test2,
+    'server/vitest.config.ts': none, 'server/s.test.ts': test2, 'gone/vitest.config.ts': none, 'gone/g.test.ts': test2, ...VITEST,
+  });
+  for (const d of ['packages/a', 'server', 'gone']) write(`vt-mention/${d}/src/red.txt`, 'x\n');
+  check(await test('vt-mention', {}, '--all'), 1, [/FAIL packages\/a\/a\.test\.ts/, /FAIL server\/s\.test\.ts/, /FAIL gone\/g\.test\.ts/], 'folders only mentioned');
+  // --exclude reaches into every project, and counts from `dir` or `root`: none where the config has one of them.
+  for (const config of ["projects: ['packages/*']", "dir: 'src'", "root: 'src'"]) {
+    const name = `vt-noex-${config.slice(0, config.indexOf(':'))}`;
+    repo(name, {
+      '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': `export default { test: { ${config} } }\n`,
+      'src/a.test.ts': test2, 'tools/vitest.config.ts': none, 'tools/t.test.ts': test2, ...VITEST,
+    });
+    const r = await test(name, {}, '--all', '--full');
+    check(r, 0, /slipway: pass/, config);
+    assert.strictEqual(runs(r).length, 2, `${config}: ${r.out}`);
+    assert.doesNotMatch(r.out, /--exclude/, config);
+  }
+  // A vite config without a `test` part, below another project, is part of that one.
+  repo('vt-plain', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': none, 'src/a.test.ts': test2,
+    'web/vite.config.ts': none, 'web/g.test.ts': test2, ...VITEST,
+  });
+  const plain = await test('vt-plain', {}, '--all', '--full');
+  check(plain, 0, /Tests: +2 passed, 2 total/, 'a plain vite config below');
+  assert.deepStrictEqual(runs(plain).map((l) => l.split(' --reporter')[0]), ['VT run'], plain.out);
+  // ... and when that one does not run its tests, the run is red (the stand-in runs nothing under e2e/).
+  repo('vt-left', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': none, 'src/a.test.ts': test2,
+    'e2e/vite.config.ts': none, 'e2e/x.test.ts': test2, ...VITEST,
+  });
+  check(await test('vt-left', {}, '--all'), 1, /SUITE FAIL e2e: vitest ran no test of it from the folder above/, 'a plain folder the one above leaves out');
+}
+
 async function vitestCases() {
   await vitestRoots();
+  await vitestUnsure();
   repo('vt', {
     '.gitignore': 'node_modules\n',
     'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n',
@@ -147,6 +196,9 @@ async function vitestCases() {
   // Named, and no test of it ran: red, and it says which.
   check(await test('vt', {}, 'src/a.test.ts', 'e2e/x.test.ts'), 1, /SUITE FAIL e2e\/x\.test\.ts: named, but vitest ran no test of it/, 'a test file outside the include');
   check(await test('vt', {}, 'src/a.ts', 'src/lonely.ts'), 1, /SUITE FAIL src\/lonely\.ts: no test imports this file/, 'a source file without tests');
+  // A folder named beside a file does not swallow it.
+  check(await test('vt', {}, '.', 'e2e/x.test.ts'), 1, /SUITE FAIL e2e\/x\.test\.ts: named, but vitest ran no test of it/, 'a folder and a file outside its include');
+  check(await test('vt', {}, '.', 'src/lonely.ts'), 1, /SUITE FAIL src\/lonely\.ts: no test imports this file/, 'a folder and a source without tests');
   // vitest 4 does not see every changed file: every test runs, and the saved output still reads green.
   write('vt/node_modules/vitest/package.json', '{ "version": "4.1.2" }\n');
   add('src/a.ts');
@@ -165,6 +217,7 @@ async function vitestCases() {
   // The smallest number asked for anywhere counts, and a serial script or config never takes the limit away.
   for (const [config, command, want, more] of [['', '', '3'], ['maxWorkers: 8', '', '3'], ['maxWorkers: Number(process.env.JT_WORKERS) || 4', '', '3'], ['maxWorkers: 1', '', '1'],
     ['fileParallelism: false', '', '1'], ['', '--no-file-parallelism', '1'], ['', '--maxWorkers=2', '2'], ['', '--maxWorkers 12', '3'], ['maxWorkers: 8 }, x: { maxWorkers: 2', '', '2'],
+    ['poolOptions: { forks: { maxForks: 1, minForks: 1 } }', '', '1'], ['poolOptions: { threads: { maxThreads: 2 } }', '', '2'],
     ['', '', '2', { VITEST_MAX_WORKERS: '2', VITEST_MAX_FORKS: '2', VITEST_MAX_THREADS: '2' }], ['', '', '3', { VITEST_MAX_WORKERS: '16' }]]) {
     assert.strictEqual(await held(config, command, more), want, `heavy.sh: ${config} ${command} ${JSON.stringify(more ?? {})}`);
   }

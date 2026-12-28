@@ -5,8 +5,10 @@
 // Names: a test file or folder runs as it is, another file runs the tests that import it (vitest related), -t <name>
 // filters, --all runs everything, and vitest's options are handed over. A named file or folder of which no test ran
 // makes the run red.
-// Several projects: every folder with its own vite config or package.json that names vitest runs by itself, and the one
-// above leaves it out, unless that one lists it in its `projects`.
+// Several projects: every folder with its own vitest config, vite config with a `test` part or package.json that names
+// vitest runs by itself, unless the one above lists it in its `projects`. The one above leaves it out where its config
+// is plain (no projects, dir, root or taken-in file); else the folder runs twice. A folder with only a plain vite config
+// is part of the one above, and a run of every test is red when none of its tests ran there.
 // Workers: vitest-cap.mjs holds maxWorkers to what the run was given; a smaller number, and one file at a time, stay.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,31 +32,50 @@ const under = (dir, file) => dir === '.' || file === dir || file.startsWith(`${d
 const depth = (dir) => (dir === '.' ? 0 : dir.split('/').length);
 const found = (top, patterns) => git(top, 'ls-files', '-co', '--exclude-standard', '-z', '--', ...patterns.flatMap((f) => [f, `*/${f}`])).split('\0')
   .filter((f) => f && !/(^|\/)node_modules\//.test(f) && fs.existsSync(`${top}/${f}`));
-const textOf = (top, files) => files.map((f) => fs.readFileSync(`${top}/${f}`, 'utf8')).join('\n').replace(/^\s*\/\/.*$/gm, '');
+// Comments are no part of a config. The `//` and `/*` of a glob follow no space, comma or bracket.
+const textOf = (top, files) => files.map((f) => fs.readFileSync(`${top}/${f}`, 'utf8')).join('\n')
+  .replace(/(?<=^|[\s,[{(])(\/\/.*$|\/\*[\s\S]*?\*\/)/gm, '');
+const starts = (file, name) => path.posix.basename(file).startsWith(name);
+// --exclude reaches into every project of a config and counts from its dir or root, and a file it takes in may set any
+// of them: such a config gets none.
+const WIDE = /\b(projects|dir|root|mergeConfig)\b|(\bfrom|\bimport\s*\(?|\brequire\s*\()\s*['"]\.{1,2}\//;
 
-/** Whether the config in `parent` names `dir` as one of its projects. Unsure means no: the folder then also runs by itself. */
+/**
+ * Whether the config in `parent` lists `dir` in its `test.projects`. Only the texts that stand directly in that array
+ * count. Unsure means no: the folder then runs by itself as well.
+ */
 function listed(top, configs, parent, dir) {
   const own = configs.filter((f) => path.posix.dirname(f) === parent);
-  const text = textOf(top, own);
-  if (!/\bprojects\s*:/.test(text) && !own.some((f) => path.posix.basename(f).startsWith('vitest.workspace.'))) return false;
-  const rel = path.posix.relative(parent, dir);
+  if (own.some((f) => starts(f, 'vitest.workspace.'))) return false;
+  // As vitest picks it: a vitest config wins over a vite config.
+  const vitest = own.filter((f) => starts(f, 'vitest.'));
+  const text = textOf(top, vitest.length ? vitest : own);
+  const at = /\btest\s*:[\s\S]*?\bprojects\s*:\s*\[/.exec(text);
+  if (!at || /\b(dir|root)\s*:/.test(text)) return false;
+  // The folder, or a config file of it.
+  const names = [dir, ...configs.filter((f) => path.posix.dirname(f) === dir)].map((f) => path.posix.relative(parent, f));
+  let open = 1;
   let named = false;
-  for (const [, , quoted] of text.matchAll(/(?<!\b(?:name|environment)\s*:\s*)(['"`])((?:(?!\1)[^\n])+)\1/g)) {
-    const not = quoted.startsWith('!');
-    const glob = quoted.slice(not ? 1 : 0).replace(/^\.\//, '').replace(/\/vite[^/]*\.config[^/]*$/, '').replace(/\/+$/, '');
-    const match = glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*/g, (m) => (m === '**' ? '.*' : '[^/]*'));
-    if (!new RegExp(`^${match}$`).test(rel)) continue;
-    if (not) return false;
-    named = true;
+  for (const [token, quote] of text.slice(at.index + at[0].length).matchAll(/(['"`])(?:(?!\1)[^\n])*\1|[[\]{}()]/g)) {
+    if (!quote) open += '[{('.includes(token) ? 1 : -1;
+    else if (open === 1) {
+      const not = token[1] === '!';
+      const glob = token.slice(not ? 2 : 1, -1).replace(/^\.\//, '').replace(/\/+$/, '');
+      const match = new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*/g, (m) => (m === '**' ? '.*' : '[^/]*'))}$`);
+      if (!names.some((n) => match.test(n))) continue;
+      if (not) return false;
+      named = true;
+    }
+    if (!open) break;
   }
   return named;
 }
 
 /**
- * The folders vitest runs in: {dir, nested, tests}. A candidate has a vite config under a package.json that names vitest,
- * or is such a package's own folder. One under another runs by itself when it has tests of its own (or says what to
- * include) and the one above does not list it; `nested` is what a folder leaves to those below, `tests` whether it has
- * a test file of its own.
+ * The folders vitest runs in: {dir, nested, covers, tests}. A candidate has a vite config under a package.json that names
+ * vitest, or is such a package's own folder. One under another runs by itself when it is a project of its own, has tests
+ * (or says what to include) and no running one above lists it. `nested` is what a folder leaves out, `covers` the folders
+ * with a plain vite config whose tests it is to run, `tests` whether it has a test file of its own.
  */
 function rootsOf(top) {
   const files = found(top, SEEN);
@@ -67,15 +88,24 @@ function rootsOf(top) {
   const configured = configs.map((f) => path.posix.dirname(f)).filter((dir) => named.some((n) => under(n, dir)));
   const all = [...new Set([...configured, ...named])].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
   const tests = found(top, ['*.test.*', '*.spec.*', '*.test-d.*', '*.spec-d.*']).filter((f) => TEST.test(f));
-  const kept = all.filter((dir) => {
-    const above = all.filter((a) => a !== dir && under(a, dir));
-    if (!above.length) return true;
-    const says = /\binclude\s*:/.test(textOf(top, configs.filter((f) => path.posix.dirname(f) === dir)));
-    return (says || tests.some((t) => under(dir, t))) && !above.some((a) => listed(top, configs, a, dir));
-  });
+  const kept = [];
+  const plain = [];
+  for (const dir of all) {
+    const own = configs.filter((f) => path.posix.dirname(f) === dir);
+    const text = textOf(top, own);
+    const has = tests.some((t) => under(dir, t));
+    if (!all.some((a) => a !== dir && under(a, dir))) kept.push(dir);
+    else if (!named.includes(dir) && !own.some((f) => starts(f, 'vitest.')) && !/\btest\s*:/.test(text)) {
+      if (has) plain.push(dir);
+    } else if ((has || /\binclude\s*:/.test(text)) && !kept.some((a) => under(a, dir) && listed(top, configs, a, dir))) kept.push(dir);
+  }
   const roots = kept.map((dir) => {
     const nested = kept.filter((d) => d !== dir && under(dir, d));
-    return { dir, nested, tests: tests.some((t) => under(dir, t) && !nested.some((n) => under(n, t))) };
+    const mine = (f) => under(dir, f) && !nested.some((n) => under(n, f));
+    // The configs vitest may read for this folder: its own and those above it.
+    const read = configs.filter((f) => under(path.posix.dirname(f), dir));
+    const wide = read.some((f) => starts(f, 'vitest.workspace.')) || WIDE.test(textOf(top, read));
+    return { dir, nested: wide ? [] : nested, covers: plain.filter(mine), tests: tests.some(mine) };
   });
   // A package folder without a config or a test of its own only holds the others.
   return roots.length > 1 ? roots.filter((r) => r.tests || configured.includes(r.dir)) : roots;
@@ -148,22 +178,23 @@ function plan(ctx) {
     ...more,
   });
   // A project of several that has no test of its own is no failure when everything runs.
-  const whole = (root) => step(root, ['run', ...(roots.length > 1 && !root.tests ? ['--passWithNoTests'] : [])]);
+  const whole = (root, more) => step(root, ['run', ...(roots.length > 1 && !root.tests ? ['--passWithNoTests'] : [])], { covers: root.covers, ...more });
   let changedOnly = false;
   if (all || options.some((o) => o.startsWith('--changed='))) {
     if (names.length) ctx.stop('name files, or --all or --changed=<ref>, not both');
-    roots.forEach(whole);
+    roots.forEach((root) => whole(root));
   } else if (names.length) {
     for (const [root, p] of namedPicks(ctx, roots, names)) {
-      if (p.all) { whole(root); continue; }
       for (const source of p.sources) step(root, ['related', '--run', `${ctx.top}/${source}`, '--passWithNoTests'], { source });
-      if (p.want.length) step(root, ['run', ...p.want.map((w) => w.replace(/\/$/, ''))], { want: p.want });
+      // A whole run has the named files in it, or says which one it left out.
+      if (p.all) whole(root, { want: p.want });
+      else if (p.want.length) step(root, ['run', ...p.want.map((w) => w.replace(/\/$/, ''))], { want: p.want });
     }
   } else {
     const changed = ctx.changed();
     if (changed.why) {
       notes.push(`this runs every test, because ${changed.why}`);
-      roots.forEach(whole);
+      roots.forEach((root) => whole(root));
     } else {
       if (!changed.files.length) ctx.stop(`this worktree changes nothing against origin/${changed.branch}: name files, or --all`);
       changedOnly = true;
@@ -216,7 +247,9 @@ function read(step, text) {
   if (!result && !NONE.test(bare(text))) return null;
   const ran = (result?.testResults ?? []).map((r) => seen(r.name));
   // Names are only filters for vitest: a named file outside what its config includes is left out without a word.
-  const left = (step.want ?? []).filter((w) => !ran.some((n) => (w.endsWith('/') ? n.startsWith(seen(w)) : n === seen(w))));
+  const unrun = (w) => !ran.some((n) => (w.endsWith('/') ? n.startsWith(seen(w)) : n === seen(w)));
+  const left = (step.want ?? []).filter(unrun);
+  const uncovered = (step.covers ?? []).filter((dir) => unrun(`${step.top}/${dir}/`));
   const counts = {
     passed: result?.numPassedTests ?? 0,
     failed: result?.numFailedTests ?? 0,
@@ -227,9 +260,10 @@ function read(step, text) {
     failures: [
       ...(result ? failuresOf(result, step.top).map((f) => placed(f, step.top)) : []),
       ...left.map((w) => ({ suite: w.slice(step.top.length + 1), name: '', message: 'named, but vitest ran no test of it: outside what the config includes, or without a test' })),
+      ...uncovered.map((dir) => ({ suite: dir, name: '', message: 'vitest ran no test of it from the folder above: give it a vitest config of its own' })),
     ],
     // The named source file whose tests this step ran.
-    source: counts.passed + counts.failed + counts.skipped ? step.source : undefined,
+    source: ran.length ? step.source : undefined,
   };
 }
 

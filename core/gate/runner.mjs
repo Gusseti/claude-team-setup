@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // runner.mjs: `slipway test` where there is no jest config; jest keeps its own path (slipway-test.sh, jt.sh), which is asked first.
-// One runner per other test tool, runner-<tool>.mjs, answers five things:
+// One runner per other test tool, runner-<tool>.mjs, answers five things (and may have a sixth, missed(steps, reads): failures only all steps together show):
 //   used(ctx)         is this tool used here
 //   plan(ctx)         which files are tests, and the commands for the named files or for what changed
 //                     -> { label, steps: [{ cwd, argv }], notes: [], mb?: MB per worker, locks?: cargo target folders }

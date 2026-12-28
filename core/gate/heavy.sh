@@ -21,12 +21,12 @@ fi
 # one file at a time, or fewer workers, are asked for anywhere in the repository, the run gets that number: an npm script
 # hides which of them it is, so the smallest counts. Vitest 2 reads the older names.
 if [ -n "${TD_WORKERS:-}" ]; then
-  asked="$line $(git grep --untracked -hE 'maxWorkers|ileParallelism|no-file-parallelism' -- '*vite*.config.*' '*package.json' 2>/dev/null)"
+  asked="$line $(git grep --untracked -hE 'max(Workers|Forks|Threads)|ileParallelism|no-file-parallelism' -- '*vite*.config.*' '*package.json' 2>/dev/null)"
   most=$TD_WORKERS
   [[ $asked =~ no-file-parallelism || $asked =~ ileParallelism[\ =:]+false ]] && most=1
-  few='maxWorkers[ =:]+([0-9]+)'
+  few='max(Workers|Forks|Threads)[ =:]+([0-9]+)'
   while [[ $asked =~ $few ]]; do
-    n=${BASH_REMATCH[1]}
+    n=${BASH_REMATCH[2]}
     [ "$n" -gt 0 ] && [ "$n" -lt "$most" ] && most=$n
     asked=${asked#*"${BASH_REMATCH[0]}"}
   done
