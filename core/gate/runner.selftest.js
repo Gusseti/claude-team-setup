@@ -48,11 +48,10 @@ for (const a of args) if (/^--reporter=.*vitest-cap/.test(a)) new (await import(
 console.log('held to ' + [vitest.config, ...projects.map((p) => p.config)].map((c) => c.maxWorkers + '/' + c.minWorkers).join(' ') + ' forks ' + Object.values(projects[1].config.poolOptions.forks));
 if (fs.existsSync('src/none.txt')) { console.log('No affected test files found, exiting with code 0'); process.exit(0); }
 const names = args.filter((a, i) => i > 0 && !a.startsWith('-') && args[i - 1] !== '-t');
-const excluded = args.filter((a) => a.startsWith('--exclude=')).map((a) => a.slice(10, -2));
 const walk = (dir) => fs.readdirSync(dir || '.', { withFileTypes: true }).flatMap((e) => (e.isDirectory()
   ? (['node_modules', '.git', 'e2e'].includes(e.name) ? [] : walk(dir + e.name + '/'))
   : (e.name.endsWith('.test.ts') ? [dir + e.name] : [])));
-let files = walk('').filter((f) => !excluded.some((x) => f.startsWith(x)));
+let files = walk('');
 if (args[0] === 'related') files = names[0].endsWith('lonely.ts') ? [] : files;
 else if (names.length) files = files.filter((f) => names.some((n) => (top + '/' + f).startsWith(n)));
 if (!files.length) { console.log('No test files found, exiting with code'); process.exit(args.includes('--passWithNoTests') ? 0 : 1); }
@@ -70,80 +69,37 @@ const VITEST = {
 };
 const NAMES_VITEST = '{ "devDependencies": { "vitest": "5.0.0" } }\n';
 
-/** A repository with several Vitest projects: no folder with tests of its own is left out. */
-async function vitestRoots() {
-  const test2 = "// line 1\n// line 2\n";
-  repo('vt-two', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': 'export default {}\n', 'src/a.test.ts': test2,
-    'server/package.json': NAMES_VITEST, 'server/vitest.config.ts': 'export default {}\n', 'server/s.test.ts': test2, ...VITEST,
-  });
-  write('vt-two/server/src/red.txt', 'x\n');
-  check(await test('vt-two', {}, '--all'), 1, [/FAIL server\/s\.test\.ts > adds wrong/, /Tests: +1 failed, 2 passed, 3 total/], 'a project below another');
-  // No config beside one folder, none above it: the other folder's tests run too.
-  repo('vt-side', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'packages/a/vitest.config.ts': 'export default {}\n',
-    'packages/a/a.test.ts': test2, 'packages/b/b.test.ts': test2, ...VITEST,
-  });
-  check(await test('vt-side', {}, '--all', '--full'), 0, [/^VT run --exclude=packages\/a\/\*\* --reporter/m, /Tests: +2 passed, 2 total/], 'two folders side by side');
-  // The config above lists the folder: it runs once, as a project of that one.
-  repo('vt-listed', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } }\n",
-    'packages/a/vitest.config.ts': 'export default {}\n', 'packages/a/a.test.ts': test2, ...VITEST,
-  });
-  check(await test('vt-listed', {}, '--all', '--full'), 0, [/^VT run --reporter/m, /Tests: +1 passed, 1 total/], 'a listed project');
-}
-
-/** What the configs say is read with care: a case that cannot be read runs twice or is red, never skipped. */
-async function vitestUnsure() {
+/** One Vitest project per repository: with more than one folder of them nothing runs, and it says what to do. */
+async function vitestFolders() {
   const test2 = "// line 1\n// line 2\n";
   const none = 'export default {}\n';
-  const runs = (r) => r.out.match(/^VT .*$/gm) ?? [];
-  // Only what `projects: [...]` itself lists counts: not another include, exclude or comment.
-  repo('vt-mention', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST,
-    'vitest.config.ts': `export default { test: {
-  projects: [{ test: { include: ['src/**'] } }, /* 'gone' */
-    // 'gone'
-  ], // was: ['gone']
-  coverage: { include: ['packages/**'] }, exclude: ['server'] } }
-/* projects: ['gone'] */
-`,
-    'src/a.test.ts': test2, 'packages/a/vitest.config.ts': none, 'packages/a/a.test.ts': test2,
-    'server/vitest.config.ts': none, 'server/s.test.ts': test2, 'gone/vitest.config.ts': none, 'gone/g.test.ts': test2, ...VITEST,
-  });
-  for (const d of ['packages/a', 'server', 'gone']) write(`vt-mention/${d}/src/red.txt`, 'x\n');
-  check(await test('vt-mention', {}, '--all'), 1, [/FAIL packages\/a\/a\.test\.ts/, /FAIL server\/s\.test\.ts/, /FAIL gone\/g\.test\.ts/], 'folders only mentioned');
-  // --exclude reaches into every project, and counts from `dir` or `root`: none where the config has one of them.
-  for (const config of ["projects: ['packages/*']", "dir: 'src'", "root: 'src'"]) {
-    const name = `vt-noex-${config.slice(0, config.indexOf(':'))}`;
-    repo(name, {
-      '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': `export default { test: { ${config} } }\n`,
-      'src/a.test.ts': test2, 'tools/vitest.config.ts': none, 'tools/t.test.ts': test2, ...VITEST,
-    });
-    const r = await test(name, {}, '--all', '--full');
-    check(r, 0, /slipway: pass/, config);
-    assert.strictEqual(runs(r).length, 2, `${config}: ${r.out}`);
-    assert.doesNotMatch(r.out, /--exclude/, config);
+  const several = {
+    'vt-config': { 'vitest.config.ts': none, 'server/vitest.config.ts': none },
+    'vt-plain': { 'vite.config.ts': none, 'web/vite.config.ts': none },
+    'vt-package': { 'server/package.json': NAMES_VITEST },
+    'vt-script': { 'packages/a/package.json': '{ "scripts": { "test": "vitest run" } }\n' },
+  };
+  for (const [name, files] of Object.entries(several)) {
+    repo(name, { '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'src/a.test.ts': test2, ...files, ...VITEST });
+    const r = await test(name, {}, '--all');
+    check(r, 2, [/more than one folder has Vitest or a Vite config \(\., [\w/]+\)/, /TEAM_TEST_CMD/], name);
+    assert.doesNotMatch(r.out, /^VT /m, name);
   }
-  // A vite config without a `test` part, below another project, is part of that one.
-  repo('vt-plain', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': none, 'src/a.test.ts': test2,
-    'web/vite.config.ts': none, 'web/g.test.ts': test2, ...VITEST,
+  // The one project may sit below the top: it runs there, and a file beside it is not its own.
+  repo('vt-below', {
+    '.gitignore': 'node_modules\n', 'client/package.json': NAMES_VITEST, 'client/vite.config.ts': none,
+    'client/a.test.ts': test2, 'other/b.ts': 'export const b = 1\n', ...VITEST,
   });
-  const plain = await test('vt-plain', {}, '--all', '--full');
-  check(plain, 0, /Tests: +2 passed, 2 total/, 'a plain vite config below');
-  assert.deepStrictEqual(runs(plain).map((l) => l.split(' --reporter')[0]), ['VT run'], plain.out);
-  // ... and when that one does not run its tests, the run is red (the stand-in runs nothing under e2e/).
-  repo('vt-left', {
-    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': none, 'src/a.test.ts': test2,
-    'e2e/vite.config.ts': none, 'e2e/x.test.ts': test2, ...VITEST,
-  });
-  check(await test('vt-left', {}, '--all'), 1, /SUITE FAIL e2e: vitest ran no test of it from the folder above/, 'a plain folder the one above leaves out');
+  // The stand-in reads this file from the folder it runs in: red means it ran in client.
+  write('vt-below/client/src/red.txt', 'x\n');
+  check(await test('vt-below', {}, '--all'), 1, /FAIL client\/a\.test\.ts > adds wrong/, 'a project below the top');
+  fs.rmSync(fwd('vt-below/client/src/red.txt'));
+  check(await test('vt-below', {}, '.'), 0, /slipway: pass/, 'the folder around it');
+  check(await test('vt-below', {}, 'other/b.ts'), 2, /other\/b\.ts is outside the Vitest project in client/, 'a file beside it');
 }
 
 async function vitestCases() {
-  await vitestRoots();
-  await vitestUnsure();
+  await vitestFolders();
   repo('vt', {
     '.gitignore': 'node_modules\n',
     'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n',
