@@ -14,9 +14,13 @@ const DAY = 24 * HOUR;
 const system = (exe) => path.join(process.env.SystemRoot || 'C:/Windows', 'System32', exe);
 
 // An entry of TEAM_HISTORY_DBS is a file, or <folder>/*<ending> for the files directly in a folder.
-function expand(entry) {
+// A file that is named stays in the list while there are copies of it: a source that is gone or renamed then fails and is
+// reported, instead of dropping out without a word.
+function expand(entry, dir) {
   const name = path.basename(entry);
-  if (!name.startsWith('*')) return fs.existsSync(entry) ? [path.resolve(entry)] : [];
+  const stem = path.basename(entry, path.extname(entry));
+  const copied = () => [stem, `${path.basename(path.dirname(entry))}-${stem}`].some((n) => fs.existsSync(path.join(dir, 'db', n)));
+  if (!name.startsWith('*')) return fs.existsSync(entry) || copied() ? [path.resolve(entry)] : [];
   try {
     return fs.readdirSync(path.dirname(entry)).filter((f) => f.endsWith(name.slice(1))).map((f) => path.resolve(path.dirname(entry), f));
   } catch { return []; }
@@ -27,16 +31,17 @@ export function historySettings(cfg) {
   if (!dir) return null;
   const h = home();
   const local = process.env.LOCALAPPDATA || path.join(h, 'AppData', 'Local');
+  const copied = lastOk({ dir: path.resolve(dir) });
   const sources = [
     [path.join(h, '.claude', 'projects'), 'claude'],
     ...secondHomes(cfg).map((s) => [path.join(s, 'projects'), path.basename(s).replace(/^\./, '')]),
     [path.join(h, '.codex', 'sessions'), 'codex\\sessions'],
     [path.join(h, '.codex', 'archived_sessions'), 'codex\\archived_sessions'],
-  ].filter(([from], i, all) => fs.existsSync(from) && all.findIndex(([other]) => path.resolve(other) === path.resolve(from)) === i);
+  ].filter(([from, name], i, all) => (fs.existsSync(from) || copied.has(name)) && all.findIndex(([other]) => path.resolve(other) === path.resolve(from)) === i);
   const list = cfg('TEAM_HISTORY_DBS');
   const entries = list ? list.split(';').map((s) => s.trim()).filter(Boolean)
     : [path.join(h, '.t3', 'userdata', 'statev2.sqlite'), path.join(local, 'Testdeck', 'history.db'), path.join(h, '.codex', '*.sqlite')];
-  const files = [...new Set(entries.flatMap(expand))];
+  const files = [...new Set(entries.flatMap((entry) => expand(entry, path.resolve(dir))))];
   const stem = (f) => path.basename(f, path.extname(f));
   const dbs = files.map((file) => ({ file, name: files.filter((f) => stem(f) === stem(file)).length > 1 ? `${path.basename(path.dirname(file))}-${stem(file)}` : stem(file) }));
   return { dir: path.resolve(dir), sources, dbs };
@@ -90,7 +95,8 @@ function note(history, log, name, ok, detail) {
   fs.appendFileSync(path.join(history.dir, 'copy.log'), `${line}${process.platform === 'win32' ? '\r\n' : '\n'}`);
 }
 
-// Never /PURGE or /MIR: what is gone at the source stays in the copy. Exit codes of robocopy below 8 are good.
+// Never /PURGE or /MIR: what is gone at the source stays in the copy. Exit codes of robocopy below 8 are good, but the
+// bit 4 says that something was not copied (a file where the copy has a folder).
 const robocopy = (from, to) => new Promise((done) => {
   const p = spawn(system('robocopy.exe'), [from, to, '/E', '/XJ', '/COPY:DAT', '/DCOPY:T', '/R:2', '/W:2', '/MT:4', '/NP', '/NFL', '/NDL', '/NJH', '/NJS'], { stdio: 'ignore', windowsHide: true });
   p.on('error', () => done(16));
@@ -105,13 +111,15 @@ export async function daily(history, log) {
     const to = path.join(history.dir, ...name.split('\\'));
     let code = 16;
     try {
+      if (!fs.existsSync(from)) throw new Error(`${from} is not there`);
       makeDir(to);
       code = await robocopy(from, to);
     } catch (e) {
       log(`${name}: ${oneLine(e.message)}`);
     }
-    good &&= code < 8;
-    note(history, log, name, code < 8, `robocopy=${code}`);
+    const ok = code < 8 && !(code & 4);
+    good &&= ok;
+    note(history, log, name, ok, `robocopy=${code}`);
   }
   return good;
 }

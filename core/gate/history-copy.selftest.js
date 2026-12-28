@@ -169,6 +169,24 @@ setInterval(() => { db.exec('INSERT INTO t VALUES (randomblob(4000))'); fs.write
   put(`${state}/routine-state.json`, JSON.stringify(seenState));
   assert.ok(tick().problems.some((p) => p.key.startsWith('history-daily:claude-2:')));
 
+  // A source that is gone or renamed stays in the list once it has been copied, and is reported.
+  machine();
+  put(`${dir}/db/statev2/statev2-2020-01-02.sqlite`, 'old copy');
+  for (const f of copies('statev2')) age(`${dir}/db/statev2/${f}`, 9 * DAY);
+  for (const s of ['', '-wal', '-shm']) fs.rmSync(`${busy}${s}`, { force: true });
+  fs.rmSync(`${userHome}/.claude/projects`, { recursive: true });
+  const gone = tick().problems.map((p) => p.key);
+  assert.ok(gone.some((k) => k.startsWith('history-db:statev2:')), gone.join());
+  assert.ok(gone.some((k) => k.startsWith('history-daily:claude:')), gone.join());
+  if (windows) {
+    const lines = run('daily', 1);
+    assert.ok(lines.some((l) => / claude FAILED /.test(l)), lines.join('\n'));
+    // A file that cannot be copied because the copy has a folder there is not "ok".
+    put(`${userHome}/.claude-2/projects/q/clash.jsonl`, 'x');
+    fs.mkdirSync(`${dir}/claude-2/q/clash.jsonl`, { recursive: true });
+    assert.ok(run('daily', 1).some((l) => / claude-2 FAILED robocopy=[4-7]$/.test(l)));
+  }
+
   // Off without the key.
   put(`${root}/machine.env`, '');
   assert.deepStrictEqual(tick(), { due: [], problems: [] });

@@ -84,11 +84,20 @@ function scan(root) {
   return { files, dirs, links, bytes };
 }
 
+const ascii = (value) => JSON.stringify(value).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// A new folder takes the access rules of the disk it stands on, and on a data disk those often let every account write.
+// It gets the rules of the folder it replaces instead, cut off from the disk. Files copied into it inherit them.
+function sameRights(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  const done = powershell('$p = [Console]::In.ReadToEnd() | ConvertFrom-Json; $a = Get-Acl -LiteralPath $p[0]; $a.SetAccessRuleProtection($true, $true); Set-Acl -LiteralPath $p[1] -AclObject $a; "done"', ascii([from, to]));
+  if (done?.trim() !== 'done') throw new Stop(`The access rights of ${from} cannot be given to ${to}, so nothing is copied there.`);
+}
+
 function onlyJunctions(root, links) {
   if (!links.size) return;
   const all = [...links.keys()].map((r) => path.join(root, r));
-  const json = JSON.stringify(all).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const types = powershell('([Console]::In.ReadToEnd() | ConvertFrom-Json) | ForEach-Object { "$((Get-Item -LiteralPath $_ -Force).LinkType)" }', json)?.trim().split(/\r?\n/);
+  const types = powershell('([Console]::In.ReadToEnd() | ConvertFrom-Json) | ForEach-Object { "$((Get-Item -LiteralPath $_ -Force).LinkType)" }', ascii(all))?.trim().split(/\r?\n/);
   const bad = all.flatMap((p, i) => (types?.[i] === 'Junction' ? [] : [`${p} (${types?.[i] || 'unknown link'})`]));
   if (bad.length) throw new Stop(`Only junctions can be recreated. Other links: ${bad.join(', ')}`);
 }
@@ -150,7 +159,20 @@ function copyChecked(from, to, man, say, retarget = (t) => t) {
 
 const markFile = (f) => `${f.dst}.move-data.json`;
 const readMark = (f) => { try { const m = JSON.parse(fs.readFileSync(markFile(f), 'utf8')); return same(m.source, f.src) ? m : null; } catch { return null; } };
-const writeMark = (f, state, old) => { fs.mkdirSync(path.dirname(f.dst), { recursive: true }); fs.writeFileSync(markFile(f), JSON.stringify({ state, source: f.src, old })); };
+function writeMark(f, state, old) {
+  fs.mkdirSync(path.dirname(f.dst), { recursive: true });
+  const tmp = `${markFile(f)}.tmp`;
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, JSON.stringify({ state, source: f.src, old })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  rename(tmp, markFile(f));
+}
+
+// A folder that is gone while `<name>.old-<date>` stands beside it must not read as "nothing there".
+function missingWithOld(f) {
+  const dir = path.dirname(f.src), start = `${path.basename(f.src)}.old-`;
+  const old = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.startsWith(start));
+  if (old.length) throw new Stop(`${f.src} is missing, but ${old.map((n) => path.join(dir, n)).join(', ')} stands beside it. Rename the right one to ${f.src} by hand, or delete nothing and ask for help.`);
+}
 
 function state(f) {
   const st = lstat(f.src);
@@ -169,6 +191,7 @@ function planMove(f) {
   if (mark?.state === 'switching' && st && lstat(mark.old)) throw new Stop(`An earlier run stopped half way: your data is in ${mark.old}, and the folder now at ${f.src} was made after that. Rename the new one away and ${mark.old} back by hand.`);
   if (!st) {
     if (mark?.state === 'live') throw new Stop(`${f.src} is missing and your data is in ${f.dst}. Run move-data-back.`);
+    missingWithOld(f);
     return { skip: 'does not exist: nothing to move' };
   }
   if (!st.isDirectory()) throw new Stop(`${f.src} is not a folder.`);
@@ -193,6 +216,7 @@ function planBack(f) {
     if (!there) throw new Stop(`${f.src} is missing and ${f.dst} cannot be reached. Is that disk connected?`);
     return { from: f.dst };
   }
+  if (!st) missingWithOld(f);
   return { skip: 'is not moved' };
 }
 
@@ -204,6 +228,7 @@ function move(f, plan, man, ctx) {
     say(`  an earlier copy was at ${f.dst}: kept as ${aside}`);
   }
   writeMark(f, 'copying');
+  sameRights(f.src, f.dst);
   copyChecked(f.src, f.dst, man, say);
   ctx.hooks.afterCopy?.(f);
   ctx.quiet();
@@ -260,20 +285,26 @@ function repairWorktrees(f, man, say) {
 function moveBack(f, man, ctx) {
   const { say } = ctx;
   const copy = freeName(`${f.src}.back-${day()}`);
+  sameRights(f.dst, copy);
   copyChecked(f.dst, copy, man, say, (t) => (inside(t, f.dst) ? path.join(f.src, path.relative(f.dst, t)) : t));
   ctx.hooks.afterCopy?.(f);
   ctx.quiet();
-  // Renaming it and straight back proves that nothing holds a file in it open.
+  // From here to the swap the folder on the other disk has another name: the link leads nowhere and nothing can write
+  // through it. A rename that works also proves that nothing holds a file in it open.
   const probe = freeName(`${f.dst}.probe`);
   try { rename(f.dst, probe); } catch (e) { throw new Stop(`${f.dst} is in use (${e.code}): something holds a file or folder in it open.`); }
-  try { rename(probe, f.dst); } catch (e) { throw new Stop(`Rename ${probe} back to ${f.dst} by hand (${e.message}).`); }
-  const diff = differences(man, scan(f.dst), { times: true });
-  if (diff) throw new Stop(`Something wrote to ${f.dst} while it was copied. ${diff}`);
-  const linked = !!lstat(f.src);
-  if (linked) fs.rmdirSync(f.src); // not recursive: removes the junction only, never what it points to
-  try { rename(copy, f.src); } catch (e) {
-    if (linked) fs.symlinkSync(f.dst, f.src, 'junction');
-    throw new Stop(`${copy} cannot be renamed to ${f.src} (${e.code}). The link is back; the copy is kept.`);
+  try {
+    ctx.hooks.whileChecked?.(f);
+    const diff = differences(man, scan(probe), { times: true });
+    if (diff) throw new Stop(`Something wrote to ${f.dst} while it was copied. ${diff}`);
+    const linked = !!lstat(f.src);
+    if (linked) fs.rmdirSync(f.src); // not recursive: removes the junction only, never what it points to
+    try { rename(copy, f.src); } catch (e) {
+      if (linked) fs.symlinkSync(f.dst, f.src, 'junction');
+      throw new Stop(`${copy} cannot be renamed to ${f.src} (${e.code}). The link is back; the copy is kept.`);
+    }
+  } finally {
+    try { rename(probe, f.dst); } catch (e) { say(`  Rename ${probe} back to ${f.dst} by hand (${e.message}).`); }
   }
   writeMark(f, 'left');
   say(`  done: ${f.src} is a normal folder again. ${f.dst} is kept as it is`);
@@ -340,8 +371,21 @@ export function run({ back = false, dryRun = false, home = os.homedir(), process
       throw new Stop('Close these programs (also T3 Code in the tray) and start again.');
     };
     try { quiet(); } catch (e) { if (!dryRun) throw e; say(`A real run would refuse now: ${e.message}`); }
-    // An earlier run that was cut off between the rename and the link: give the old folder its name back first.
+    // What a run that was cut off left behind is put right first.
     for (const f of list) {
+      // A move back that stopped while the folder on the other disk had its check name.
+      const probe = `${f.dst}.probe`;
+      if (lstat(probe) && !lstat(f.dst)) {
+        if (dryRun) say(`${f.name}: would first rename ${probe} back to ${f.dst}`);
+        else { rename(probe, f.dst); say(`${f.name}: an earlier run was cut off; ${probe} is ${f.dst} again`); }
+      }
+      // A link that works, with a mark that does not say so: later runs must know the other disk holds the newest data.
+      const link = lstat(f.src);
+      if (!dryRun && link?.isSymbolicLink() && same(fs.readlinkSync(f.src), f.dst) && fs.existsSync(f.src)) {
+        const known = readMark(f);
+        if (known?.state !== 'live') writeMark(f, 'live', known?.old);
+      }
+      // Cut off between the rename and the link: give the old folder its name back.
       const mark = readMark(f);
       if (mark?.state !== 'switching' || lstat(f.src) || !lstat(mark.old)) continue;
       if (dryRun) { say(`${f.name}: would first rename ${mark.old} back to ${f.src} (an earlier run was cut off)`); continue; }
