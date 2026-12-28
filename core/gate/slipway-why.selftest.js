@@ -160,6 +160,49 @@ async function main() {
   git('checkout', '-q', '--', '.');
   const green = run(['a.test.js']);
   for (const input of [green.dir, output(green.summary)]) assert.deepStrictEqual(why(input), { rc: 0, out: 'RESULT: nothing here is red\n' });
+  // A saved output with a run that never started or has no result is not green, whatever else in it passed.
+  const preamble = 'slipway: no file named, so this runs the 2 test file(s) this worktree adds or changes\n';
+  const refusal = 'slipway: no such test file: x.test.js\n';
+  for (const [what, text] of [
+    ['a second run that waits in the file queue', `${green.summary}queue: waiting for a free test slot (/t/slots)\n`],
+    ['a second run that waits in Slipway', `${green.summary}queue: waiting in Slipway, position 2: no free cores\n`],
+    ['a second run that waits for RAM', `${green.summary}queue: waiting for RAM (900 MB free)\n`],
+    ['a second run that has only said what it will run', `${green.summary}${preamble}`],
+    ['a later run that was refused', `${green.summary}${refusal}[exited with code 2]\n`],
+    ['an earlier run that was refused', `${refusal}${green.summary}`],
+    ['a later run that was cancelled', `${green.summary}queue: waiting in Slipway, position 2\nslipway: request cancelled in the Slipway queue\n`],
+    ['a command that failed behind the run', `${green.summary}[exited with code 1]\n`],
+  ]) {
+    const said = why(output(text));
+    assert.ok(said.rc === 1 && !/nothing here is red/.test(said.out), `${what}: ${said.out}`);
+  }
+  const stored = `${green.summary.split('\n').find((l) => l.startsWith('jt: pass'))}\n`;
+  // What a run says itself leaves it green.
+  for (const text of [`${preamble}queue: waiting for a free test slot (/t/slots)\n${green.summary}[exited with code 0]\n`,
+    `${green.summary}${green.summary}slipway: two runs: without the real database PASS, with it PASS\n`,
+    `${green.summary}${stored}jt: (cached 3m ago; TESTDECK_NO_CACHE=1 reruns)\n`]) assert.deepStrictEqual(why(output(text)), { rc: 0, out: 'RESULT: nothing here is red\n' }, text);
+  // A command that is over (exit 0) does not wait, and the lines a green run says by itself are no reason.
+  // Its summary stands for the run that was queued again, which prints the only end line.
+  const requeue = 'jt: --maxWorkers=4\nslipway: low RAM, this run was stopped and requeued\nqueue: waiting for RAM (900 MB free)\njt: --maxWorkers=2\n';
+  for (const [what, text] of [
+    ['a later command that queued and said nothing', `${green.summary}queue: waiting in Slipway, position 1\n[exited with code 0]\n`],
+    ['lane lines', `rdb-lock: taking over stale lock /t/l (owner pid '1')\nrdb-lock: waiting for a free lane (A pid 1: x)\nrdb-lock: the Redis of lane B (:2) does not answer; starting it for this run\nrdb-lock: forced lane C (MySQL :3) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1, Redis :2)\n${green.summary}`],
+    ['fewer workers for RAM', `jt: 3000 MB free RAM carries 1 worker(s), not 4 (TEAM_JT_WORKER_MB 700, reserve 2048 MB)\n${green.summary}`],
+    ['another node', `jt: warning: node 26.1.0 runs this, but package.json asks for engines.node ">=20 <23"\n${green.summary}`],
+    ['a run that was stopped for RAM and queued again', `${requeue}${stored}`],
+    ...['the generated Prisma client is made again', 'the project does not say whether it needs one', 'lost the broker while waiting; the file queue takes over', 'it was restarted while this run waited; asking again', 'this runs every test, because there is no common commit with origin/staging', 'every test in app, because Cargo.lock changed']
+      .map((said) => [said, `slipway: ${said}\n${green.summary}`]),
+  ]) assert.deepStrictEqual(why(output(text)), { rc: 0, out: 'RESULT: nothing here is red\n' }, what);
+  for (const [what, text] of [
+    ['a killed run behind a cached answer', `jt: --maxWorkers=4\n${stored}jt: (cached 3m ago; TESTDECK_NO_CACHE=1 reruns)\n`],
+    ['a killed run behind a joined answer', `jt: --maxWorkers=4\n${stored}jt: (joined an identical run)\n[exited with code 0]\n`],
+    ['another command that the app being closed refused', `slipway: the Slipway app does not answer on port 5000, so nobody can say that no job runs. Nothing was changed.\n${green.summary}[exited with code 0]\n`],
+    ['a lane that refused', `rdb-lock: refusing: TEST_REDIS_URL must be loopback only\n${green.summary}`],
+    ['an earlier command that failed', `${green.summary}[exited with code 2]\n${green.summary}[exited with code 0]\n`],
+  ]) {
+    const said = why(output(text));
+    assert.ok(said.rc === 1 && !/nothing here is red/.test(said.out), `${what}: ${said.out}`);
+  }
   git('checkout', '-q', '--', '.');
   fs.rmSync(`${tests}/new.test.js`);
 

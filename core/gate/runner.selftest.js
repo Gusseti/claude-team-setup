@@ -78,9 +78,13 @@ async function vitestCases() {
   const n = /slipway: vitest, (\d+) worker/.exec(changed.out)[1];
   assert.match(changed.out, new RegExp(`held to ${n} 1 ${n}\\b`), changed.out);
   write('vt-green.txt', changed.out);
+  check(await why('vt', fwd('vt-green.txt')), 0, /nothing here is red/, 'a saved green run of vitest');
 
   add('package.json');
-  check(await test('vt', {}, '--full'), 0, [/every test, because package\.json changed/, /^VT run --reporter=default /m, ...green], 'package.json changed');
+  const whole = await test('vt', {}, '--full');
+  check(whole, 0, [/every test, because package\.json changed/, /^VT run --reporter=default /m, ...green], 'package.json changed');
+  write('vt-whole.txt', whole.out);
+  check(await why('vt', fwd('vt-whole.txt')), 0, /nothing here is red/, 'a saved green run of every vitest test');
   git('commit', '-qam', 'next'); git('update-ref', 'refs/remotes/origin/staging', 'HEAD');
 
   // A planted red test: the test, the file, the line and the message.
@@ -256,6 +260,11 @@ async function cargoCases() {
   check(await why('own', fwd('mixed.txt')), 1, [/holds more than those runs/, /error TS2322: planted type error/], 'an error behind a green run');
   write('clean.txt', fine.out);
   check(await why('own', fwd('clean.txt')), 0, /nothing here is red/, 'a saved green run');
+  // A run without a start line: a jest run that waits, or one that was refused before it could say anything else.
+  for (const [name, text] of [['queued', 'queue: waiting for a free test slot (JT_SLOTS=1)\n'], ['refused', 'slipway: no such test file: x\n[exited with code 2]\n']]) {
+    write(`${name}.txt`, fine.out + text);
+    check(await why('own', fwd(`${name}.txt`)), 1, /did not start or has no result/, `a second run that was ${name}`);
+  }
   // Also when the second one only waits or was cancelled, and when `tail` cut the start of the first.
   const starts = 'slipway: run jt-1-2 starts\nqueue: waiting for a free test slot (JT_SLOTS=1)\n';
   for (const [name, text] of [['waits', fine.out + starts], ['cancelled', `${fine.out}${starts}slipway: request cancelled in the Slipway queue\n`],
