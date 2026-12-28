@@ -9,14 +9,16 @@
 // its turn (owner 2026-12-11; its cache lives 1 hour). Slipway down: as before.
 const http = require('http');
 
-const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])|cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w.-]))/;
+const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])(?!\s+(?:list|init)(?![\w./-]))|cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w.-]))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time,
-// as would Vitest's watch mode.
-const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b|\bvitest\s+(?:watch|dev)(?![\w./-])|\bvitest\b.*\s(?:-w|--watch|--ui|--standalone)(?![\w=-])/;
+// as would Vitest's watch mode (below).
+const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
+// Watch mode, of a part that itself starts vitest: a word about it elsewhere in the line changes nothing.
+const VITEST_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])(?:\s+(?:watch|dev)(?![\w./-])|.*\s(?:-w|--watch|--ui|--standalone)(?![\w=-]))/;
 // A program that stays open behind a cargo build would hold the queue place and the target folder until somebody ends it.
 const CARGO = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*cargo\b/;
 const CARGO_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:run|r|watch|tauri\s+dev)(?![\w.-])|["']?(?:\S*[\\/])?(?:target|\$\{?CARGO_TARGET_DIR\}?)[\\/](?:\S*[\\/])?(?:debug|release)[\\/])/;
-const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig|\bvitest\s+(?:list|init)\b/;
+const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 // A part of a command line that calls `slipway chain`, not one that only names it (a commit message, a search).
 const CHAIN_CALL = /^\(?\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|timeout\s+\S+|nohup|env|time|command|exec|if|then|do|else|!|\{)\s+)*(?:(?:ba)?sh\s+-\w*c\s+["']\s*)?(?:bash\s+)?["']?(?:\S*[\\/])?(?:slipway(?:\.sh|\.ps1)?["']?\s+chain\b|slipway-chain\.sh\b)/i;
@@ -52,7 +54,7 @@ function wrap(cmd, pipefail) {
   // A line with a chain call is never rewritten: the chain gives each step a turn and must hold none itself.
   if (chainUse(cmd) || SKIP.test(cmd)) return null;
   const segments = segmentsOf(cmd);
-  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s))) return null;
+  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s) || VITEST_OPEN.test(s))) return null;
   if (segments.some((s) => CARGO.test(s)) && segments.some((s) => CARGO_OPEN.test(s))) return null;
   let inner = cmd;
   if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
@@ -179,6 +181,8 @@ if (require.main === module && process.argv[2] === '--wrap') {
   t('npx playwright test a.pw.ts', true); t('cd tests && npm run smoke:browser', true); t('cd tests && E2E_X=1 npm run smoke:browser:local -- --mode extended', true);
   for (const c of ['npx vitest run', 'npx vitest', 'cd app && npx vitest run tests/dev/a.test.ts', 'CI=1 vitest related --run src/a.ts', './node_modules/.bin/vitest run', 'pnpm exec vitest run', 'npm run test:rules', "npx vitest run --exclude 'tests/balance/**' --watch=false"]) t(c, true);
   for (const c of ['npx vitest watch', 'npx vitest dev', 'npx vitest --ui', 'npx vitest -w', 'npx vitest list', 'npx vitest --version', 'npm install -D vitest', 'grep vitest package.json', 'git commit -m "npx vitest run"']) t(c, false);
+  // A word about vitest beside a heavy command does not take that command out of the queue.
+  for (const c of ['git commit -m "no vitest --watch here" && npx jest foo', 'grep -rn vitest src -w && npx tsc --noEmit', 'npx vitest list.test.ts', 'npx vitest list && npx vitest run']) t(c, true);
   t('npm run smoke:browser:local -- --hold', false); t('npm run build && npm run smoke:browser:local -- --build --hold', false); t('npx playwright test --ui', false);
   for (const c of ['cargo test', 'cargo test -p sim -- --nocapture', 'cd apps/x && cargo +nightly build --release', 'RUST_BACKTRACE=1 cargo clippy --all-targets', 'cargo check', 'cargo nextest run', 'cargo t', 'cargo b --release', 'cargo c', 'cargo -q test', 'cargo --locked test', 'cargo --color never test', 'cargo tauri build', 'cargo build && ./run.sh', 'cargo --config a.toml test', 'cargo -Z unstable-options build', 'cargo test && cargo --config run.toml check']) t(c, true);
   const slow = Date.now();

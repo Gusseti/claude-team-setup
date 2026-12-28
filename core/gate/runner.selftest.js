@@ -33,35 +33,77 @@ function repo(name, files) {
   git('init', '-q', '-b', 'staging'); git('add', '-A'); git('commit', '-q', '-m', 'base');
 }
 
-// A stand-in for vitest: it says its words, calls the reporters it is given as vitest does, and writes the report. The files
-// src/red.txt and src/none.txt of the repository plant a failed test and a run with no affected test.
+// A stand-in for vitest: it says its words, calls the reporters it is given as vitest does, "runs" the *.test.ts files it
+// finds (none under e2e/, as a config's include would have it), and writes the report. src/red.txt in its folder plants a
+// failed test, src/none.txt a run with no affected test, and no test imports a lonely.ts.
 const FAKE_VITEST = `
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 const top = process.cwd().replace(/\\\\/g, '/');
 console.log('VT ' + args.join(' '));
-const projects = [{ config: { maxWorkers: 1 } }, { config: { maxWorkers: 31 } }];
+const projects = [{ config: { maxWorkers: 1 } }, { config: { maxWorkers: 31, poolOptions: { forks: { maxForks: 31, minForks: 31 } } } }];
 const vitest = { config: { maxWorkers: 31 }, projects };
 for (const a of args) if (/^--reporter=.*vitest-cap/.test(a)) new (await import(pathToFileURL(a.slice(11)).href)).default().onInit(vitest);
-console.log('held to ' + [vitest.config, ...projects.map((p) => p.config)].map((c) => c.maxWorkers).join(' '));
+console.log('held to ' + [vitest.config, ...projects.map((p) => p.config)].map((c) => c.maxWorkers + '/' + c.minWorkers).join(' ') + ' forks ' + Object.values(projects[1].config.poolOptions.forks));
 if (fs.existsSync('src/none.txt')) { console.log('No affected test files found, exiting with code 0'); process.exit(0); }
+const names = args.filter((a, i) => i > 0 && !a.startsWith('-') && args[i - 1] !== '-t');
+const excluded = args.filter((a) => a.startsWith('--exclude=')).map((a) => a.slice(10, -2));
+const walk = (dir) => fs.readdirSync(dir || '.', { withFileTypes: true }).flatMap((e) => (e.isDirectory()
+  ? (['node_modules', '.git', 'e2e'].includes(e.name) ? [] : walk(dir + e.name + '/'))
+  : (e.name.endsWith('.test.ts') ? [dir + e.name] : [])));
+let files = walk('').filter((f) => !excluded.some((x) => f.startsWith(x)));
+if (args[0] === 'related') files = names[0].endsWith('lonely.ts') ? [] : files;
+else if (names.length) files = files.filter((f) => names.some((n) => (top + '/' + f).startsWith(n)));
+if (!files.length) { console.log('No test files found, exiting with code'); process.exit(args.includes('--passWithNoTests') ? 0 : 1); }
 const red = fs.existsSync('src/red.txt');
-const message = 'AssertionError: expected 2 to be 3\\n    at ' + top + '/src/a.test.ts:2:17\\n    at ' + top + '/node_modules/vitest/x.js:1:1';
+const message = 'AssertionError: expected 2 to be 3\\n    at ' + top + '/' + files[0] + ':2:17\\n    at ' + top + '/node_modules/vitest/x.js:1:1';
 const report = args.find((a) => a.startsWith('--outputFile.json=')).slice(18);
-fs.writeFileSync(report, JSON.stringify({ numPassedTests: 1, numFailedTests: red ? 1 : 0, numPendingTests: 0, numTodoTests: 0,
-  testResults: [{ name: top + '/src/a.test.ts', status: red ? 'failed' : 'passed', message: '', assertionResults: red ? [{ status: 'failed', fullName: 'adds wrong', failureMessages: [message] }] : [] }] }));
+fs.writeFileSync(report, JSON.stringify({ numPassedTests: files.length, numFailedTests: red ? 1 : 0, numPendingTests: 0, numTodoTests: 0,
+  testResults: files.map((f, i) => ({ name: top + '/' + f, status: red && !i ? 'failed' : 'passed', message: '', assertionResults: red && !i ? [{ status: 'failed', fullName: 'adds wrong', failureMessages: [message] }] : [] })) }));
 process.exit(red ? 1 : 0);
 `;
 
+const VITEST = {
+  'node_modules/vitest/vitest.mjs': FAKE_VITEST,
+  'node_modules/vitest/package.json': '{ "version": "5.0.0" }\n',
+};
+const NAMES_VITEST = '{ "devDependencies": { "vitest": "5.0.0" } }\n';
+
+/** A repository with several Vitest projects: no folder with tests of its own is left out. */
+async function vitestRoots() {
+  const test2 = "// line 1\n// line 2\n";
+  repo('vt-two', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': 'export default {}\n', 'src/a.test.ts': test2,
+    'server/package.json': NAMES_VITEST, 'server/vitest.config.ts': 'export default {}\n', 'server/s.test.ts': test2, ...VITEST,
+  });
+  write('vt-two/server/src/red.txt', 'x\n');
+  check(await test('vt-two', {}, '--all'), 1, [/FAIL server\/s\.test\.ts > adds wrong/, /Tests: +1 failed, 2 passed, 3 total/], 'a project below another');
+  // No config beside one folder, none above it: the other folder's tests run too.
+  repo('vt-side', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'packages/a/vitest.config.ts': 'export default {}\n',
+    'packages/a/a.test.ts': test2, 'packages/b/b.test.ts': test2, ...VITEST,
+  });
+  check(await test('vt-side', {}, '--all', '--full'), 0, [/^VT run --exclude=packages\/a\/\*\* --reporter/m, /Tests: +2 passed, 2 total/], 'two folders side by side');
+  // The config above lists the folder: it runs once, as a project of that one.
+  repo('vt-listed', {
+    '.gitignore': 'node_modules\n', 'package.json': NAMES_VITEST, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } }\n",
+    'packages/a/vitest.config.ts': 'export default {}\n', 'packages/a/a.test.ts': test2, ...VITEST,
+  });
+  check(await test('vt-listed', {}, '--all', '--full'), 0, [/^VT run --reporter/m, /Tests: +1 passed, 1 total/], 'a listed project');
+}
+
 async function vitestCases() {
+  await vitestRoots();
   repo('vt', {
     '.gitignore': 'node_modules\n',
     'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n',
     'vite.config.ts': 'export default {}\n',
     'src/a.ts': 'export const two = 2\n',
     'src/a.test.ts': "import './a'\n// line 2\n",
-    'node_modules/vitest/vitest.mjs': FAKE_VITEST,
+    'src/lonely.ts': 'export const one = 1\n',
+    'e2e/x.test.ts': '\n',
+    ...VITEST,
   });
   const cwd = fwd('vt');
   const git = (...a) => execFileSync('git', a, { cwd, env });
@@ -76,7 +118,7 @@ async function vitestCases() {
   check(changed, 0, [/no file named, so this runs what your changes touch: vitest run --changed=\w{8} --passWithNoTests$/m, /^VT run --changed=\w{40} --passWithNoTests --reporter=default --reporter=json /m, ...green, /Tests: +1 passed, 1 total/], 'a source changed');
   // Every project is held to the workers of the run, and a smaller number of its own stays.
   const n = /slipway: vitest, (\d+) worker/.exec(changed.out)[1];
-  assert.match(changed.out, new RegExp(`held to ${n} 1 ${n}\\b`), changed.out);
+  assert.match(changed.out, new RegExp(`held to ${n}/1 1/1 ${n}/1 forks ${n},${n}\\b`), changed.out);
   write('vt-green.txt', changed.out);
   check(await why('vt', fwd('vt-green.txt')), 0, /nothing here is red/, 'a saved green run of vitest');
 
@@ -100,18 +142,30 @@ async function vitestCases() {
 
   // Names, a filter, --all, and what would hold the place in the queue.
   check(await test('vt', {}, '--full', 'src/a.test.ts', '-t', 'adds'), 0, [/^VT run \S+\/vt\/src\/a\.test\.ts -t adds --reporter/m, /slipway: pass/], 'a test file');
-  check(await test('vt/src', {}, '--full', 'a.ts'), 0, /^VT related --run \S+\/vt\/src\/a\.ts --reporter/m, 'a source file');
+  check(await test('vt/src', {}, '--full', 'a.ts'), 0, /^VT related --run \S+\/vt\/src\/a\.ts --passWithNoTests --reporter/m, 'a source file');
   check(await test('vt', {}, '--full', '--all'), 0, /^VT run --reporter/m, '--all');
+  // Named, and no test of it ran: red, and it says which.
+  check(await test('vt', {}, 'src/a.test.ts', 'e2e/x.test.ts'), 1, /SUITE FAIL e2e\/x\.test\.ts: named, but vitest ran no test of it/, 'a test file outside the include');
+  check(await test('vt', {}, 'src/a.ts', 'src/lonely.ts'), 1, /SUITE FAIL src\/lonely\.ts: no test imports this file/, 'a source file without tests');
+  // vitest 4 does not see every changed file: every test runs, and the saved output still reads green.
+  write('vt/node_modules/vitest/package.json', '{ "version": "4.1.2" }\n');
+  add('src/a.ts');
+  const old = await test('vt', {}, '--full');
+  check(old, 0, [/every test, because vitest 4\.1\.2 does not see every changed file/, /^VT run --reporter/m], 'vitest 4');
+  write('vt-old.txt', old.out);
+  check(await why('vt', fwd('vt-old.txt')), 0, /nothing here is red/, 'a saved green run of vitest 4');
   check(await test('vt', {}, '--watch'), 2, /--watch keeps vitest open/, 'watch');
   check(await test('vt', {}, 'nothing.ts'), 2, /no such file or folder: nothing\.ts/, 'no such file');
   // A raw vitest run through heavy.sh (the queue hook): held to the grant, not where less is asked for.
   const held = async (config, command, more = {}) => {
     write('vt/vite.config.ts', `export default { test: { ${config} } }\n`);
-    const r = await sh('heavy.sh', 'vt', { JT_SLOT_HELD: '1', TD_WORKERS: '3', ...more }, [`echo "got=\${VITEST_MAX_WORKERS:-none}" ${command}`]);
-    return /got=(\S+)/.exec(r.out)?.[1] ?? r.out;
+    const r = await sh('heavy.sh', 'vt', { JT_SLOT_HELD: '1', TD_WORKERS: '3', ...more }, [`echo "got=\$VITEST_MAX_WORKERS/\$VITEST_MAX_FORKS/\$VITEST_MAX_THREADS" ${command}`]);
+    return /got=(\d+)\/\1\/\1\b/.exec(r.out)?.[1] ?? r.out;
   };
-  for (const [config, command, want, more] of [['', '', '3'], ['maxWorkers: 8', '', '3'], ['maxWorkers: Number(process.env.JT_WORKERS) || 4', '', '3'], ['maxWorkers: 1', '', 'none'],
-    ['fileParallelism: false', '', 'none'], ['', '--no-file-parallelism', 'none'], ['', '--maxWorkers=2', 'none'], ['', '--maxWorkers 12', '3'], ['', '', '2', { VITEST_MAX_WORKERS: '2' }], ['', '', '3', { VITEST_MAX_WORKERS: '16' }]]) {
+  // The smallest number asked for anywhere counts, and a serial script or config never takes the limit away.
+  for (const [config, command, want, more] of [['', '', '3'], ['maxWorkers: 8', '', '3'], ['maxWorkers: Number(process.env.JT_WORKERS) || 4', '', '3'], ['maxWorkers: 1', '', '1'],
+    ['fileParallelism: false', '', '1'], ['', '--no-file-parallelism', '1'], ['', '--maxWorkers=2', '2'], ['', '--maxWorkers 12', '3'], ['maxWorkers: 8 }, x: { maxWorkers: 2', '', '2'],
+    ['', '', '2', { VITEST_MAX_WORKERS: '2', VITEST_MAX_FORKS: '2', VITEST_MAX_THREADS: '2' }], ['', '', '3', { VITEST_MAX_WORKERS: '16' }]]) {
     assert.strictEqual(await held(config, command, more), want, `heavy.sh: ${config} ${command} ${JSON.stringify(more ?? {})}`);
   }
   repo('vt-bare', { 'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n', 'a.test.ts': '\n' });

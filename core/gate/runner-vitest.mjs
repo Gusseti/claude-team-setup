@@ -1,8 +1,12 @@
 // The runner for Vitest (see runner.mjs): `vitest run`. Without names it runs the tests that import, themselves or through
 // others, a file the worktree changes against the integration branch (vitest's --changed). Every test runs when a lock
-// file, package.json, a tsconfig or a vite config changed. A file that a test only reads from disk is not seen.
+// file, package.json, a tsconfig or a vite config changed, and always with vitest 4 and older, whose --changed misses
+// deleted files and more. A file that a test only reads from disk is not seen.
 // Names: a test file or folder runs as it is, another file runs the tests that import it (vitest related), -t <name>
-// filters, --all runs everything, and vitest's options are handed over.
+// filters, --all runs everything, and vitest's options are handed over. A named file or folder of which no test ran
+// makes the run red.
+// Several projects: every folder with its own vite config or package.json that names vitest runs by itself, and the one
+// above leaves it out, unless that one lists it in its `projects`.
 // Workers: vitest-cap.mjs holds maxWorkers to what the run was given; a smaller number, and one file at a time, stay.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,8 +17,8 @@ import { failuresOf, git, readJson, slash } from './why-note.mjs';
 // Of two suites of 33 and 102 test files on 4 workers, the largest process took 135 and 390 MB; rounded up.
 const WORKER_MB = 500;
 const CAP = slash(fileURLToPath(new URL('./vitest-cap.mjs', import.meta.url)));
-const SEEN = ['package.json', 'vite.config.*', 'vitest.config.*'];
-const WHOLE = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|(ts|js)config[^/]*\.json|vite(st)?\.config\.[cm]?[jt]s)$/;
+const SEEN = ['package.json', 'vite.config.*', 'vitest.config.*', 'vitest.workspace.*'];
+const WHOLE = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|(ts|js)config[^/]*\.json|[^/]*vite[^/]*\.config[^/]*\.[cm]?[jt]s|vitest\.(shared|workspace)[^/]*\.[cm]?[jt]s)$/;
 const TEST = /\.(test|spec)(-d)?\.[cm]?[jt]sx?$/;
 const VALUED = new Set(['-t', '--testNamePattern', '-c', '--config', '-r', '--root', '--dir', '--project', '--pool', '--environment', '--testTimeout', '--hookTimeout', '--retry', '--bail', '--shard', '--exclude', '--reporter', '--outputFile', '--maxWorkers', '--mode']);
 const OPEN = /^(-w|--watch|--ui|--standalone)(=(?!false$).*)?$/;
@@ -23,18 +27,58 @@ const NONE = /^\s*No (affected test files|changed files|test files) found/m;
 
 const under = (dir, file) => dir === '.' || file === dir || file.startsWith(`${dir}/`);
 
-/** The folders vitest runs in: those with a vite config under a package.json that names vitest, else the package's own. */
+const depth = (dir) => (dir === '.' ? 0 : dir.split('/').length);
+const found = (top, patterns) => git(top, 'ls-files', '-co', '--exclude-standard', '-z', '--', ...patterns.flatMap((f) => [f, `*/${f}`])).split('\0')
+  .filter((f) => f && !/(^|\/)node_modules\//.test(f) && fs.existsSync(`${top}/${f}`));
+const textOf = (top, files) => files.map((f) => fs.readFileSync(`${top}/${f}`, 'utf8')).join('\n').replace(/^\s*\/\/.*$/gm, '');
+
+/** Whether the config in `parent` names `dir` as one of its projects. Unsure means no: the folder then also runs by itself. */
+function listed(top, configs, parent, dir) {
+  const own = configs.filter((f) => path.posix.dirname(f) === parent);
+  const text = textOf(top, own);
+  if (!/\bprojects\s*:/.test(text) && !own.some((f) => path.posix.basename(f).startsWith('vitest.workspace.'))) return false;
+  const rel = path.posix.relative(parent, dir);
+  let named = false;
+  for (const [, , quoted] of text.matchAll(/(?<!\b(?:name|environment)\s*:\s*)(['"`])((?:(?!\1)[^\n])+)\1/g)) {
+    const not = quoted.startsWith('!');
+    const glob = quoted.slice(not ? 1 : 0).replace(/^\.\//, '').replace(/\/vite[^/]*\.config[^/]*$/, '').replace(/\/+$/, '');
+    const match = glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*/g, (m) => (m === '**' ? '.*' : '[^/]*'));
+    if (!new RegExp(`^${match}$`).test(rel)) continue;
+    if (not) return false;
+    named = true;
+  }
+  return named;
+}
+
+/**
+ * The folders vitest runs in: {dir, nested, tests}. A candidate has a vite config under a package.json that names vitest,
+ * or is such a package's own folder. One under another runs by itself when it has tests of its own (or says what to
+ * include) and the one above does not list it; `nested` is what a folder leaves to those below, `tests` whether it has
+ * a test file of its own.
+ */
 function rootsOf(top) {
-  const files = git(top, 'ls-files', '-co', '--exclude-standard', '-z', '--', ...SEEN.flatMap((f) => [f, `*/${f}`])).split('\0')
-    .filter((f) => f && !/(^|\/)node_modules\//.test(f) && fs.existsSync(`${top}/${f}`));
-  const dirs = (test) => files.filter(test).map((f) => path.posix.dirname(f));
-  const named = dirs((f) => path.posix.basename(f) === 'package.json').filter((dir) => {
+  const files = found(top, SEEN);
+  const configs = files.filter((f) => path.posix.basename(f) !== 'package.json');
+  const named = files.filter((f) => path.posix.basename(f) === 'package.json').map((f) => path.posix.dirname(f)).filter((dir) => {
     const p = readJson(`${top}/${dir}/package.json`);
     return !!(p?.dependencies?.vitest ?? p?.devDependencies?.vitest);
   });
-  const configs = dirs((f) => path.posix.basename(f) !== 'package.json').filter((dir) => named.some((n) => under(n, dir)));
-  const all = [...new Set([...configs, ...named.filter((n) => !configs.some((c) => under(n, c) || under(c, n)))])];
-  return all.filter((dir) => !all.some((other) => other !== dir && under(other, dir))).sort();
+  if (!named.length) return [];
+  const configured = configs.map((f) => path.posix.dirname(f)).filter((dir) => named.some((n) => under(n, dir)));
+  const all = [...new Set([...configured, ...named])].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
+  const tests = found(top, ['*.test.*', '*.spec.*', '*.test-d.*', '*.spec-d.*']).filter((f) => TEST.test(f));
+  const kept = all.filter((dir) => {
+    const above = all.filter((a) => a !== dir && under(a, dir));
+    if (!above.length) return true;
+    const says = /\binclude\s*:/.test(textOf(top, configs.filter((f) => path.posix.dirname(f) === dir)));
+    return (says || tests.some((t) => under(dir, t))) && !above.some((a) => listed(top, configs, a, dir));
+  });
+  const roots = kept.map((dir) => {
+    const nested = kept.filter((d) => d !== dir && under(dir, d));
+    return { dir, nested, tests: tests.some((t) => under(dir, t) && !nested.some((n) => under(n, t))) };
+  });
+  // A package folder without a config or a test of its own only holds the others.
+  return roots.length > 1 ? roots.filter((r) => r.tests || configured.includes(r.dir)) : roots;
 }
 
 /** The installed vitest a run in this folder gets, as node would find it. */
@@ -61,20 +105,30 @@ function words(ctx) {
   return got;
 }
 
-/** What the named files and folders are, per root: all of it, or folders, test files and other files. */
+/** What the named files and folders are, per root: all of it, or folders and test files, and other files. */
 function namedPicks(ctx, roots, names) {
   const picks = new Map();
-  const pick = (root) => picks.get(root) ?? picks.set(root, { all: false, folders: [], tests: [], sources: [] }).get(root);
+  const pick = (root) => picks.get(root) ?? picks.set(root, { all: false, want: [], sources: [] }).get(root);
+  const deepest = [...roots].sort((a, b) => depth(b.dir) - depth(a.dir));
   for (const name of names) {
     const file = ctx.file(name);
     if (!file) ctx.stop(`no such file or folder: ${name} (a test name goes with -t)`);
     const folder = fs.statSync(`${ctx.top}/${file}`).isDirectory();
-    const inside = folder ? roots.filter((r) => under(file, r)) : [];
+    const root = deepest.find((r) => under(r.dir, file));
+    const inside = folder ? roots.filter((r) => under(file, r.dir)) : [];
     for (const r of inside) pick(r).all = true;
-    if (inside.length) continue;
-    const root = roots.find((r) => under(r, file));
-    if (root === undefined) ctx.stop(`no Vitest project holds ${name}`);
-    pick(root)[folder ? 'folders' : TEST.test(file) ? 'tests' : 'sources'].push(`${ctx.top}/${file}`);
+    if (inside.length) {
+      // The folder may also hold tests of the project around it.
+      const around = deepest.find((r) => r.dir !== file && under(r.dir, file));
+      const theirs = found(ctx.top, ['*.test.*', '*.spec.*']).some((t) => under(file, t) && !inside.some((r) => under(r.dir, t)));
+      if (around && theirs) pick(around).want.push(`${ctx.top}/${file}/`);
+      continue;
+    }
+    if (!root) ctx.stop(`no Vitest project holds ${name}`);
+    if (folder) pick(root).want.push(`${ctx.top}/${file}/`);
+    else if (TEST.test(file)) pick(root).want.push(`${ctx.top}/${file}`);
+    // A source file: the projects around its own may hold tests that import it too.
+    else for (const r of roots.filter((r) => under(r.dir, file))) pick(r).sources.push(file);
   }
   return picks;
 }
@@ -84,40 +138,45 @@ function plan(ctx) {
   const roots = rootsOf(ctx.top);
   const notes = [];
   const steps = [];
-  const where = (root) => (root === '.' ? '' : ` in ${root}`);
-  const step = (root, ...what) => steps.push({
-    cwd: root === '.' ? ctx.top : `${ctx.top}/${root}`,
+  const where = (root) => (root.dir === '.' ? '' : ` in ${root.dir}`);
+  const step = (root, what, more = {}) => steps.push({
+    cwd: root.dir === '.' ? ctx.top : `${ctx.top}/${root.dir}`,
     top: ctx.top,
-    argv: [process.execPath, bin(ctx, root), ...what, ...options, ...ctx.rest],
+    argv: [process.execPath, bin(ctx, root.dir), ...what, ...options, ...root.nested.map((d) => `--exclude=${path.posix.relative(root.dir, d)}/**`), ...ctx.rest],
     // How the run is named to the reader: no folders of this machine, and a short commit.
     said: `vitest ${[...what, ...options, ...ctx.rest].join(' ').split(`${ctx.top}/`).join('').replace(/(--changed=\w{8})\w+/, '$1')}${where(root)}`,
+    ...more,
   });
+  // A project of several that has no test of its own is no failure when everything runs.
+  const whole = (root) => step(root, ['run', ...(roots.length > 1 && !root.tests ? ['--passWithNoTests'] : [])]);
   let changedOnly = false;
   if (all || options.some((o) => o.startsWith('--changed='))) {
     if (names.length) ctx.stop('name files, or --all or --changed=<ref>, not both');
-    for (const root of roots) step(root, 'run');
+    roots.forEach(whole);
   } else if (names.length) {
     for (const [root, p] of namedPicks(ctx, roots, names)) {
-      if (p.all) { step(root, 'run'); continue; }
-      if (p.sources.length) step(root, 'related', '--run', ...p.sources, ...p.tests);
-      const run = [...p.folders, ...(p.sources.length ? [] : p.tests)];
-      if (run.length) step(root, 'run', ...run);
+      if (p.all) { whole(root); continue; }
+      for (const source of p.sources) step(root, ['related', '--run', `${ctx.top}/${source}`, '--passWithNoTests'], { source });
+      if (p.want.length) step(root, ['run', ...p.want.map((w) => w.replace(/\/$/, ''))], { want: p.want });
     }
   } else {
     const changed = ctx.changed();
     if (changed.why) {
       notes.push(`this runs every test, because ${changed.why}`);
-      for (const root of roots) step(root, 'run');
+      roots.forEach(whole);
     } else {
       if (!changed.files.length) ctx.stop(`this worktree changes nothing against origin/${changed.branch}: name files, or --all`);
+      changedOnly = true;
       for (const root of roots) {
-        const whole = changed.files.find((f) => WHOLE.test(f) && (under(root, f) || under(path.posix.dirname(f), root)));
-        if (whole) {
-          notes.push(`every test${where(root)}, because ${whole} changed`);
-          step(root, 'run');
-        } else step(root, 'run', `--changed=${changed.base}`, '--passWithNoTests');
+        const config = changed.files.find((f) => WHOLE.test(f) && (under(root.dir, f) || under(path.posix.dirname(f), root.dir)));
+        const version = readJson(path.join(path.dirname(bin(ctx, root.dir)), 'package.json'))?.version ?? 'of an unknown version';
+        const why = config ? `${config} changed` : !(Number.parseInt(version, 10) >= 5) && `vitest ${version} does not see every changed file, as 5 and newer do`;
+        if (why) {
+          notes.push(`every test${where(root)}, because ${why}`);
+          changedOnly = false;
+          whole(root);
+        } else step(root, ['run', `--changed=${changed.base}`, '--passWithNoTests']);
       }
-      changedOnly = steps.every((s) => s.argv.includes('--passWithNoTests'));
       notes.push(`no file named, so this runs what your changes touch: ${steps.map((s) => s.said).join(' ; ')}`);
     }
   }
@@ -145,19 +204,39 @@ function placed(failure, top) {
     break;
   }
   const message = lines.filter((l) => !/^\s+at /.test(l)).join('\n').split(`${top}/`).join('').trim();
-  return { ...failure, message, ...(at ? { at } : {}) };
+  // An error in a hook of a describe leaves no message in the report.
+  return { ...failure, message: message || 'it failed outside its tests: see the log', ...(at ? { at } : {}) };
 }
+
+const seen = (file) => (process.platform === 'win32' ? slash(file).toLowerCase() : slash(file));
 
 function read(step, text) {
   const result = readJson(step.report);
   // No report: either there was nothing to run, or vitest broke, and then its exit code and the log say it.
-  if (!result) return NONE.test(bare(text)) ? { failures: [], passed: 0, failed: 0, skipped: 0 } : null;
-  return {
-    failures: failuresOf(result, step.top).map((f) => placed(f, step.top)),
-    passed: result.numPassedTests,
-    failed: result.numFailedTests,
-    skipped: result.numPendingTests + result.numTodoTests,
+  if (!result && !NONE.test(bare(text))) return null;
+  const ran = (result?.testResults ?? []).map((r) => seen(r.name));
+  // Names are only filters for vitest: a named file outside what its config includes is left out without a word.
+  const left = (step.want ?? []).filter((w) => !ran.some((n) => (w.endsWith('/') ? n.startsWith(seen(w)) : n === seen(w))));
+  const counts = {
+    passed: result?.numPassedTests ?? 0,
+    failed: result?.numFailedTests ?? 0,
+    skipped: (result?.numPendingTests ?? 0) + (result?.numTodoTests ?? 0),
   };
+  return {
+    ...counts,
+    failures: [
+      ...(result ? failuresOf(result, step.top).map((f) => placed(f, step.top)) : []),
+      ...left.map((w) => ({ suite: w.slice(step.top.length + 1), name: '', message: 'named, but vitest ran no test of it: outside what the config includes, or without a test' })),
+    ],
+    // The named source file whose tests this step ran.
+    source: counts.passed + counts.failed + counts.skipped ? step.source : undefined,
+  };
+}
+
+/** The named source files for which no step ran a test. */
+function missed(steps, reads) {
+  return [...new Set(steps.map((s) => s.source).filter(Boolean))].filter((source) => !reads.some((r) => r?.source === source))
+    .map((source) => ({ suite: source, name: '', message: 'no test imports this file, so nothing ran for it: name its test file, or --all' }));
 }
 
 /** The reporters: vitest's own output for the log, its JSON for the summary, and the one that holds the workers. */
@@ -174,4 +253,5 @@ export default {
   workers: (n) => ({ JT_WORKERS: String(n), NO_COLOR: '1' }),
   argv,
   read,
+  missed,
 };

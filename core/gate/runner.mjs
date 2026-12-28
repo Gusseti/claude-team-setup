@@ -118,6 +118,7 @@ function run(dir, workers) {
   const total = { passed: 0, failed: 0, skipped: 0 };
   let code = 0;
   let counted = false;
+  const reads = [];
   for (const [i, planned] of plan.steps.entries()) {
     const step = { ...planned, report: `${dir}/report-${i}.json` };
     const from = fs.statSync(log).size;
@@ -126,6 +127,7 @@ function run(dir, workers) {
     if (ran.error) fs.writeSync(out, `slipway: ${step.argv[0]} did not start: ${ran.error.message}\n`);
     const rc = ran.status ?? 1;
     const read = runner.read(step, fs.readFileSync(log).subarray(from).toString('utf8'), plan);
+    reads.push(read);
     if (read) {
       counted = true;
       failures.push(...read.failures);
@@ -135,6 +137,9 @@ function run(dir, workers) {
     if (!code) code = rc || (read?.failures.length ? 1 : 0);
   }
   fs.closeSync(out);
+  // What a runner was asked to test and no step did.
+  const unran = runner.missed?.(plan.steps, reads) ?? [];
+  if (unran.length) { failures.push(...unran); code ||= 1; }
   const said = [];
   const text = fs.readFileSync(log, 'utf8');
   for (const f of failures.slice(0, SHOWN)) {

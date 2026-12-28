@@ -17,14 +17,23 @@ if [ -n "$cargo" ] && [ -n "${TD_WORKERS:-}" ]; then
     { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "$v=$TD_WORKERS"
   done
 fi
-# Vitest takes every core but one, and VITEST_MAX_WORKERS beats its config and its command line: hold it to the grant, except
-# where one of the two asks for one file at a time or for fewer workers. An npm script hides the command, so no name is looked for.
+# Vitest takes every core but one, and these variables beat its config and its command line: hold it to the grant. Where
+# one file at a time, or fewer workers, are asked for anywhere in the repository, the run gets that number: an npm script
+# hides which of them it is, so the smallest counts. Vitest 2 reads the older names.
 if [ -n "${TD_WORKERS:-}" ]; then
   asked="$line $(git grep --untracked -hE 'maxWorkers|ileParallelism|no-file-parallelism' -- '*vite*.config.*' '*package.json' 2>/dev/null)"
-  few='(maxWorkers|--maxWorkers)[ =:]+([0-9]+)'
-  if ! [[ $asked =~ no-file-parallelism || $asked =~ ileParallelism[\ =:]+false ]] && ! { [[ $asked =~ $few ]] && [ "${BASH_REMATCH[2]}" -le "$TD_WORKERS" ]; }; then
-    { [ "${VITEST_MAX_WORKERS:-0}" -gt 0 ] && [ "${VITEST_MAX_WORKERS}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "VITEST_MAX_WORKERS=$TD_WORKERS"
-  fi
+  most=$TD_WORKERS
+  [[ $asked =~ no-file-parallelism || $asked =~ ileParallelism[\ =:]+false ]] && most=1
+  few='maxWorkers[ =:]+([0-9]+)'
+  while [[ $asked =~ $few ]]; do
+    n=${BASH_REMATCH[1]}
+    [ "$n" -gt 0 ] && [ "$n" -lt "$most" ] && most=$n
+    asked=${asked#*"${BASH_REMATCH[0]}"}
+  done
+  for v in VITEST_MAX_WORKERS VITEST_MAX_FORKS VITEST_MAX_THREADS; do
+    { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$most" ]; } 2>/dev/null || export "$v=$most"
+  done
+  export VITEST_MIN_FORKS=1 VITEST_MIN_THREADS=1
 fi
 # One quoted argument that contains spaces is a whole command line ("npx next build"): run it through bash -c.
 if [ "$#" -eq 1 ] && case "$1" in *" "*) true ;; *) false ;; esac; then bash -c "$1"; else "$@"; fi
