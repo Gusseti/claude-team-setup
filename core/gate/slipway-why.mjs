@@ -29,7 +29,7 @@ const TIMEOUT = /exceeded timeout|timed out|timeout of \d+ ?ms|ETIMEDOUT/i;
 const SUMMARY = /^(FAIL |SUITE FAIL |\.\.\. \d+ more|Test Suites: |Tests: |jt: (exit \d|pass|flaky))/;
 
 // What jt.sh and rdb-lock say about every run; their other lines say that something is wrong.
-const KNOWN = /^(?:jt: (?:--maxWorkers|workers from|exit \d|pass, |full log |flaky|projects: |warning: (?:this run is in the main checkout|node \S+ runs this, )|\d+ MB free RAM carries |\(|an identical run is in progress)|rdb-lock: (?:lane [A-Z]\b|forced lane [A-Z] .*is stopped; starting it|the Redis of lane [A-Z] .*starting it|waiting for a free lane|taking over stale lock ))/;
+const KNOWN = /^(?:jt: (?:--maxWorkers|workers from|exit \d|pass, |full log |flaky|projects: |warning: (?:this run is in the main checkout|node \S+ runs this, )|\d+ MB free RAM carries |\(|an identical run is in progress)|rdb-lock: (?:lane [A-Z]\b|forced lane [A-Z] .*is stopped; starting it|the Redis of lane [A-Z] .*starting it|waiting for a free lane|not in use, its |taking over stale lock ))/;
 // A line of a run that ended (jt.sh, runner.mjs).
 const ENDS = /^(?:jt: (?:exit \d|pass,|full log|flaky|CONTROL|\()|slipway: (?:pass|exit \d+), full log )/;
 // What a run that does start says with `slipway:`. Any other such line refuses or cancels one.
