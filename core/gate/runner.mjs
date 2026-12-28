@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { bare } from './checks.mjs';
 import { teamConfig } from './config.mjs';
 import { git, readJson, slash } from './why-note.mjs';
 import cargo from './runner-cargo.mjs';
@@ -75,10 +76,11 @@ function start(args) {
     stop(`no jest.config file, no Cargo.toml and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
   }
   const plan = runner.plan(ctx);
-  for (const note of plan.notes ?? []) console.error(`slipway: ${note}`);
+  const line = (s) => String(s).replace(/\s+/g, ' ').trim();
+  // One line each: `slipway why` skips the `slipway:` lines of a saved output.
+  for (const note of plan.notes ?? []) console.error(`slipway: ${line(note)}`);
   const dir = runFolder();
   fs.writeFileSync(`${dir}/plan.json`, JSON.stringify({ ...plan, tool: runner.tool, top: ctx.top, full: ctx.full }));
-  const line = (s) => String(s).replace(/\s+/g, ' ').trim();
   const turn = [plan.label, plan.command ?? plan.label, plan.workers ?? '', plan.mb ?? '', ...(plan.locks ?? [])];
   fs.writeFileSync(`${dir}/turn.txt`, turn.map((s) => `${line(s)}\n`).join(''));
   const run = spawnSync('bash', [`${here}/runner-turn.sh`, dir], { cwd: ctx.top, stdio: 'inherit' });
@@ -102,7 +104,7 @@ function run(dir, workers) {
   for (const step of plan.steps) {
     const from = fs.statSync(log).size;
     const argv = runner.argv?.(step.argv, workers) ?? step.argv;
-    const ran = spawnSync(argv[0], argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', out, out] });
+    const ran = spawnSync(argv[0], argv.slice(1), { cwd: step.cwd, env: { ...env, ...step.env }, stdio: ['ignore', out, out] });
     if (ran.error) fs.writeSync(out, `slipway: ${step.argv[0]} did not start: ${ran.error.message}\n`);
     const rc = ran.status ?? 1;
     const read = runner.read(step, fs.readFileSync(log).subarray(from).toString('utf8'), plan);
@@ -123,7 +125,7 @@ function run(dir, workers) {
   }
   if (failures.length > SHOWN) said.push(`... ${failures.length - SHOWN} more failures not shown`);
   // Without a list of failures the end of the log says what happened.
-  if (!failures.length && text.trim() && (code || !counted)) said.push(...tail(text, code ? 20 : 5));
+  if (!failures.length && text.trim() && (code || !counted)) said.push(...tail(text, code ? 20 : 5).map((l) => cut(bare(l).trimEnd(), 400)));
   if (counted) {
     const some = (n, word) => (n ? `${n} ${word}, ` : '');
     said.push(`Tests:       ${some(total.failed, 'failed')}${some(total.skipped, 'skipped')}${total.passed} passed, ${total.passed + total.failed + total.skipped} total`);
@@ -134,10 +136,12 @@ function run(dir, workers) {
     }
   }
   said.push(code ? `slipway: exit ${code}, full log ${log} (what failed: slipway why)` : `slipway: pass, full log ${log}`);
-  if (plan.full) process.stdout.write(text);
+  // A log without a last newline would take the first line of the summary onto its own.
+  if (plan.full && text) process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
   console.log(said.join('\n'));
   const meta = { ticket: Number(process.env.TD_TICKET) || null, top: plan.top, tool: plan.tool, code, time: Math.floor(Date.now() / 1000) };
-  fs.writeFileSync(`${dir}/run.json`, JSON.stringify({ ...meta, label: plan.label, failures }));
+  // said and full: `slipway why` tells these lines of a saved output from what else is in it.
+  fs.writeFileSync(`${dir}/run.json`, JSON.stringify({ ...meta, label: plan.label, failures, said: said.join('\n').split('\n'), full: plan.full }));
   // meta.json is what `slipway why` without a name looks for: only a red run has one.
   if (code) fs.writeFileSync(`${dir}/meta.json`, JSON.stringify(meta));
   return code;
