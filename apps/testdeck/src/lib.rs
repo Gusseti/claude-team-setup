@@ -28,6 +28,7 @@ pub mod priority;
 pub mod progress;
 pub mod raster;
 pub mod removal;
+pub mod routine;
 pub mod scheduler;
 pub mod scripts;
 pub mod staging;
@@ -193,6 +194,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     lanes::spawn_poller(shared.clone());
     let s = shared.clone();
     std::thread::spawn(move || staging::watch(&s));
+    let s = shared.clone();
+    std::thread::spawn(move || routine::watch(&s));
     changes::load(&shared);
     let s = shared.clone();
     std::thread::spawn(move || changes::watch(&s));

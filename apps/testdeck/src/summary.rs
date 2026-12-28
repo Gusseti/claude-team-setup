@@ -7,6 +7,8 @@ use axum::extract::State;
 
 /// So many running jobs get a line of their own.
 const SHOWN: usize = 6;
+/// A gate that waits for Allow this long gets a line, so that somebody tells the owner.
+pub const GATE_TELL_SECS: crate::scheduler::Secs = 10.0 * 60.0;
 
 pub async fn get(State(s): State<Shared>) -> String {
     text(&s)
@@ -35,7 +37,11 @@ fn text(s: &AppState) -> String {
     if running.len() > SHOWN {
         out += &format!("Runs: {} more\n", running.len() - SHOWN);
     }
-    if let Some(q) = queue.first() {
+    // A gate that waits for Allow holds no place, so it is not what comes next.
+    if let Some(q) = queue
+        .iter()
+        .find(|q| !c.sched.gate_waits.contains_key(&q.ticket))
+    {
         out += &format!(
             "Next: {}, {}, has waited {}. {}\n",
             naming::who(&q.req),
@@ -60,7 +66,11 @@ fn text(s: &AppState) -> String {
     if plans.len() > SHOWN {
         out += &format!("Steps of {} more commands\n", plans.len() - SHOWN);
     }
+    out += &c.gate_lines(now, GATE_TELL_SECS).concat();
     out += &crate::landing::text(now);
+    for (_, wrong) in &c.routine {
+        out += &format!("Planned work: {wrong}\n");
+    }
     if let Some(wrong) = &c.staging {
         out += &format!("Staging: {wrong}\n");
     }

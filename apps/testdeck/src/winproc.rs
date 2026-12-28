@@ -6,7 +6,7 @@
 //! shortcut: processes a root spawned before `track` are not members. `track` runs at the grant, before the client
 //! knows it was granted, so only a client that registers late (`/started` with a new pid) has such processes.
 use crate::lanes::Mysqld;
-use crate::scheduler::Ticket;
+use crate::scheduler::{Secs, Ticket};
 use crate::state::{ProcCtl, Usage};
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -370,6 +370,23 @@ fn memory() -> Option<windows::Win32::System::SystemInformation::MEMORYSTATUSEX>
     // SAFETY: `m` is a valid MEMORYSTATUSEX with its length set.
     unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
     Some(m)
+}
+
+/// Seconds since the last key or mouse input of this Windows session; 0 when Windows does not say, and in tests.
+pub fn idle_secs() -> Secs {
+    if cfg!(test) {
+        return 0.0;
+    }
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    if !unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+        return 0.0;
+    }
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    f64::from(now.wrapping_sub(last.dwTime)) / 1000.0
 }
 
 /// Local wall-clock time as minutes after midnight (the night window).

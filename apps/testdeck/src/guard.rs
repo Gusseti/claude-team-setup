@@ -46,6 +46,8 @@ pub struct Guard {
     low_since: Option<Secs>,
     /// The gate already toasted as asking.
     asked: Option<Ticket>,
+    /// Gates whose long wait was told.
+    told_late: HashSet<Ticket>,
 }
 
 /// (time, job CPU seconds) samples since the log last grew, trimmed to the stall time.
@@ -118,14 +120,28 @@ pub fn tick(s: &AppState, now: Secs) {
         )
     };
     let asking = s.gate_asking();
+    let late = {
+        let now = s.now();
+        let c = s.lock();
+        let late = c.sched.gate_waits.iter();
+        late.filter(|(_, since)| now - **since >= crate::summary::GATE_TELL_SECS)
+            .map(|(t, _)| *t)
+            .collect::<HashSet<Ticket>>()
+    };
     let mut guard = s.guard.lock().unwrap_or_else(|e| e.into_inner());
     let g = &mut *guard;
     // Gate ask: a plain toast; Allow / Later live in the window banner and the tray menu (see notify.rs).
     if let Some((t, who)) = asking.filter(|(t, _)| g.asked != Some(*t)) {
         g.asked = Some(t);
-        let body = format!("{who}'s gate can start now. Open Slipway or the tray menu to Allow it, or Later (30 min).");
+        let body = format!("{who}'s gate waits for Allow; other jobs go on. Open Slipway or the tray menu to Allow it, or Later (30 min).");
         notify::toast("Slipway: a gate waits for you", &body);
     }
+    if late.iter().any(|t| !g.told_late.contains(t)) {
+        let body =
+            "A gate has waited 10 minutes for Allow. Press Allow, or tell the Master to allow it.";
+        notify::toast("Slipway: a gate still waits", body);
+    }
+    g.told_late = late;
     let live: HashSet<Ticket> = jobs.iter().map(|j| j.ticket).collect();
     g.activity.retain(|t, _| live.contains(t));
     g.rest.retain(|t, _| live.contains(t));
