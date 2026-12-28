@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { git, slash } from './why-note.mjs';
+import { slash } from './why-note.mjs';
 
 // A build takes more per worker than jest (700 MB): `cargo test --no-run -j 4` of a middle-sized app peaked at 4.5 GB.
 const WORKER_MB = 1200;
@@ -63,16 +63,6 @@ function workspaces(ctx) {
     found.push({ root, target: slash(meta.target_directory), packages });
   }
   return found;
-}
-
-/** The files this worktree changes against the integration branch, or why that cannot be said. */
-function changedFiles(ctx) {
-  const branch = ctx.cfg('TEAM_INTEGRATION_BRANCH', 'staging');
-  let base;
-  try { base = git(ctx.top, 'merge-base', `origin/${branch}`, 'HEAD').trim(); } catch {
-    return { why: `there is no common commit with origin/${branch} (TEAM_INTEGRATION_BRANCH in .claude/team-setup.env)` };
-  }
-  return { branch, files: [...new Set([...lines0(ctx.top, 'diff', '--name-only', '--no-renames', '-z', base), ...lines0(ctx.top, 'ls-files', '-o', '--exclude-standard', '-z')])] };
 }
 
 /** The packages whose Rust sources name this file: compiled in (include_str!) or read by a test. */
@@ -211,7 +201,7 @@ function plan(ctx) {
     let picks;
     if (names.length) picks = namedPicks(ctx, spaces, names);
     else {
-      const changed = changedFiles(ctx);
+      const changed = ctx.changed();
       if (changed.why) {
         notes.push(`this runs every test, because ${changed.why}`);
         picks = new Map(spaces.map((w) => [w, { why: 'all', packages: new Set(), tests: new Map() }]));

@@ -17,6 +17,24 @@ if [ -n "$cargo" ] && [ -n "${TD_WORKERS:-}" ]; then
     { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "$v=$TD_WORKERS"
   done
 fi
+# Vitest takes every core but one, and these variables beat its config and its command line: hold it to the grant. Where
+# one file at a time, or fewer workers, are asked for anywhere in the repository, the run gets that number: an npm script
+# hides which of them it is, so the smallest counts. Vitest 2 reads the older names.
+if [ -n "${TD_WORKERS:-}" ]; then
+  asked="$line $(git grep --untracked -hE 'max(Workers|Forks|Threads)|ileParallelism|no-file-parallelism' -- '*vite*.config.*' '*package.json' 2>/dev/null)"
+  most=$TD_WORKERS
+  [[ $asked =~ no-file-parallelism || $asked =~ ileParallelism[\ =:]+false ]] && most=1
+  few='max(Workers|Forks|Threads)[ =:]+([0-9]+)'
+  while [[ $asked =~ $few ]]; do
+    n=${BASH_REMATCH[2]}
+    [ "$n" -gt 0 ] && [ "$n" -lt "$most" ] && most=$n
+    asked=${asked#*"${BASH_REMATCH[0]}"}
+  done
+  for v in VITEST_MAX_WORKERS VITEST_MAX_FORKS VITEST_MAX_THREADS; do
+    { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$most" ]; } 2>/dev/null || export "$v=$most"
+  done
+  export VITEST_MIN_FORKS=1 VITEST_MIN_THREADS=1
+fi
 # One quoted argument that contains spaces is a whole command line ("npx next build"): run it through bash -c.
 if [ "$#" -eq 1 ] && case "$1" in *" "*) true ;; *) false ;; esac; then bash -c "$1"; else "$@"; fi
 rc=$?
