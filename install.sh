@@ -130,7 +130,7 @@ take_place() {
   for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(holders)" ] && break; sleep 1; done
 }
 guard() {
-  local held go="" md=0
+  local held go=""
   # A set of rule text only needs no turn: see below.
   if [ "$WAIT" -eq 1 ] && ! md_only; then
     if frozen; then freeze_refusal; return 4; fi
@@ -368,7 +368,7 @@ if [ "$APPLY" -eq 1 ]; then
   trap 'exit 130' INT; trap 'exit 143' TERM HUP
   if [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
   # From here a stop would leave old and new files mixed, so the write runs to its end.
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   WRITING=1
 fi
 while IFS='|' read -r scope rel dest st res; do
