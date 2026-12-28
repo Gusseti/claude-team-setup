@@ -5,7 +5,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
 # A cargo build waits for its target folder before it takes a place in the queue (cargo-turn.sh).
 line="$*"; [ "${1:-}" != bash ] || line="${!#}"
-builds='(^|[^[:alnum:]_./-])cargo( +([+][^ ]+|(--color|--config)[ =][^ ]+|-Z *[^ ]+|--?[[:alnum:]_-]+(=[^ ]+)?))* +(test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri +build)($|[^[:alnum:]_-])'
+builds='(^|[^[:alnum:]_./-])cargo( +([+][^ ]+|(--color|--config)[ =][^ ]+|-Z *[^ ]+|--?[[:alnum:]_-]+(=[^ ]+)?))* +(test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri +build)($|[^[:alnum:]_.-])'
 cargo=""; [[ $line =~ $builds ]] && cargo=1
 if [ -n "$cargo" ]; then . "$(dirname "${BASH_SOURCE[0]}")/cargo-turn.sh"; cargo_turn "$(cargo_target_of "$line")"; fi
 slot_take
