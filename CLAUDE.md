@@ -33,6 +33,8 @@ Wishes and small faults are collected and built once a week, together. Only a fa
 
 One case goes on by itself (owner 2026-12-13): when every file the apply would write is a `.md` file, a held slot does not refuse it; the installer prints one line that says so. Reason: replacing rule text cannot break a running test, and on a busy machine a slot is held nearly all the time, so rule text never got installed. A script, a hook, a config file or a pending `settings.json` merge in the set refuses as before, and a freeze refuses every apply, Markdown or not.
 
+On a busy machine there is never a free moment: `bash install.sh --apply --wait` takes a turn in the test queue as a job that runs alone, writes and gives the place back, so no `--force` is needed.
+
 ## What lives where
 
 | Kind | Where it lives | In git? | Who may change it, and how |

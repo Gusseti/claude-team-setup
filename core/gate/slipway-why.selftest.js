@@ -186,7 +186,7 @@ async function main() {
   const requeue = 'jt: --maxWorkers=4\nslipway: low RAM, this run was stopped and requeued\nqueue: waiting for RAM (900 MB free)\njt: --maxWorkers=2\n';
   for (const [what, text] of [
     ['a later command that queued and said nothing', `${green.summary}queue: waiting in Slipway, position 1\n[exited with code 0]\n`],
-    ['lane lines', `rdb-lock: taking over stale lock /t/l (owner pid '1')\nrdb-lock: waiting for a free lane (A pid 1: x)\nrdb-lock: the Redis of lane B (:2) does not answer; starting it for this run\nrdb-lock: forced lane C (MySQL :3) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1, Redis :2)\n${green.summary}`],
+    ['lane lines', `rdb-lock: taking over stale lock /t/l (owner pid '1')\nrdb-lock: waiting for a free lane (A pid 1: x)\nrdb-lock: not in use, its MySQL 9.7.4 or its Redis does not answer: lane C (MySQL :3, Redis :4). Start it and waiting runs take it.\nrdb-lock: the Redis of lane B (:2) does not answer; starting it for this run\nrdb-lock: forced lane C (MySQL :3) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1) is stopped; starting it for this run\nrdb-lock: lane B (MySQL :1, Redis :2)\n${green.summary}`],
     ['fewer workers for RAM', `jt: 3000 MB free RAM carries 1 worker(s), not 4 (TEAM_JT_WORKER_MB 700, reserve 2048 MB)\n${green.summary}`],
     ['another node', `jt: warning: node 26.1.0 runs this, but package.json asks for engines.node ">=20 <23"\n${green.summary}`],
     ['a run that was stopped for RAM and queued again', `${requeue}${stored}`],

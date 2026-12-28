@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **`install.sh --apply --wait`, 2026-12-28 (#8).** It takes a turn in the test queue as a job that runs alone, writes the files and gives the place back, so an install no longer needs a moment in which nothing runs (298 tries in 2 hours found none). Jobs that wait go on waiting. A release freeze still refuses.
+- **`slipway why` is green for a real-database run that waited while another lane was down, 2026-12-28 (#8).** The line `rdb-lock: not in use, ...` read as a red.
 - **`slipway test` for Vitest, owner 2026-12-28 (#8).** It runs the tests that import a file the worktree changes, or all of them and says why, `slipway why` names the failed test, file, line and message, and a raw `vitest run` of an agent goes into the queue. vitest gets no more workers than it was granted. One Vitest project per repository: with more, `slipway test` runs nothing and names `TEAM_TEST_CMD`.
 - **`slipway why` is red for a run that is missing from a saved output, 2026-12-28 (#8).** A run that still waits, was refused or cancelled, and a command that ended with another exit than 0, no longer read as "nothing here is red" behind a green run.
 - **`slipway test` in a project without jest, owner 2026-12-28 (#8).** It runs the command the project names as `TEAM_TEST_CMD`, in the same queue, and `slipway why` shows the end of its log; a project with neither is told what to write and where. A jest project runs as before.
