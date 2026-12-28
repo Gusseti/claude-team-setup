@@ -1,7 +1,7 @@
 // The runner for Vitest (see runner.mjs): `vitest run`. Without names it runs the tests that import, themselves or through
 // others, a file the worktree changes against the integration branch (vitest's --changed). Every test runs when a lock
-// file, package.json, a tsconfig or a vite config changed, and always with vitest 4 and older, whose --changed misses
-// deleted files and more. A file that a test only reads from disk is not seen.
+// file, package.json, a tsconfig or a vite config changed, when a file is deleted or renamed, when the project has type
+// tests (*.test-d.*), and always with vitest 4 and older, whose --changed misses more. A file that a test only reads from disk is not seen.
 // Names: a test file or folder runs as it is, another file runs the tests that import it (vitest related), -t <name>
 // filters, --all runs everything, and vitest's options are handed over. A named file or folder of which no test ran
 // makes the run red.
@@ -122,7 +122,12 @@ function plan(ctx) {
       if (!changed.files.length) ctx.stop(`this worktree changes nothing against origin/${changed.branch}: name files, or --all`);
       const config = changed.files.find((f) => WHOLE.test(f) && (under(root, f) || under(path.posix.dirname(f), root)));
       const version = readJson(path.join(path.dirname(bin(ctx, root)), 'package.json'))?.version ?? 'of an unknown version';
-      const why = config ? `${config} changed` : !(Number.parseInt(version, 10) >= 5) && `vitest ${version} does not see every changed file, as 5 and newer do`;
+      // --changed follows the imports of today: not to a file that is gone, nor from a type test to the types it imports.
+      const gone = changed.files.find((f) => !fs.existsSync(`${ctx.top}/${f}`));
+      const why = (config && `${config} changed`)
+        || (gone && `${gone} is deleted or renamed, and vitest does not pick every test that loads it`)
+        || (found(ctx.top, ['*.test-d.*', '*.spec-d.*']).length > 0 && 'the project has type tests, which vitest does not pick by the types they import')
+        || (!(Number.parseInt(version, 10) >= 5) && `vitest ${version} does not see every changed file, as 5 and newer do`);
       changedOnly = !why;
       if (why) notes.push(`every test, because ${why}`);
       step(why ? ['run'] : ['run', `--changed=${changed.base}`, '--passWithNoTests']);

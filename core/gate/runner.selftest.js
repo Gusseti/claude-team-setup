@@ -145,6 +145,14 @@ async function vitestCases() {
   check(await test('vt', {}), 1, [/no test ran, so the run counts as failed/, /no test imports what this worktree changes/], 'no affected test');
   fs.rmSync(fwd('vt/src/none.txt'));
 
+  // Every test runs where --changed would miss some: a file that is gone, and type tests.
+  fs.rmSync(fwd('vt/src/lonely.ts'));
+  check(await test('vt', {}, '--full'), 0, [/every test, because src\/lonely\.ts is deleted or renamed/, /^VT run --reporter/m], 'a deleted file');
+  write('vt/src/lonely.ts', 'export const one = 1\n');
+  write('vt/src/t.test-d.ts', '\n');
+  check(await test('vt', {}, '--full'), 0, [/every test, because the project has type tests/, /^VT run --reporter/m], 'type tests');
+  fs.rmSync(fwd('vt/src/t.test-d.ts'));
+
   // Names, a filter, --all, and what would hold the place in the queue.
   check(await test('vt', {}, '--full', 'src/a.test.ts', '-t', 'adds'), 0, [/^VT run \S+\/vt\/src\/a\.test\.ts -t adds --reporter/m, /slipway: pass/], 'a test file');
   check(await test('vt/src', {}, '--full', 'a.ts'), 0, /^VT related --run \S+\/vt\/src\/a\.ts --passWithNoTests --reporter/m, 'a source file');
