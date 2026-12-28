@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh: copy this repo's agent-team setup into ~/.claude (or $CLAUDE_HOME).
 #
-#   bash install.sh [--apply] [--force] [--merge-hooks] [--only agents|commands|skills|gate|hooks|claude]
+#   bash install.sh [--apply] [--force | --wait] [--merge-hooks] [--only agents|commands|skills|gate|hooks|claude]
 #   bash install.sh --check [--only SCOPE]
 #   bash install.sh [--apply] --init-project <project folder>
 #   bash install.sh [--apply] --testdeck
@@ -13,6 +13,12 @@
 # --force        --apply is refused (exit 4) while a test-queue slot is held or a gate freeze file is active; --force overrides.
 #                A held slot does not refuse an apply that would write only .md files (rule text cannot break a running
 #                test): one line says so and the apply goes on. A freeze refuses every apply.
+# --wait         with --apply: instead of refusing while jobs run, take a turn in the test queue as a job that runs alone
+#                (the window shows it; in user mode it asks Allow like a gate), write, and give the place back. Jobs that
+#                wait go on waiting and start after it. Only .md files to write: no turn is needed. A freeze still refuses
+#                (exit 4). Stopped while it waits: nothing is written. A stop that comes during the write is ignored: the
+#                write takes a few seconds and runs to its end. Not inside heavy.sh, a test run or the gate. With Slipway's
+#                setting "A gate takes the whole PC" off, other jobs keep running beside the turn, and it refuses (exit 4).
 # settings.json (owner 2026-11-29): settings/hooks.template.json is its team source. --apply merges it in (the dry run shows
 #                what would change, --check lists each difference): missing hook entries are added, the plugins and the
 #                keys of its "settings" block are set to the template's values, every other key and entry stays, and a
@@ -43,13 +49,14 @@
 set -u
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
-APPLY=0; FORCE=0; MERGE=0; CHECK=0; ONLY=""; INIT=""; TESTDECK=0
+APPLY=0; FORCE=0; MERGE=0; CHECK=0; ONLY=""; INIT=""; TESTDECK=0; WAIT=0
 
 usage() { sed -n '2,/^set -u/{/^set -u/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --force) FORCE=1 ;;
+    --wait) WAIT=1 ;;
     --merge-hooks) MERGE=1 ;;
     --check) CHECK=1 ;;
     --testdeck) TESTDECK=1 ;;
@@ -70,32 +77,73 @@ second_homes() {
   local h; for h in $list; do [ "$h" = "$CLAUDE_HOME" ] || printf '%s\n' "$h"; done
 }
 [ "$CHECK" -eq 1 ] && [ "$APPLY" -eq 1 ] && { echo "install: --check never writes; drop --apply" >&2; exit 2; }
+if [ "$WAIT" -eq 1 ] && { [ "$APPLY" -eq 0 ] || [ "$FORCE" -eq 1 ] || [ "$TESTDECK" -eq 1 ] || [ -n "$INIT" ]; }; then
+  echo "install: --wait goes with --apply, and not with --force, --testdeck or --init-project" >&2; exit 2
+fi
 
 # ---- guard (apply only): a held queue slot or an active freeze means agents are running tests on these scripts -------
-guard() {
-  local sd="${TMPDIR:-/tmp}/jt-slots" held="" d p ff until
+FF="${FREEZE_FILE:-$CLAUDE_HOME/gate/freeze.txt}"
+MINE=""   # the Slipway ticket of --wait
+frozen() {
+  local until; until="$(head -1 "$FF" 2>/dev/null)"
+  case "$until" in ""|*[!0-9]*) return 1 ;; esac
+  [ "$(date +%s)" -lt "$until" ]
+}
+freeze_refusal() { echo "install: refused: a release freeze is active ($FF). Wait, or use --force." >&2; }
+# holders: who holds a place in the test queue, the place of this run (--wait) left out
+holders() {
+  local sd="${TMPDIR:-/tmp}/jt-slots" held="" d p st=""
   for d in "$sd"/*/; do
     [ -d "$d" ] || continue
     p="$(cat "$d/pid" 2>/dev/null)"
+    [ "$p" = "$$" ] && continue
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && held="$held ${d%/}"
   done
   # T7: the slot folders above are Slipway's mirrors of its grants (1.0: up to 12), which it may stop writing; its own
   # list of running jobs is what counts, so a broker that answers is asked as well.
-  local st=""
   if command -v curl >/dev/null 2>&1; then
     st="$(curl -s --connect-timeout 1 --max-time 3 "http://127.0.0.1:${TESTDECK_PORT:-47123}/status" 2>/dev/null)"
   fi
-  case "$st" in *'"running":[]'*) ;; *'"running":['*) held="$held testdeck(running jobs)" ;; esac
-  ff="${FREEZE_FILE:-$CLAUDE_HOME/gate/freeze.txt}"
-  until="$(head -1 "$ff" 2>/dev/null)"
-  case "$until" in ""|*[!0-9]*) until="" ;; esac
+  case "$st" in
+    *'"running":[]'*) ;;
+    *'"running":['*)
+      if [ -z "$MINE" ] || ! printf '%s' "$st" | node -e 'const s = JSON.parse(require("fs").readFileSync(0, "utf8")); process.exit(s.running.every((r) => String(r.ticket) === process.argv[1]) ? 0 : 1)' "$MINE" 2>/dev/null; then
+        held="$held testdeck(running jobs)"
+      fi ;;
+  esac
+  printf '%s' "$held"
+}
+# take_place (--wait): the whole queue, as the gate takes it (slots.sh of this repository, so an older install waits too)
+take_place() {
+  local i
+  if [ -n "${JT_SLOT_HELD:-}${GATE_EXCL_HELD:-}" ]; then
+    echo "install: refused: --wait inside heavy.sh, a test run or the gate would wait for itself. Run it on its own." >&2; return 4
+  fi
+  echo "install: waiting for a turn in the test queue (it runs alone)"
+  FREEZE_FILE="$FF"
+  . "$SRC/core/gate/slots.sh"
+  export TD_LABEL="install of the team setup"
+  slot_excl
+  MINE="${TD_TICKET:-}"
+  trap finish EXIT   # slot_excl set its own
+  # The slot folder of a job that has just ended can stand for a moment.
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(holders)" ] && break; sleep 1; done
+}
+guard() {
+  local held go=""
+  # A set of rule text only needs no turn: see below.
+  if [ "$WAIT" -eq 1 ] && ! md_only; then
+    if frozen; then freeze_refusal; return 4; fi
+    take_place || return 4
+  fi
+  held="$(holders)"
   # A held slot refuses only a set that holds a script, a hook or config: replacing rule text cannot break a running test.
-  local go=""
   if [ -n "$held" ]; then
     if md_only; then go="install: a test-queue slot is held:$held, but every file to write is a .md file (rule text cannot break a running test): the apply goes on."
-    else echo "install: refused: a test-queue slot is held:$held (agents are running). Wait, or use --force." >&2; return 4; fi
+    elif [ "$WAIT" -eq 1 ]; then echo "install: refused: a test-queue slot is still held beside this turn:$held. Is \"A gate takes the whole PC\" off in Slipway?" >&2; return 4
+    else echo "install: refused: a test-queue slot is held:$held (agents are running). Wait (--wait takes a turn), or use --force." >&2; return 4; fi
   fi
-  if [ -n "$until" ] && [ "$(date +%s)" -lt "$until" ]; then echo "install: refused: a release freeze is active ($ff). Wait, or use --force." >&2; return 4; fi
+  if frozen; then freeze_refusal; return 4; fi
   [ -z "$go" ] || echo "$go"
   return 0
 }
@@ -197,6 +245,27 @@ starters() {
   for f in slipway slipway.ps1; do echo "$SRC/core/bin/$f|$bin/$f"; done
 }
 
+# sweep: the temp files of a write that was cut short (a write goes to <file>.new.<pid>, then a rename)
+sweep() {
+  local d f
+  while IFS= read -r d; do
+    for f in "$d".new.[0-9]*; do [ -f "$f" ] && rm -f "$f"; done
+  done < <(cd "$SRC" && items | while IFS='|' read -r _ _ d; do printf '%s\n' "$CLAUDE_HOME/$d"; done
+    printf '%s\n' "$CLAUDE_HOME/settings.json" "$CLAUDE_HOME/TEAM-SETUP.md" "$CLAUDE_HOME/gate/team-setup.env"
+    starters | cut -d'|' -f2)
+}
+# finish (EXIT of an apply): sweep, and give the place of --wait back, also when it still waits in the queue
+finish() {
+  local rc=$?
+  [ "$WRITING" -eq 0 ] || sweep
+  if declare -F td_release >/dev/null; then
+    [ -z "${TD_TICKET:-}" ] || _td_post /cancel "{\"ticket\":$TD_TICKET}" 3 >/dev/null
+    td_release "$rc"
+  fi
+  if [ -n "${SLOTDIR:-}" ] && [ "$(cat "$SLOTDIR/excl/pid" 2>/dev/null)" = "$$" ]; then rm -rf "$SLOTDIR/excl"; fi
+  return 0
+}
+
 # testdeck_install: build apps/testdeck with cargo and install it for this user (dry run unless --apply). TESTDECK_INSTALL_DIR and
 # TESTDECK_SHORTCUT_DIR move the two targets (the selftest uses them). Never touches <CLAUDE_HOME>, a running queue or any data folder.
 testdeck_install() {
@@ -293,7 +362,15 @@ selected() {
   done
 }
 # the guard runs here, before the first write, because it reads the list of files to write (md_only uses `selected`)
-if [ "$APPLY" -eq 1 ] && [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
+WRITING=0
+if [ "$APPLY" -eq 1 ]; then
+  trap finish EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM HUP
+  if [ "$FORCE" -eq 0 ]; then guard || exit $?; fi
+  # From here a stop would leave old and new files mixed, so the write runs to its end.
+  trap '' INT TERM HUP PIPE
+  WRITING=1
+fi
 while IFS='|' read -r scope rel dest st res; do
   if [ "$CHECK" -eq 0 ] || [ "$st" != same ]; then printf '%-8s %s\n' "$st" "$dest"; fi
   case "$st" in new) nnew=$((nnew+1)) ;; changed) nchg=$((nchg+1)) ;; same) nsame=$((nsame+1)) ;; esac
@@ -303,6 +380,7 @@ while IFS='|' read -r scope rel dest st res; do
     writefail) put "$SRC/$rel" "$CLAUDE_HOME/$dest" || { echo "install: writing $dest failed" >&2; nfail=$((nfail+1)); } ;;
   esac
 done < <(cd "$SRC" && items | selected | statuses "$APPLY")
+wait $! || { echo "install: the pass over the files did not finish; run it again" >&2; nfail=$((nfail+1)); }
 while IFS= read -r rel; do
   printf '%-8s %s\n' gone "$rel"; nchg=$((nchg+1))
   if [ "$APPLY" -eq 1 ]; then mkdir -p "$BK/$(dirname "$rel")" && mv -f "$CLAUDE_HOME/$rel" "$BK/$rel" || { echo "install: moving $rel to the backup failed" >&2; nfail=$((nfail+1)); }; fi
