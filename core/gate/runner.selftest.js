@@ -1,11 +1,11 @@
-// `slipway test` where there is no jest config (runner.mjs): TEAM_TEST_CMD, the message when nothing is known, the queue
-// and `slipway why` on such a run. Throwaway repositories and a queue of its own in a private temp folder, without the
+// `slipway test` where there is no jest config (runner.mjs): TEAM_TEST_CMD, cargo, the message when nothing is known, the
+// queue and `slipway why` on such a run. The cargo cases build three tiny crates and are skipped without cargo. Throwaway repositories and a queue of its own in a private temp folder, without the
 // Slipway app; no network.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slipway-runner-'));
 const fwd = (...p) => path.join(dir, ...p).replace(/\\/g, '/');
@@ -33,13 +33,69 @@ function repo(name, files) {
   git('init', '-q', '-b', 'staging'); git('add', '-A'); git('commit', '-q', '-m', 'base');
 }
 
+/** Three crates: b depends on a, c stands alone. */
+async function cargoCases() {
+  const manifest = (name, more = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${more}`;
+  repo('rust', {
+    '.gitignore': 'target\n',
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
+    'crates/a/Cargo.toml': manifest('a'),
+    'crates/a/src/lib.rs': 'pub fn two() -> u32 { 2 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_two() { assert_eq!(super::two(), 2); }\n}\n',
+    'crates/b/Cargo.toml': manifest('b', '[dependencies]\na = { path = "../a" }\n'),
+    'crates/b/src/lib.rs': 'pub fn four() -> u32 { a::two() + a::two() }\n',
+    'crates/b/tests/sum.rs': '#[test]\nfn adds() { assert_eq!(b::four(), 4); }\n',
+    'crates/c/Cargo.toml': manifest('c'),
+    'crates/c/src/lib.rs': '#[test]\nfn slow() {\n    println!("threads={}", std::env::var("RUST_TEST_THREADS").unwrap_or_default());\n    std::thread::sleep(std::time::Duration::from_secs(4));\n}\n',
+  });
+  const cwd = fwd('rust');
+  execFileSync('cargo', ['generate-lockfile', '--quiet'], { cwd, env });
+  const git = (...a) => execFileSync('git', a, { cwd, env });
+  const base = () => { git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', 'next'); git('update-ref', 'refs/remotes/origin/staging', 'HEAD'); };
+  const add = (file, text) => fs.appendFileSync(fwd('rust', file), text);
+  base();
+
+  check(await test('rust', {}), 2, /nothing this worktree changes is part of a Rust package/, 'nothing changed');
+  add('README.md', 'y\n');
+  check(await test('rust', {}), 2, /nothing this worktree changes/, 'prose only');
+  base();
+
+  // A changed test target runs alone; its planted red is named by why, with test, file, line and message.
+  add('crates/b/tests/sum.rs', '#[test]\nfn planted() { assert_eq!(b::four(), 5, "four is off"); }\n');
+  check(await test('rust', {}), 101, [/cargo test --no-fail-fast -p b --test sum/, /FAIL crates\/b\/tests\/sum\.rs > planted: .*four is off/, /Tests: +1 failed, 1 passed, 2 total/], 'test file only');
+  check(await why('rust'), 1, [/crates\/b\/tests\/sum\.rs > planted/, /got: .*four is off/, /at crates\/b\/tests\/sum\.rs:4 +fn planted/, /RESULT: 1 failed test;/], 'why names it');
+  base();
+
+  // A changed source runs its package and those that depend on it, not the others.
+  const source = fs.readFileSync(fwd('rust/crates/a/src/lib.rs'), 'utf8');
+  write('rust/crates/a/src/lib.rs', source.replace('{ 2 }', '{ 3 }'));
+  const src = await test('rust', {});
+  check(src, 101, [/cargo test --no-fail-fast -p a -p b$/m, /FAIL crates\/a\/src\/lib\.rs > tests::is_two: /, /FAIL crates\/b\/tests\/sum\.rs > adds: /], 'source of a');
+  write('rust/crates/a/src/lib.rs', source);
+
+  // A file every package may read runs everything, and says why.
+  add('Cargo.lock', '\n');
+  check(await test('rust', {}, '-t', 'is_two'), 0, [/every test, because Cargo\.lock changed/, /--workspace -- is_two/, /slipway: pass/], 'lock file, with a name');
+  base();
+
+  // What the compiler refused.
+  write('rust/crates/b/src/lib.rs', 'pub fn four() -> u32 { "no" }\n');
+  check(await test('rust', {}, '-p', 'b'), 101, /SUITE FAIL crates\/b\/src\/lib\.rs: \[E0308\] mismatched types/, 'compile error');
+  check(await why('rust'), 1, [/got: \[E0308\] mismatched types/, /at crates\/b\/src\/lib\.rs:1 /], 'why on a compile error');
+  write('rust/crates/b/src/lib.rs', 'pub fn four() -> u32 { a::two() + a::two() }\n');
+
+  // Two runs on one target folder: one at a time, and the test threads are the workers given.
+  const two = await Promise.all([1, 2].map(() => test('rust', {}, '--full', '-p', 'c', '--', '--nocapture')));
+  for (const r of two) check(r, 0, [/threads=\d+/, /slipway: pass/], 'both ran');
+  assert.match(two.map((r) => r.out).join(), /queue: waiting for the cargo run that uses this target folder/);
+}
+
 (async () => { try {
   fs.mkdirSync(fwd('tmp'));
   write('gitconfig', '[user]\n name = t\n email = t@t\n[core]\n autocrlf = false\n');
 
   // Nothing is known here: the message says what to write, and where.
   repo('none', {});
-  check(await test('none', {}), 2, [/no jest\.config file and no TEAM_TEST_CMD/, /TEAM_TEST_CMD="<command>"/, /none\/\.claude\/team-setup\.env/], 'no tool');
+  check(await test('none', {}), 2, [/no jest\.config file, no Cargo\.toml and no TEAM_TEST_CMD/, /TEAM_TEST_CMD="<command>"/, /none\/\.claude\/team-setup\.env/], 'no tool');
 
   // The project's own command: its exit code decides, its words and files go behind it, from the top of the worktree.
   repo('own', {
@@ -66,6 +122,8 @@ function repo(name, files) {
   for (const r of both) check(r, 0, /slipway: pass/, 'both ran');
   assert.strictEqual(fs.readFileSync(fwd('marks'), 'utf8'), 'in\nout\nin\nout\n', 'the runs overlap');
   assert.match(both.map((r) => r.out).join(), /queue: waiting for a free test slot/);
+  if (spawnSync('cargo', ['--version']).status !== 0) console.log('runner: no cargo here, so the cargo cases did not run');
+  else await cargoCases();
   console.log('runner: ok');
 } catch (e) {
   console.error(e.message);

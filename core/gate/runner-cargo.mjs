@@ -1,0 +1,293 @@
+// The runner for Rust (see runner.mjs): `cargo test`. Without names it runs what the worktree changes against the
+// integration branch:
+//   a file of a package           that package and every package that depends on it by path
+//   a test target tests/<x>.rs    only that target; another file under tests/, benches/ or examples/: that package only
+//   Cargo.lock, the workspace's Cargo.toml, rust-toolchain, .cargo/config, a file in no package: the whole workspace
+//   *.md, docs/, a dot folder outside the packages, and files outside every workspace: nothing
+// Names: a file or folder runs its package (a test target only itself), -t <name> filters, --all runs everything, -p and
+// cargo's other choices of targets are handed over as they are, and what stands behind -- goes to the test programs.
+// Workers: CARGO_BUILD_JOBS and RUST_TEST_THREADS. Run slipway test on one target folder one at a time (cargo-turn.sh).
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { git, slash } from './why-note.mjs';
+
+// A build takes more per worker than jest (700 MB): `cargo test --no-run -j 4` of a middle-sized app peaked at 4.5 GB.
+const WORKER_MB = 1200;
+const VALUED = new Set(['-p', '--package', '--test', '--bin', '--example', '--bench', '--features', '-F', '--profile', '--target', '--target-dir', '--exclude', '-j', '--jobs', '--manifest-path', '--color', '--config', '-Z', '--message-format']);
+const CHOOSES = /^(-p.*|--package|--workspace|--all-targets|--test|--tests|--lib|--bins|--bin|--doc|--example|--examples|--bench|--benches|--manifest-path)(=|$)/;
+const WHOLE = /^(?:(.*)\/)?(?:Cargo\.lock|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
+const PROSE = /\.md$|(^|\/)\.[^/]+\/|^docs\//i;
+const OWN = /^(?:src|tests|benches|examples)\/|^(?:build\.rs|Cargo\.toml)$/;
+
+const under = (dir, file) => dir === '.' || file === dir || file.startsWith(`${dir}/`);
+const within = (dir, file) => (dir === '.' ? file : file.slice(dir.length + 1));
+const depth = (dir) => (dir === '.' ? 0 : dir.split('/').length);
+const deepest = (list, file, dirOf) => list.filter((x) => under(dirOf(x), file)).sort((a, b) => depth(dirOf(b)) - depth(dirOf(a)))[0];
+const lines0 = (top, ...args) => execFileSync('git', ['-C', top, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\0').filter(Boolean);
+const manifests = (top) => lines0(top, 'ls-files', '-co', '--exclude-standard', '-z', '--', 'Cargo.toml', '*/Cargo.toml').filter((f) => fs.existsSync(`${top}/${f}`));
+
+/** A path cargo names, as a path from the top. */
+function fromTop(top, file) {
+  const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  return slash(path.relative(real(top), real(file))) || '.';
+}
+
+/** Every cargo workspace of the worktree, with its packages; folders and files are paths from the top. */
+function workspaces(ctx) {
+  const found = [];
+  const members = new Set();
+  for (const file of manifests(ctx.top).sort((a, b) => depth(a) - depth(b))) {
+    const dir = path.posix.dirname(file);
+    if (members.has(dir)) continue;
+    const r = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: `${ctx.top}/${dir}`, encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (r.error) ctx.stop(`cargo did not start: ${r.error.message}`);
+    if (r.status) {
+      // A manifest inside a workspace that is no member of it (a fixture, a vendored copy) is not a project of its own.
+      if (found.some((w) => under(w.root, dir))) continue;
+      ctx.stop(`cargo cannot read ${file}: ${r.stderr.trim().split('\n').slice(0, 3).join(' | ')}`);
+    }
+    const meta = JSON.parse(r.stdout);
+    const root = fromTop(ctx.top, meta.workspace_root);
+    if (found.some((w) => w.root === root)) continue;
+    const packages = meta.packages.map((p) => ({
+      name: p.name,
+      dir: fromTop(ctx.top, path.dirname(p.manifest_path)),
+      targets: p.targets.map((t) => ({ name: t.name, kind: t.kind, src: fromTop(ctx.top, t.src_path) })),
+      deps: p.dependencies.filter((d) => d.path).map((d) => ({ dir: fromTop(ctx.top, d.path), dev: d.kind === 'dev' })),
+    }));
+    for (const p of packages) members.add(p.dir);
+    found.push({ root, target: slash(meta.target_directory), packages });
+  }
+  return found;
+}
+
+/** The files this worktree changes against the integration branch, or why that cannot be said. */
+function changedFiles(ctx) {
+  const branch = ctx.cfg('TEAM_INTEGRATION_BRANCH', 'staging');
+  let base;
+  try { base = git(ctx.top, 'merge-base', `origin/${branch}`, 'HEAD').trim(); } catch {
+    return { why: `there is no common commit with origin/${branch} (TEAM_INTEGRATION_BRANCH in .claude/team-setup.env)` };
+  }
+  return { branch, files: [...new Set([...lines0(ctx.top, 'diff', '--name-only', '--no-renames', '-z', base), ...lines0(ctx.top, 'ls-files', '-o', '--exclude-standard', '-z')])] };
+}
+
+/** What the changed files touch: per workspace, why all of it runs, or its packages and test targets. */
+function touched(spaces, files) {
+  const picks = new Map(spaces.map((w) => [w, { why: '', packages: new Set(), tests: new Map() }]));
+  const changed = [];
+  const all = (w, why) => { picks.get(w).why ||= why; };
+  for (const file of files) {
+    const whole = WHOLE.exec(file);
+    if (whole) {
+      const dir = whole[1] ?? '.';
+      for (const w of spaces) if (under(dir, w.root) || under(w.root, dir)) all(w, `${file} changed`);
+      continue;
+    }
+    const w = deepest(spaces, file, (x) => x.root);
+    if (!w) continue;
+    if (file === (w.root === '.' ? 'Cargo.toml' : `${w.root}/Cargo.toml`)) { all(w, `${file} changed`); continue; }
+    let pkg = deepest(w.packages, file, (p) => p.dir);
+    // A package at the top of its workspace does not own every file below it, only its own folders.
+    if (pkg && pkg.dir === w.root && !OWN.test(within(pkg.dir, file))) {
+      if (PROSE.test(within(pkg.dir, file))) continue;
+      if (w.packages.length > 1) pkg = null;
+    }
+    if (!pkg) {
+      if (!PROSE.test(within(w.root, file))) all(w, `${file} is in no package, and a test may read it`);
+      continue;
+    }
+    const test = pkg.targets.find((t) => t.kind.includes('test') && t.src === file);
+    if (test) picks.get(w).tests.set(pkg.name, (picks.get(w).tests.get(pkg.name) ?? new Set()).add(test.name));
+    else if (/^(tests|benches|examples)\//.test(within(pkg.dir, file))) picks.get(w).packages.add(pkg.name);
+    else changed.push({ w, pkg });
+  }
+  // Who depends on a changed package runs too; who only tests with it (dev-dependency) passes it on to nobody.
+  const seen = new Set();
+  while (changed.length) {
+    const { w, pkg } = changed.pop();
+    picks.get(w).packages.add(pkg.name);
+    if (seen.has(pkg.dir)) continue;
+    seen.add(pkg.dir);
+    for (const other of spaces) {
+      for (const p of other.packages) {
+        const uses = p.deps.filter((d) => d.dir === pkg.dir);
+        if (!uses.length) continue;
+        if (uses.some((d) => !d.dev)) changed.push({ w: other, pkg: p });
+        else picks.get(other).packages.add(p.name);
+      }
+    }
+  }
+  return picks;
+}
+
+/** What the named files and folders are, in the same shape. */
+function namedPicks(ctx, spaces, names) {
+  const picks = new Map(spaces.map((w) => [w, { why: '', packages: new Set(), tests: new Map() }]));
+  for (const name of names) {
+    const file = ctx.file(name);
+    if (!file) ctx.stop(`no such file or folder: ${name} (a test name goes with -t)`);
+    const folder = fs.statSync(`${ctx.top}/${file}`).isDirectory();
+    let some = false;
+    for (const w of spaces) {
+      let inside = folder ? w.packages.filter((p) => under(file, p.dir)) : [];
+      if (!inside.length && deepest(spaces, file, (x) => x.root) === w) inside = [deepest(w.packages, file, (p) => p.dir)].filter(Boolean);
+      for (const pkg of inside) {
+        some = true;
+        const test = !folder && pkg.targets.find((t) => t.kind.includes('test') && t.src === file);
+        if (test) picks.get(w).tests.set(pkg.name, (picks.get(w).tests.get(pkg.name) ?? new Set()).add(test.name));
+        else picks.get(w).packages.add(pkg.name);
+      }
+    }
+    if (!some) ctx.stop(`no Rust package holds ${name}`);
+  }
+  return picks;
+}
+
+function words(ctx) {
+  const got = { all: false, chosen: false, names: [], filters: [], options: [] };
+  for (let i = 0; i < ctx.args.length; i++) {
+    const a = ctx.args[i];
+    if (a === '--all') got.all = true;
+    else if (a === '-t' || a === '--testNamePattern') got.filters.push(ctx.args[++i] ?? ctx.stop(`${a} needs a name`));
+    else if (a.startsWith('--testNamePattern=')) got.filters.push(a.slice(a.indexOf('=') + 1));
+    else if (a.startsWith('-')) {
+      got.chosen ||= CHOOSES.test(a);
+      got.options.push(a);
+      if (VALUED.has(a)) got.options.push(ctx.args[++i] ?? ctx.stop(`${a} needs a value`));
+    } else got.names.push(a);
+  }
+  return got;
+}
+
+function plan(ctx) {
+  const { all, chosen, names, filters, options } = words(ctx);
+  const spaces = workspaces(ctx);
+  if (!spaces.length) ctx.stop('no cargo workspace found');
+  const after = [...filters, ...ctx.rest];
+  const notes = [];
+  const steps = [];
+  const step = (w, which) => steps.push({
+    cwd: w.root === '.' ? ctx.top : `${ctx.top}/${w.root}`,
+    argv: ['cargo', 'test', '--no-fail-fast', ...which, ...options, ...(after.length ? ['--', ...after] : [])],
+    top: ctx.top,
+    target: w.target,
+    targets: w.packages.flatMap((p) => p.targets),
+  });
+  const where = (w) => (w.root === '.' ? '' : ` in ${w.root}`);
+  if (chosen) {
+    if (names.length || all) ctx.stop('name files, or --all, or choose targets as cargo does (-p, --test, ...), not two of them');
+    const from = ctx.file(ctx.from) ?? '.';
+    const w = deepest(spaces, from, (x) => x.root) ?? (spaces.length === 1 ? spaces[0] : ctx.stop('there is more than one cargo workspace: start this inside the one you mean'));
+    step(w, []);
+  } else if (all) {
+    for (const w of spaces) step(w, ['--workspace']);
+  } else {
+    let picks;
+    if (names.length) picks = namedPicks(ctx, spaces, names);
+    else {
+      const changed = changedFiles(ctx);
+      if (changed.why) {
+        notes.push(`this runs every test, because ${changed.why}`);
+        picks = new Map(spaces.map((w) => [w, { why: 'all', packages: new Set(), tests: new Map() }]));
+      } else {
+        picks = touched(spaces, changed.files);
+        for (const [w, p] of picks) if (p.why) notes.push(`every test${where(w)}, because ${p.why}`);
+      }
+    }
+    for (const [w, p] of picks) {
+      if (p.why) { step(w, ['--workspace']); continue; }
+      const whole = [...p.packages].sort();
+      if (whole.length === w.packages.length) step(w, ['--workspace']);
+      else if (whole.length) step(w, whole.flatMap((n) => ['-p', n]));
+      for (const [name, tests] of p.tests) if (!p.packages.has(name)) step(w, ['-p', name, ...[...tests].sort().flatMap((t) => ['--test', t])]);
+    }
+    if (!steps.length) ctx.stop(`nothing this worktree changes is part of a Rust package: name files, or --all`);
+  }
+  const said = (s) => s.argv.join(' ');
+  if (!names.length && !chosen && !all) notes.push(`no file named, so this runs what your changes touch: ${steps.map(said).join(' ; ')}`);
+  return { label: said(steps[0]) + (steps.length > 1 ? ` (+${steps.length - 1})` : ''), command: steps.map(said).join(' ; '), steps, notes, mb: WORKER_MB, locks: [...new Set(steps.map((s) => s.target))] };
+}
+
+// --- what failed, from libtest's and rustc's own words ---
+
+const PANIC = /^thread '.*'(?: \(\d+\))? panicked at (.+?):(\d+):\d+:\s*$/;
+
+function read(step, text) {
+  const all = text.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/);
+  const failures = [];
+  const total = { passed: 0, failed: 0, skipped: 0 };
+  const top = step.top;
+  const at = (file, line) => {
+    const rel = fromTop(top, path.resolve(step.cwd, file));
+    return { file: rel.startsWith('..') || path.isAbsolute(rel) ? slash(file) : rel, line: Number(line) };
+  };
+  const add = (f) => { if (!failures.some((x) => x.suite === f.suite && x.name === f.name && x.message === f.message && x.at?.line === f.at?.line)) failures.push(f); };
+
+  let part = null; // the test program whose output this is
+  const close = () => {
+    if (!part) return;
+    for (const name of part.red) if (!part.told.has(name)) add({ suite: part.suite, name, message: 'failed, and said nothing' });
+    if (part.crashed && !part.counted) add({ suite: part.suite, name: '', message: `the test program ended without a result: ${part.crashed}` });
+    part = null;
+  };
+  const open = (suite) => { close(); part = { suite, red: new Set(), told: new Set(), counted: false, crashed: '' }; };
+
+  for (let i = 0; i < all.length; i++) {
+    const line = all[i];
+    let m;
+    if ((m = /^\s+Running (?:unittests )?(.+) \((.+)\)\s*$/.exec(line))) {
+      const file = slash(m[1]);
+      const program = path.basename(slash(m[2])).replace(/(-[0-9a-f]{16})?(\.exe)?$/, '').replace(/-/g, '_');
+      const target = step.targets.find((t) => t.name.replace(/-/g, '_') === program && (t.src === file || t.src.endsWith(`/${file}`)));
+      open(target ? target.src : file);
+    } else if ((m = /^\s+Doc-tests (\S+)/.exec(line))) {
+      open(`doc tests of ${m[1]}`);
+    } else if (!part) {
+      // Before the first program runs: what the compiler refused.
+      if (!(m = /^error(\[E\d+\])?: (.+)$/.exec(line))) continue;
+      const found = all.slice(i + 1, i + 6).map((l) => /^\s*--> (.+?):(\d+):\d+/.exec(l)).find(Boolean);
+      if (found) { const place = at(found[1], found[2]); add({ suite: place.file, name: '', message: `${m[1] ?? ''} ${m[2]}`.trim(), at: place }); }
+    } else if ((m = /^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;/.exec(line))) {
+      part.counted = true;
+      total.passed += Number(m[1]);
+      total.failed += Number(m[2]);
+      total.skipped += Number(m[3]);
+    } else if ((m = /^test (.+?)(?: - should panic)? \.\.\. FAILED$/.exec(line))) {
+      part.red.add(m[1]);
+    } else if ((m = /process didn't exit successfully: .*\((.+)\)\s*$/.exec(line))) {
+      part.crashed = m[1];
+    } else if ((m = /^---- (.+) stdout ----$/.exec(line))) {
+      const name = m[1];
+      const block = [];
+      while (i + 1 < all.length && !/^---- .+ stdout ----$|^failures:$|^test result: /.test(all[i + 1])) block.push(all[++i]);
+      const panic = block.findIndex((l) => PANIC.test(l));
+      let said = panic < 0 ? block : block.slice(panic + 1);
+      const note = said.findIndex((l) => /^note: |^stack backtrace:/.test(l));
+      if (note >= 0) said = said.slice(0, note);
+      said = said.filter((l) => l.trim());
+      const found = panic < 0 ? null : PANIC.exec(block[panic]);
+      const doc = /^(.+?) - .*\(line (\d+)\)$/.exec(name);
+      add({ suite: part.suite, name, message: (panic < 0 ? said.slice(-6) : said.slice(0, 8)).join('\n') || 'failed, and said nothing', ...(doc ? { at: at(doc[1], doc[2]) } : found ? { at: at(found[1], found[2]) } : {}) });
+      part.told.add(name);
+    }
+  }
+  close();
+  return { failures, ...total };
+}
+
+function workers(n, env) {
+  const most = (key) => String(Math.min(n, Number(env[key]) > 0 ? Number(env[key]) : n));
+  return { CARGO_BUILD_JOBS: most('CARGO_BUILD_JOBS'), RUST_TEST_THREADS: most('RUST_TEST_THREADS'), CARGO_TERM_COLOR: 'never' };
+}
+
+/** The caller's own -j and --test-threads, held to the workers the run was given. */
+function argv(list, n) {
+  const held = (v) => (Number(v) > 0 ? String(Math.min(n, Number(v))) : v);
+  return list.map((a, i) => {
+    if (/^(-j|--jobs|--test-threads)$/.test(list[i - 1] ?? '')) return held(a);
+    return a.replace(/^(-j|--jobs=|--test-threads=)(\d+)$/, (_, flag, v) => flag + held(v));
+  });
+}
+
+export default { tool: 'cargo', used: (ctx) => manifests(ctx.top).length > 0, plan, workers, argv, read };

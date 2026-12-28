@@ -3,8 +3,9 @@
 // One runner per other test tool, runner-<tool>.mjs, answers five things:
 //   used(ctx)         is this tool used here
 //   plan(ctx)         which files are tests, and the commands for the named files or for what changed
-//                     -> { label, steps: [{ cwd, argv }], notes: [] }
+//                     -> { label, steps: [{ cwd, argv }], notes: [], mb?: MB per worker, locks?: cargo target folders }
 //   workers(n, env)   how to hold it to n workers: the environment to add
+//   argv(argv, n)     (when the command line itself can name more) the same, held to n
 //   read(step, text)  what failed: { failures: [{ suite, name, message, at }], passed, failed, skipped }, or null when only
 //                     the exit code can say
 // This file does the rest: the place in the queue (runner-turn.sh), the run folder `slipway why` reads, and the summary.
@@ -16,10 +17,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { teamConfig } from './config.mjs';
 import { git, readJson, slash } from './why-note.mjs';
+import cargo from './runner-cargo.mjs';
 import command from './runner-command.mjs';
 
 // The first that is used here answers: what the project names itself comes before what is guessed from its files.
-const RUNNERS = [command];
+const RUNNERS = [command, cargo];
 const SHOWN = 30;
 const here = slash(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -70,14 +72,15 @@ function start(args) {
   const ctx = context(args);
   const runner = RUNNERS.find((r) => r.used(ctx));
   if (!runner) {
-    stop(`no jest.config file and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
+    stop(`no jest.config file, no Cargo.toml and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
   }
   const plan = runner.plan(ctx);
   for (const note of plan.notes ?? []) console.error(`slipway: ${note}`);
   const dir = runFolder();
   fs.writeFileSync(`${dir}/plan.json`, JSON.stringify({ ...plan, tool: runner.tool, top: ctx.top, full: ctx.full }));
   const line = (s) => String(s).replace(/\s+/g, ' ').trim();
-  fs.writeFileSync(`${dir}/turn.txt`, `${line(plan.label)}\n${line(plan.command ?? plan.label)}\n${plan.workers ?? ''}\n`);
+  const turn = [plan.label, plan.command ?? plan.label, plan.workers ?? '', plan.mb ?? '', ...(plan.locks ?? [])];
+  fs.writeFileSync(`${dir}/turn.txt`, turn.map((s) => `${line(s)}\n`).join(''));
   const run = spawnSync('bash', [`${here}/runner-turn.sh`, dir], { cwd: ctx.top, stdio: 'inherit' });
   return run.status ?? 1;
 }
@@ -98,7 +101,8 @@ function run(dir, workers) {
   let counted = false;
   for (const step of plan.steps) {
     const from = fs.statSync(log).size;
-    const ran = spawnSync(step.argv[0], step.argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', out, out] });
+    const argv = runner.argv?.(step.argv, workers) ?? step.argv;
+    const ran = spawnSync(argv[0], argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', out, out] });
     if (ran.error) fs.writeSync(out, `slipway: ${step.argv[0]} did not start: ${ran.error.message}\n`);
     const rc = ran.status ?? 1;
     const read = runner.read(step, fs.readFileSync(log).subarray(from).toString('utf8'), plan);
