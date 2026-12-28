@@ -45,6 +45,8 @@ pub struct Tree {
     pub edited: f64,
     /// Somebody worked in it, and nothing is left that is not in the integration branch.
     pub finished: bool,
+    /// The main checkout of its project.
+    pub project: Option<PathBuf>,
 }
 
 /// A passed quick check: the step before the review.
@@ -90,6 +92,10 @@ pub struct Change {
     pub title: String,
     pub team: String,
     pub folder: String,
+    /// The main checkout of its project, when a worktree of it was seen.
+    pub project: Option<PathBuf>,
+    /// "owner/name" its landing named; empty before that.
+    pub repo: String,
     /// When its worktree was made or its change before this one went live, else when its landing began.
     pub since: Secs,
     pub step: Step,
@@ -157,7 +163,7 @@ impl Changes {
     pub fn list(
         &self,
         landings: &[Landing],
-        job: &dyn Fn(&str) -> Job,
+        job: &dyn Fn(Option<&Path>, &str) -> Job,
         now: Secs,
         zero: f64,
     ) -> Vec<Change> {
@@ -175,6 +181,8 @@ impl Changes {
                 title: l.title.clone(),
                 team: l.team.clone(),
                 folder: l.folder.clone(),
+                project: tree(&l.folder).and_then(|t| t.project.clone()),
+                repo: l.repo.clone(),
                 since: tree(&l.folder).map_or(l.since, since),
                 step: l.step,
                 stop: l.stop.clone(),
@@ -187,7 +195,7 @@ impl Changes {
             if known || gone || t.finished {
                 continue;
             }
-            let job = job(&t.folder);
+            let job = job(t.project.as_deref(), &t.folder);
             let review = self.reviews.get(&t.folder);
             let ran = match job {
                 Job::Runs(_) | Job::Waits(_) => f64::INFINITY,
@@ -206,6 +214,8 @@ impl Changes {
                 title: review.map_or_else(|| t.folder.clone(), |r| r.title.clone()),
                 team,
                 folder: t.folder.clone(),
+                project: t.project.clone(),
+                repo: String::new(),
                 since: since(t),
                 step,
                 stop: None,
@@ -262,17 +272,25 @@ pub fn waiting(job: &str) -> String {
     format!("waiting to run {}", kind(job))
 }
 
-/// What the jobs of a folder say now.
-pub fn job_of(c: &Core, folder: &str) -> Job {
+/// What the jobs of a folder of this project say now.
+pub fn job_of(c: &Core, project: Option<&Path>, folder: &str) -> Job {
     let name = |req| crate::naming::name(&req).name;
-    if let Some(r) = c.sched.running.iter().find(|r| r.req.requester == folder) {
+    // Two projects may name a worktree alike; a job from a folder of no known project counts for both.
+    let ours = |cwd: &str| {
+        let of = c.projects.of(cwd);
+        of.is_none_or(|p| project.is_none_or(|root| p.root == root))
+    };
+    let of = |requester: &str, cwd: &str| requester == folder && ours(cwd);
+    let mut running = c.sched.running.iter();
+    if let Some(r) = running.find(|r| of(&r.req.requester, &r.req.cwd)) {
         return Job::Runs(name((&r.req).into()));
     }
-    if let Some(q) = c.sched.queue.iter().find(|q| q.req.requester == folder) {
+    let mut queue = c.sched.queue.iter();
+    if let Some(q) = queue.find(|q| of(&q.req.requester, &q.req.cwd)) {
         return Job::Waits(name((&q.req).into()));
     }
     let ended = c.ribbon.iter().filter_map(|d| {
-        let job = d.job.as_ref().filter(|j| j.requester == folder)?;
+        let job = d.job.as_ref().filter(|j| of(&j.requester, &j.cwd))?;
         let at = job.started_unix;
         match d.outcome {
             Outcome::Passed => Some((job.ended_unix, Job::Passed(at))),
@@ -357,21 +375,35 @@ pub fn watch(s: &Shared) {
         if !s.lock().changes.due(now) {
             continue;
         }
-        let busy = busy(s);
-        let found = crate::worktrees::repo(s).and_then(|repo| {
-            look(&repo, s.to_unix(now), &|folder| {
-                busy.iter().any(|b| b == folder)
-            })
-        });
+        let trees = all(s, s.to_unix(now));
         let mut c = s.lock();
-        // Counted from its end, so a slow PC gets its pause too. A look that failed keeps the list as it was.
+        // Counted from its end, so a slow PC gets its pause too.
         c.changes.looked = Some(s.now());
-        if let Ok(trees) = found {
-            c.changes.trees = trees;
-        }
+        c.changes.trees = trees;
         drop(c);
         s.repaint();
     }
+}
+
+/// The worktrees of every project that hold a change. A project whose look failed keeps its part of the list.
+fn all(s: &Shared, now_unix: f64) -> Vec<Tree> {
+    let busy = busy(s);
+    let busy = |folder: &str| busy.iter().any(|b| b == folder);
+    let projects = crate::projects::current(s);
+    let before = s.lock().changes.trees.clone();
+    let mut trees = Vec::new();
+    for p in projects.list() {
+        let found = crate::worktrees::repo_of(s, &p).and_then(|repo| look(&repo, now_unix, &busy));
+        let project = Some(p.root);
+        match found {
+            Ok(found) => trees.extend(found.into_iter().map(|t| Tree {
+                project: project.clone(),
+                ..t
+            })),
+            Err(_) => trees.extend(before.iter().filter(|t| t.project == project).cloned()),
+        }
+    }
+    trees
 }
 
 /// The folders whose jobs run, wait or ended lately.
@@ -416,6 +448,7 @@ pub fn look(repo: &Repo, now_unix: f64, busy: &dyn Fn(&str) -> bool) -> Result<V
             files: files.len(),
             edited,
             finished: log.worked && !left,
+            project: None,
         });
     }
     Ok(trees)
@@ -501,6 +534,7 @@ mod tests {
             files,
             edited: if files == 0 { 0.0 } else { ZERO + edited },
             finished: false,
+            project: None,
         }
     }
 
@@ -529,7 +563,7 @@ mod tests {
 
     /// Step and words of the only row.
     fn row(c: &Changes, job: Job, now: Secs) -> (Step, String) {
-        let list = c.list(&[], &|_| job.clone(), now, ZERO);
+        let list = c.list(&[], &|_, _| job.clone(), now, ZERO);
         assert_eq!(list.len(), 1, "{list:?}");
         (list[0].step, list[0].note.clone())
     }
@@ -574,14 +608,14 @@ mod tests {
         let runs = Job::Runs("Tests".into());
         let review = said(Step::Review, "quick checks passed, now the review");
         assert_eq!(row(&c, runs, 210.0), review, "a reviewer may run tests");
-        let list = c.list(&[], &|_| Job::Nothing, 210.0, ZERO);
+        let list = c.list(&[], &|_, _| Job::Nothing, 210.0, ZERO);
         assert_eq!(
             (list[0].pr, &*list[0].title, &*list[0].team, list[0].since),
             (Some(5), "Scans", "B70", 10.0)
         );
         // The review asked for a repair: back to Build, and the number stays.
         c.trees[0].edited = ZERO + 300.0;
-        let list = c.list(&[], &|_| Job::Nothing, 310.0, ZERO);
+        let list = c.list(&[], &|_, _| Job::Nothing, 310.0, ZERO);
         assert_eq!((list[0].step, list[0].pr), (Step::Build, Some(5)));
     }
 
@@ -598,7 +632,7 @@ mod tests {
             landing(3, "b3-red", "stopped"),
             landing(9, "elsewhere", "live"),
         ];
-        let list = c.list(&landings, &|_| Job::Nothing, 60.0, ZERO);
+        let list = c.list(&landings, &|_, _| Job::Nothing, 60.0, ZERO);
         let rows: Vec<_> = list.iter().map(|c| (&*c.folder, c.step, c.since)).collect();
         assert_eq!(
             rows,
@@ -619,7 +653,7 @@ mod tests {
         say(&mut c, 110.0, json!({"step": "reading", "team": "B70"}));
         let stopped = [landing(3, "b70-red", "stopped")];
         let shown = |c: &Changes, job: Job| {
-            let list = c.list(&stopped, &|_| job.clone(), 200.0, ZERO);
+            let list = c.list(&stopped, &|_, _| job.clone(), 200.0, ZERO);
             list.into_iter().map(|x| x.folder).collect::<Vec<_>>()
         };
         assert_eq!(shown(&c, Job::Nothing), ["b70-red", "b70-old", "b71-x"]);
@@ -635,7 +669,7 @@ mod tests {
 
     #[test]
     fn finished_landed_and_quiet_worktrees_are_not_shown() {
-        let shown = |c: &Changes, job: Job, now| c.list(&[], &|_| job.clone(), now, ZERO).len();
+        let shown = |c: &Changes, job: Job, now| c.list(&[], &|_, _| job.clone(), now, ZERO).len();
         let mut c = with(vec![tree("b70-x", 2, 100.0)]);
         assert_eq!(shown(&c, Job::Nothing, 100.0 + IDLE), 1);
         assert_eq!(shown(&c, Job::Nothing, 101.0 + IDLE), 0);
@@ -644,7 +678,7 @@ mod tests {
         c.landed("b70-x", ZERO + 150.0);
         assert_eq!(shown(&c, Job::Nothing, 160.0), 0, "git did not fetch yet");
         c.trees[0].edited = ZERO + 170.0;
-        let next = c.list(&[], &|_| Job::Nothing, 180.0, ZERO);
+        let next = c.list(&[], &|_, _| Job::Nothing, 180.0, ZERO);
         assert_eq!(next[0].since, 150.0, "the next change in it");
         c.trees[0].finished = true;
         assert_eq!(shown(&c, Job::Nothing, 180.0), 0);

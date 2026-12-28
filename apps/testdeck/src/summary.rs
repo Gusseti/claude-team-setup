@@ -29,7 +29,7 @@ fn text(s: &AppState) -> String {
     for r in running.iter().take(SHOWN) {
         out += &format!(
             "Runs: {}, {}, for {}\n",
-            naming::who(&r.req),
+            c.projects.label(&r.req.cwd, &naming::who(&r.req)),
             naming::name(&(&r.req).into()).name,
             fmt_dur(now - r.granted_at)
         );
@@ -44,7 +44,7 @@ fn text(s: &AppState) -> String {
     {
         out += &format!(
             "Next: {}, {}, has waited {}. {}\n",
-            naming::who(&q.req),
+            c.projects.label(&q.req.cwd, &naming::who(&q.req)),
             naming::name(&(&q.req).into()).name,
             fmt_dur(now - q.enqueued_at),
             crate::hold::sentence(&c)

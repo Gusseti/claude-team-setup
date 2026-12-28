@@ -386,7 +386,10 @@ fn finished<'a>(
     newest
         .filter_map(|d| Some((d, d.job.as_deref()?)))
         .filter(|(_, job)| {
-            let of = || crate::naming::team_name(&job.requester, &job.cwd, &job.command);
+            let of = || {
+                let team = crate::naming::team_name(&job.requester, &job.cwd, &job.command);
+                snap.projects.label(&job.cwd, &team)
+            };
             team.is_none_or(|t| of() == t)
         })
         .filter(|(_, job)| match filter {
@@ -440,7 +443,7 @@ fn list(
     let changes: Vec<_> = changes.cloned().collect();
     if !changes.is_empty() {
         let (running, queue) = (&snap.running, &snap.queue);
-        landings::show(ui, &changes, snap.turn, snap.now, running, queue);
+        landings::show(ui, &changes, &snap.turns, snap.now, running, queue);
     }
     if narrow && !teams.is_empty() {
         landings::show_teams(ui, teams, snap.now, &mut st.team);
@@ -516,7 +519,8 @@ fn list(
             let keys: Vec<Key> = done.iter().map(|(d, j)| key(d, j)).collect();
             for (i, (d, job)) in done.iter().enumerate() {
                 let place = Place::of(i, &keys, shown_job);
-                if ended(ui, d, job, place).clicked() {
+                let who = snap.projects.label(&job.cwd, &job.requester);
+                if ended(ui, d, job, &who, place).clicked() {
                     pick(st, keys[i]);
                 }
             }
@@ -773,11 +777,11 @@ fn waits(ui: &mut Ui, q: &QueueRow, number: usize, place: Place) -> Response {
     response.on_hover_text(format!("{}\n{command}", q.why))
 }
 
-fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, place: Place) -> Response {
+fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, who: &str, place: Place) -> Response {
     let p = theme::palette(ui);
     let named = crate::naming::name(&job.into());
     let (words, bad) = result(d, job, named.cat);
-    let said = format!("{}, {}, {words}", named.name, job.requester);
+    let said = format!("{}, {who}, {words}", named.name);
     let (rect, response) = ground(ui, key(d, job), &said, None, place);
     let y = rect.center().y;
     let left = rect.left() + theme::PAD;
@@ -802,7 +806,7 @@ fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, place: Place) -> Response {
     let galley = line(ui, &words, 13.0, weight, ink, (right - start) * 0.6);
     let width = right - start - galley.size().x - 14.0;
     put(ui, pos2(right, y), Align2::RIGHT_CENTER, galley);
-    name_and_who(ui, start, y, width, &named.name, &job.requester);
+    name_and_who(ui, start, y, width, &named.name, who);
     response.on_hover_text(crate::naming::shown_command(&job.command))
 }
 
@@ -973,7 +977,8 @@ fn graph(ui: &Ui, snap: &Snapshot, rect: Rect) {
         if response.hovered() {
             let named = crate::naming::name(&job.into());
             let words = result(d, job, named.cat).0;
-            response.on_hover_text(format!("{}, {}: {words}", named.name, job.requester));
+            let who = snap.projects.label(&job.cwd, &job.requester);
+            response.on_hover_text(format!("{}, {who}: {words}", named.name));
         }
     }
     for r in &snap.running {

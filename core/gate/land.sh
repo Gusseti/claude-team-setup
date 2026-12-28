@@ -51,12 +51,14 @@ taken=""   # said in the last line once the integration branch was merged in and
 pr=""; closes=(); note=""; wait_deploy=1; dry=0; full=0; cmds=()
 winpid="$(cat "/proc/$$/winpid" 2>/dev/null || echo $$)"; turn=""; title=""; folder=""
 team="${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"
+# The app keeps one turn line per repository.
+_td_esc repo_json "${TEAM_GH_REPO:-}"
 # report <step> [<place> <message>]: tells the app where this landing is. Short time limit, and every failure is ignored.
 report() {
   [ "$dry" = 0 ] && [ -n "$pr" ] || return 0
   local t w f p m
   _td_esc t "$title"; _td_esc w "$team"; _td_esc f "$folder"; _td_esc p "${2:-}"; _td_esc m "${3:-}"
-  _td_post /landing/step "{\"pr\":$pr,\"win_pid\":$winpid,\"step\":\"$1\",\"title\":\"$t\",\"team\":\"$w\",\"folder\":\"$f\",\"place\":\"$p\",\"message\":\"$m\"}" 2 >/dev/null 2>&1 || true
+  _td_post /landing/step "{\"pr\":$pr,\"win_pid\":$winpid,\"step\":\"$1\",\"title\":\"$t\",\"team\":\"$w\",\"folder\":\"$f\",\"place\":\"$p\",\"message\":\"$m\",\"repo\":\"$repo_json\"}" 2 >/dev/null 2>&1 || true
 }
 # Wrong use (2) is no landing, so it is not reported.
 stop() {
@@ -86,7 +88,7 @@ guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 
 # ---- the turn --------------------------------------------------------------------------------------------------------------
 # landing <more JSON>: what the app answers
-landing() { _td_post /landing "{\"pr\":$pr,\"win_pid\":$winpid$1}" 30; }
+landing() { _td_post /landing "{\"pr\":$pr,\"repo\":\"$repo_json\",\"win_pid\":$winpid$1}" 30; }
 give_back() { [ -z "$turn" ] || landing ',"done":true' >/dev/null; turn=""; }
 no_app="the Slipway app does not answer, or is older than this command, so nothing lands. Start it from the Start menu, then start this again"
 # take_turn: waits until this landing has the turn. Asked again it is the same turn, with the same number.

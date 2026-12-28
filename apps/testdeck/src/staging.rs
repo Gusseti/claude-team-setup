@@ -1,10 +1,12 @@
 //! The staging watch: every 5 minutes it asks which commit is deployed and whether the start page opens. It only reads,
 //! only on staging, and says something only when it is wrong: one toast then, one when it is good again, and a line in
-//! `slipway status` in between. The addresses come from team-setup.env; without `TEAM_VERSION_URL` it is off.
-//! `slipway land` waits for the deploy of its own merge itself.
+//! `slipway status` in between. The addresses come from team-setup.env, the machine's and each other project's own;
+//! without `TEAM_VERSION_URL` it is off. `slipway land` waits for the deploy of its own merge itself.
 use crate::lanes::{setup_value, windows_path};
+use crate::projects::Projects;
 use crate::state::AppState;
 use crate::worktrees::{git, run};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -25,8 +27,8 @@ struct Site {
 }
 
 impl Site {
-    /// None: the watch is off.
-    fn read(text: &str) -> Result<Option<Self>, String> {
+    /// None: the watch is off. `at` is the checkout of a second project; the machine's settings name their own.
+    fn read(text: &str, at: Option<&Path>) -> Result<Option<Self>, String> {
         let get = |key: &str| setup_value(text, key).filter(|v| !v.is_empty());
         let Some(version) = get("TEAM_VERSION_URL") else {
             return Ok(None);
@@ -39,11 +41,17 @@ impl Site {
                 ));
             }
         }
-        let repo = get("TEAM_REPO").ok_or("it is not watched: TEAM_REPO is not set")?;
+        let repo = match at {
+            Some(root) => root.to_path_buf(),
+            None => {
+                let repo = get("TEAM_REPO").ok_or("it is not watched: TEAM_REPO is not set")?;
+                windows_path(&repo)
+            }
+        };
         Ok(Some(Self {
             version,
             page,
-            repo: windows_path(&repo),
+            repo,
             branch: get("TEAM_INTEGRATION_BRANCH").unwrap_or_else(|| "staging".into()),
         }))
     }
@@ -215,26 +223,62 @@ impl Watch {
     }
 }
 
+/// A site to watch: the main checkout of its project (empty for the machine's), the project's name, and the site.
+type Watched = (PathBuf, String, Result<Option<Site>, String>);
+
+/// The machine's site, from the text of its settings, and each other project's from its own.
+fn sites(machine: Option<String>, projects: &Projects) -> Vec<Watched> {
+    let mut all = Vec::new();
+    let name = projects.list().into_iter().find(|p| p.machine);
+    if let Some(text) = machine {
+        let name = name.map(|p| p.name).unwrap_or_default();
+        all.push((PathBuf::new(), name, Site::read(&text, None)));
+    }
+    for p in projects.list().into_iter().filter(|p| !p.machine) {
+        let site = Site::read(&p.settings(), Some(&p.root));
+        all.push((p.root, p.name, site));
+    }
+    all
+}
+
 /// The thread of the watch; blocks for ever. The settings are read each round.
 pub fn watch(s: &AppState) {
-    let mut watch = Watch::default();
+    let mut watches: BTreeMap<PathBuf, Watch> = BTreeMap::new();
     loop {
-        let before = watch.wrong.clone();
+        let projects = crate::projects::current(s);
         let text = s.lanes.config_file().map(std::fs::read_to_string);
-        match text.map(|t| Site::read(&t.unwrap_or_default())) {
-            None | Some(Ok(None)) => watch = Watch::default(),
-            Some(Err(why)) => {
-                watch = Watch::default();
-                watch.wrong.push((Kind::Watch, why));
-            }
-            Some(Ok(Some(site))) => {
-                watch.look(&site);
-                if let Some((title, body)) = watch.news(&before) {
-                    crate::notify::toast(title, &body);
+        let machine = text.map(Result::unwrap_or_default);
+        let mut wrong = Vec::new();
+        let mut kept = BTreeMap::new();
+        for (key, name, site) in sites(machine, &projects) {
+            let mut watch = watches.remove(&key).unwrap_or_default();
+            let before = watch.wrong.clone();
+            // With one project nothing has to say which.
+            let named = |text: &str| match projects.several() {
+                true => format!("{name}: {text}"),
+                false => text.to_string(),
+            };
+            match site {
+                Ok(None) => continue,
+                Err(why) => {
+                    watch = Watch::default();
+                    watch.wrong.push((Kind::Watch, why));
+                }
+                Ok(Some(site)) => {
+                    watch.look(&site);
+                    if let Some((title, body)) = watch.news(&before) {
+                        match body.is_empty() && projects.several() {
+                            true => crate::notify::toast(title, &name),
+                            false => crate::notify::toast(title, &named(&body)),
+                        }
+                    }
                 }
             }
+            wrong.extend(watch.text().map(|t| named(&t)));
+            kept.insert(key, watch);
         }
-        s.lock().staging = watch.text();
+        watches = kept;
+        s.lock().staging = (!wrong.is_empty()).then(|| wrong.join("; "));
         std::thread::sleep(EVERY);
     }
 }
@@ -278,13 +322,38 @@ mod tests {
     #[test]
     fn it_is_off_without_an_address_and_says_so_when_one_is_not_staging() {
         let base = "TEAM_REPO=\"C:/r\"\nTEAM_INTEGRATION_BRANCH=\"next\"\n";
-        assert!(Site::read(base).unwrap().is_none());
+        let read = |text: &str| Site::read(text, None);
+        assert!(read(base).unwrap().is_none());
         let on = format!("{base}TEAM_VERSION_URL=\"https://staging.example.com/version\"\n");
-        let site = Site::read(&on).unwrap().unwrap();
+        let site = read(&on).unwrap().unwrap();
         assert_eq!((site.branch.as_str(), site.page), ("next", None));
         let page = format!("{on}TEAM_STAGING_PAGE=\"https://app.example.com/\"\n");
-        let why = Site::read(&page).err().unwrap();
+        let why = read(&page).err().unwrap();
         assert!(why.contains("https://app.example.com/"), "{why}");
+    }
+
+    #[test]
+    fn each_project_that_names_its_address_is_watched() {
+        let (dir, _scratch) = crate::removal::tests::scratch("staging-projects");
+        let mut projects = Projects::default();
+        for (name, settings) in [
+            (
+                "shop",
+                "TEAM_VERSION_URL=\"https://staging.example.com/version\"\n",
+            ),
+            ("tool", ""),
+        ] {
+            let root = dir.join(name);
+            std::fs::create_dir_all(root.join(".git")).unwrap();
+            crate::removal::tests::file(&root.join(crate::projects::FILE), settings);
+            projects.see(&root.to_string_lossy());
+        }
+        let all = sites(None, &projects);
+        let watched: Vec<_> = all
+            .iter()
+            .map(|(_, name, site)| (name.as_str(), matches!(site, Ok(Some(_)))))
+            .collect();
+        assert_eq!(watched, [("shop", true), ("tool", false)]);
     }
 
     #[test]

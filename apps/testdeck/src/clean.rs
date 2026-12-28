@@ -67,7 +67,7 @@ pub fn start(s: &Shared, first: impl FnOnce(&Shared) -> Option<String> + Send + 
         let temp = s.lock().look.temp.clone();
         let (trees, mut left) = std::thread::scope(|t| {
             let left = t.spawn(|| leftovers::free(&s, &temp, &s.sink.job_paths()));
-            let trees = worktrees::with_keeper(&s, |k| k.list()).and_then(|l| l);
+            let trees = trees(&s);
             (trees, left.join().unwrap_or_default())
         });
         left.sort_by_key(|l| Reverse(l.size));
@@ -86,6 +86,27 @@ pub fn start(s: &Shared, first: impl FnOnce(&Shared) -> Option<String> + Send + 
         }
     });
     true
+}
+
+/// The worktrees of the machine's project, and of each other one that names its shared install. What keeps the
+/// machine's from being listed is told; another project that cannot be listed is left out. With several projects each
+/// name has its project's in front.
+fn trees(s: &Shared) -> Result<Vec<Tree>, String> {
+    let projects = crate::projects::current(s);
+    let mut all = worktrees::with_keeper(s, |k| k.list()).and_then(|l| l)?;
+    for p in projects.list().iter().filter(|p| !p.machine) {
+        if !worktrees::repo_of(s, p).is_ok_and(|r| !r.shared.is_empty()) {
+            continue;
+        }
+        match worktrees::with_keeper_at(s, &p.root, |k| k.list()).and_then(|l| l) {
+            Ok(more) => all.extend(more),
+            Err(e) => eprintln!("testdeck: no list of the worktrees of {}: {e}", p.name),
+        }
+    }
+    for t in &mut all {
+        t.name = projects.named(projects.at(&t.main), &t.name);
+    }
+    Ok(all)
 }
 
 pub async fn get(State(s): State<Shared>) -> (StatusCode, String) {
@@ -252,6 +273,30 @@ mod tests {
     fn part<'a>(text: &'a str, title: &str) -> Vec<&'a str> {
         let rest = text.lines().skip_while(|l| !l.starts_with(title)).skip(1);
         rest.take_while(|l| l.starts_with("  ")).collect()
+    }
+
+    #[tokio::test]
+    async fn a_second_project_is_listed_and_cleaned_in_its_own_folder() {
+        let (mine, other) = (Yard::new("clean-mine"), Yard::new("clean-other"));
+        let finished = other.idle("w9");
+        file(&other.main().join(crate::projects::FILE), "");
+        let (t, _guard) = scratch("clean-temp2");
+        let deps = Deps {
+            lanes: Arc::new(mine.pc()),
+            ..Deps::fake()
+        };
+        let s = state(deps, &t);
+        let seen = finished.to_string_lossy().into_owned();
+        Arc::make_mut(&mut s.lock().projects).see(&seen);
+
+        let rows = trees(&s).unwrap();
+        let row = rows.iter().find(|t| t.path.ends_with("w9")).unwrap();
+        // Both folders are called "main".
+        assert_eq!(row.name, "main · w9");
+        let said =
+            worktrees::with_keeper_at(&s, &row.main, |k| k.remove(row, false, &|_, _, _| {}));
+        assert!(said.unwrap().is_ok());
+        assert!(!finished.exists());
     }
 
     #[tokio::test]

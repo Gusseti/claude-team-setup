@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Slipway shows several projects, owner 2026-12-28 (#8).** A project is known by its own `.claude/team-setup.env`, without a list to keep. With more than one, every job carries its project's name, the Changes and Cleanup pages cover each project's worktrees, each repository has its own turn to merge, and each project with a `TEAM_VERSION_URL` has its staging watched. The automatic removal of worktrees stays with the machine's project. With one project nothing looks different.
 - **`slipway test` for Vitest, owner 2026-12-28 (#8).** It runs the tests that import a file the worktree changes, or all of them and says why, `slipway why` names the failed test, file, line and message, and a raw `vitest run` of an agent goes into the queue. vitest gets no more workers than it was granted. One Vitest project per repository: with more, `slipway test` runs nothing and names `TEAM_TEST_CMD`.
 - **`slipway why` is red for a run that is missing from a saved output, 2026-12-28 (#8).** A run that still waits, was refused or cancelled, and a command that ended with another exit than 0, no longer read as "nothing here is red" behind a green run.
 - **`slipway test` in a project without jest, owner 2026-12-28 (#8).** It runs the command the project names as `TEAM_TEST_CMD`, in the same queue, and `slipway why` shows the end of its log; a project with neither is told what to write and where. A jest project runs as before.

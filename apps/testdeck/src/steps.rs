@@ -79,6 +79,9 @@ pub struct Body {
     /// The folder name of the worktree; empty before the script found it.
     #[serde(default)]
     folder: String,
+    /// "owner/name" on GitHub; empty from a script that does not say.
+    #[serde(default)]
+    repo: String,
     /// Where a stopped one stopped, and what the script said.
     #[serde(default)]
     place: String,
@@ -97,6 +100,8 @@ pub struct Stop {
 #[derive(Clone, Debug)]
 pub struct Landing {
     pub pr: u32,
+    /// "owner/name"; empty when the script did not say.
+    pub repo: String,
     pub title: String,
     /// The team as the page names it: its batch, else the worktree folder.
     pub team: String,
@@ -110,6 +115,14 @@ pub struct Landing {
     pub stop: Option<Stop>,
 }
 
+impl Landing {
+    /// Two repositories count their pull requests each on their own.
+    fn is(&self, pr: u32, repo: &str) -> bool {
+        let either = self.repo.is_empty() || repo.is_empty();
+        self.pr == pr && (either || self.repo.eq_ignore_ascii_case(repo))
+    }
+}
+
 #[derive(Default)]
 pub struct Landings(Vec<Landing>);
 
@@ -121,7 +134,7 @@ impl Landings {
         born: &dyn Fn(u32) -> Option<u64>,
         alive: &dyn Fn(u32) -> bool,
     ) {
-        let at = self.0.iter().position(|l| l.pr == b.pr);
+        let at = self.0.iter().position(|l| l.is(b.pr, &b.repo));
         if matches!(b.step, Said::Done) {
             if let Some(i) = at {
                 self.0.remove(i);
@@ -139,6 +152,7 @@ impl Landings {
                 }
                 self.0.push(Landing {
                     pr: b.pr,
+                    repo: String::new(),
                     title: String::new(),
                     team: String::new(),
                     folder: String::new(),
@@ -157,6 +171,9 @@ impl Landings {
         }
         if !b.folder.is_empty() {
             l.folder = short(b.folder, 200);
+        }
+        if !b.repo.is_empty() {
+            l.repo = short(b.repo, 200);
         }
         // The batch of the folder, else of the team the script names, else the folder, as a job is named.
         l.team =
@@ -399,7 +416,7 @@ pub async fn post(State(s): State<Shared>, Json(b): Json<Body>) -> Json<Value> {
     let now = s.now();
     let now_unix = s.to_unix(now);
     let mut c = s.lock();
-    let was = c.landings.list().into_iter().find(|l| l.pr == b.pr);
+    let was = c.landings.list().into_iter().find(|l| l.is(b.pr, &b.repo));
     if let (Said::Done, Some(l)) = (b.step, was) {
         c.changes.landed(&l.folder, now_unix);
     }
@@ -454,6 +471,12 @@ mod tests {
                 .report(body, now, &|pid| p.borrow().get(&pid).copied(), &|pid| {
                     p.borrow().contains_key(&pid)
                 });
+        }
+
+        /// A step of PR 7 in one repository, from the process `pid`.
+        fn in_repo(&mut self, pid: u32, repo: &str, step: &str) {
+            self.processes.borrow_mut().entry(pid).or_insert(1);
+            self.say(0.0, 7, pid, json!({"step": step, "repo": repo}));
         }
 
         /// The landing of `pr` runs in the process with the number `pr`, which is alive.
@@ -698,5 +721,22 @@ mod tests {
         let all = list.list();
         assert_eq!((all.len(), all[0].steps.len()), (MOST_PLANS, MOST_STEPS));
         assert_eq!(all[0].since, 9.0, "the oldest went");
+    }
+
+    #[test]
+    fn the_same_number_in_two_repositories_is_two_landings() {
+        let mut w = World::default();
+        w.in_repo(1, "o/one", "check");
+        w.in_repo(2, "o/two", "turn");
+        let repos = |w: &World| {
+            w.list
+                .list()
+                .into_iter()
+                .map(|l| l.repo)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(repos(&w).len(), 2);
+        w.in_repo(2, "o/two", "done");
+        assert_eq!(repos(&w), ["o/one"]);
     }
 }
