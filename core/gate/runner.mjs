@@ -77,7 +77,8 @@ function start(args) {
   }
   const plan = runner.plan(ctx);
   const line = (s) => String(s).replace(/\s+/g, ' ').trim();
-  // One line each: `slipway why` skips the `slipway:` lines of a saved output.
+  // One line each, opening with words `slipway why` knows (RUNNING there): any other `slipway:` line of a saved output reads as
+  // a run that did not start.
   for (const note of plan.notes ?? []) console.error(`slipway: ${line(note)}`);
   const dir = runFolder();
   fs.writeFileSync(`${dir}/plan.json`, JSON.stringify({ ...plan, tool: runner.tool, top: ctx.top, full: ctx.full }));
