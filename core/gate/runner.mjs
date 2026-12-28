@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { bare } from './checks.mjs';
 import { teamConfig } from './config.mjs';
 import { git, readJson, slash } from './why-note.mjs';
 import command from './runner-command.mjs';
@@ -98,7 +99,7 @@ function run(dir, workers) {
   let counted = false;
   for (const step of plan.steps) {
     const from = fs.statSync(log).size;
-    const ran = spawnSync(step.argv[0], step.argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', out, out] });
+    const ran = spawnSync(step.argv[0], step.argv.slice(1), { cwd: step.cwd, env: { ...env, ...step.env }, stdio: ['ignore', out, out] });
     if (ran.error) fs.writeSync(out, `slipway: ${step.argv[0]} did not start: ${ran.error.message}\n`);
     const rc = ran.status ?? 1;
     const read = runner.read(step, fs.readFileSync(log).subarray(from).toString('utf8'), plan);
@@ -119,7 +120,7 @@ function run(dir, workers) {
   }
   if (failures.length > SHOWN) said.push(`... ${failures.length - SHOWN} more failures not shown`);
   // Without a list of failures the end of the log says what happened.
-  if (!failures.length && text.trim() && (code || !counted)) said.push(...tail(text, code ? 20 : 5));
+  if (!failures.length && text.trim() && (code || !counted)) said.push(...tail(text, code ? 20 : 5).map((l) => cut(bare(l).trimEnd(), 400)));
   if (counted) {
     const some = (n, word) => (n ? `${n} ${word}, ` : '');
     said.push(`Tests:       ${some(total.failed, 'failed')}${some(total.skipped, 'skipped')}${total.passed} passed, ${total.passed + total.failed + total.skipped} total`);
@@ -133,7 +134,8 @@ function run(dir, workers) {
   if (plan.full) process.stdout.write(text);
   console.log(said.join('\n'));
   const meta = { ticket: Number(process.env.TD_TICKET) || null, top: plan.top, tool: plan.tool, code, time: Math.floor(Date.now() / 1000) };
-  fs.writeFileSync(`${dir}/run.json`, JSON.stringify({ ...meta, label: plan.label, failures }));
+  // said and full: `slipway why` tells these lines of a saved output from what else is in it.
+  fs.writeFileSync(`${dir}/run.json`, JSON.stringify({ ...meta, label: plan.label, failures, said: said.join('\n').split('\n'), full: plan.full }));
   // meta.json is what `slipway why` without a name looks for: only a red run has one.
   if (code) fs.writeFileSync(`${dir}/meta.json`, JSON.stringify(meta));
   return code;

@@ -18,7 +18,7 @@ Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TMPDIR: fwd('tmp'), TEMP: 
 
 const sh = (file, cwd, more, args) => new Promise((done) => {
   let out = '';
-  const p = spawn(file.endsWith('.mjs') ? process.execPath : 'bash', [`${gate}/${file}`, ...args], { cwd: fwd(cwd), windowsHide: true, env: { ...env, ...more } });
+  const p = spawn(file.endsWith('.mjs') ? process.execPath : 'bash', [file.startsWith('../') ? fwd(file.slice(3)) : `${gate}/${file}`, ...args], { cwd: fwd(cwd), windowsHide: true, env: { ...env, ...more } });
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
   p.on('close', (rc) => done({ rc, out }));
 });
@@ -57,6 +57,21 @@ function repo(name, files) {
   check(await why('own/sub'), 1, told, 'why, the latest red run');
   write('red-output.txt', red.out);
   check(await why('none', fwd('red-output.txt')), 1, told, 'why, from the saved output of the run');
+
+  // Words arrive as typed: a Git Bash that Node starts would expand or cut these.
+  repo('words', { '.claude/team-setup.env': 'TEAM_TEST_CMD="bash run.sh"\n', 'run.sh': 'printf "<%s>" "$@"; echo\n', 't/a.spec': '1\n' });
+  const typed = ['-t', "user's", "cart's", 't/**/*.spec', 'x[1].txt', 'a{b,c}', 'C:\\a b', 'say "hi"', '$HOME'];
+  // Typed in a shell, as an agent does: the words do not pass from Node to the first bash, which would change them.
+  write('typed.sh', `exec bash "${gate}/slipway-test.sh" ${typed.map((w) => `'${w.replace(/'/g, "'\\''")}'`).join(' ')}\n`);
+  const got = await sh('../typed.sh', 'words', {}, []);
+  assert.ok(got.out.includes(typed.map((w) => `<${w}>`).join('')), `words as typed: ${got.out}`);
+
+  // What else a saved output holds is shown, and is red also beside a green run.
+  const fine = await test('own', {});
+  write('mixed.txt', `${fine.out}src/a.ts(3,5): error TS2322: planted type error\n`);
+  check(await why('own', fwd('mixed.txt')), 1, [/holds more than those runs/, /error TS2322: planted type error/], 'an error behind a green run');
+  write('clean.txt', fine.out);
+  check(await why('own', fwd('clean.txt')), 0, /nothing here is red/, 'a saved green run');
 
   // One queue for every project, and the second run waits for the first.
   write('mark.sh', 'echo "in" >> "$F_MARKS"; sleep 3; echo "out" >> "$F_MARKS"\n');
