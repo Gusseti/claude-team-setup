@@ -80,6 +80,8 @@ function start(args) {
   const dir = runFolder();
   fs.writeFileSync(`${dir}/plan.json`, JSON.stringify({ ...plan, tool: runner.tool, top: ctx.top, full: ctx.full }));
   fs.writeFileSync(`${dir}/turn.txt`, `${line(plan.label)}\n${line(plan.command ?? plan.label)}\n${plan.workers ?? ''}\n`);
+  // Said before the queue: a saved output of a run that still waits, or was cancelled, must not read as green.
+  console.error(`slipway: run ${path.basename(dir)} starts`);
   const run = spawnSync('bash', [`${here}/runner-turn.sh`, dir], { cwd: ctx.top, stdio: 'inherit' });
   return run.status ?? 1;
 }

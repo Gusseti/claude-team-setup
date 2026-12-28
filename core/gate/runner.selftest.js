@@ -74,8 +74,13 @@ function repo(name, files) {
   check(await why('own', fwd('mixed.txt')), 1, [/holds more than those runs/, /error TS2322: planted type error/], 'an error behind a green run');
   write('clean.txt', fine.out);
   check(await why('own', fwd('clean.txt')), 0, /nothing here is red/, 'a saved green run');
-  write('open.txt', `${fine.out}slipway: command, 4 worker(s)\n`);
-  check(await why('own', fwd('open.txt')), 1, /a run with no end line/, 'a second run that has not ended');
+  // Also when the second one only waits or was cancelled, and when `tail` cut the start of the first.
+  const starts = 'slipway: run jt-1-2 starts\nqueue: waiting for a free test slot (JT_SLOTS=1)\n';
+  for (const [name, text] of [['waits', fine.out + starts], ['cancelled', `${fine.out}${starts}slipway: request cancelled in the Slipway queue\n`],
+    ['cut', fine.out.trimEnd().split('\n').slice(-2).join('\n') + `\n${starts}`]]) {
+    write(`${name}.txt`, text);
+    check(await why('own', fwd(`${name}.txt`)), 1, /a run with no end line/, `a second run that ${name}`);
+  }
 
   // A saved --full run: an indented first line, colour codes and no last newline are all its own.
   repo('full', { '.claude/team-setup.env': 'TEAM_TEST_CMD="bash run.sh"\n', 'run.sh': "printf ' RUN  v1\\n\\033[32mok 1\\033[0m\\n2\\n3\\n4\\n5\\n6\\n6 passed'\n" });
