@@ -4,7 +4,8 @@
 //   a test target tests/<x>.rs    only that target; another file under tests/, benches/ or examples/: that package only
 //   Cargo.lock, the workspace's Cargo.toml, rust-toolchain, .cargo/config, a file in no package: the whole workspace
 //   *.md, docs/, a dot folder outside the packages, and files outside every workspace: nothing
-//   any file but a .rs that a .rs file names: also the packages that name it, for include_str! and fixtures of others
+//   a file that a .rs file names (include_str!, a fixture; of a .rs file: #[path] or include!): also the packages that
+//   name it and, as for a source file, those that depend on them
 // Names: a file or folder runs its package (a test target only itself), -t <name> filters, --all runs everything, -p and
 // cargo's other choices of targets are handed over as they are, and what stands behind -- goes to the test programs.
 // Workers: CARGO_BUILD_JOBS and RUST_TEST_THREADS. Run slipway test on one target folder one at a time (cargo-turn.sh).
@@ -76,8 +77,13 @@ function changedFiles(ctx) {
 
 /** The packages whose Rust sources name this file: compiled in (include_str!) or read by a test. */
 function namedBy(top, spaces, file) {
-  const r = spawnSync('git', ['-C', top, 'grep', '-lzF', '--untracked', '-e', path.posix.basename(file), '--', '*.rs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
-  return (r.stdout ?? '').split('\0').filter(Boolean).flatMap((source) => {
+  const name = path.posix.basename(file);
+  // A Rust file is named by many words; only these two take it into another package.
+  const how = name.endsWith('.rs') ? ['-E', '-e', `(#\\[[[:space:]]*path[[:space:]]*=|include![[:space:]]*[([{]).*${name.replace(/[.[\]()*+?{}|^$\\]/g, '\\$&')}"`] : ['-F', '-e', name];
+  const r = spawnSync('git', ['-C', top, 'grep', '-lz', '--untracked', ...how, '--', '*.rs'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  // 1 is no match; a search that failed says nothing, so everything runs.
+  if (r.status !== 0 && r.status !== 1) return spaces.flatMap((w) => w.packages.map((pkg) => ({ w, pkg })));
+  return r.stdout.split('\0').filter(Boolean).flatMap((source) => {
     const w = deepest(spaces, source, (x) => x.root);
     const pkg = w && deepest(w.packages, source, (p) => p.dir);
     return pkg ? [{ w, pkg }] : [];
@@ -97,7 +103,11 @@ function touched(top, spaces, files) {
       continue;
     }
     // Before the rules below: a file of one package, prose or a file outside every workspace can be compiled into another.
-    if (!/\.rs$|(^|\/)Cargo\.toml$/.test(file)) changed.push(...namedBy(top, spaces, file));
+    if (!/(^|\/)Cargo\.toml$/.test(file)) {
+      // Of a .rs file only another package's use counts: its own is what the rules below say.
+      const own = file.endsWith('.rs') ? spaces.flatMap((x) => x.packages).filter((p) => under(p.dir, file)).sort((a, b) => depth(b.dir) - depth(a.dir))[0]?.dir : null;
+      changed.push(...namedBy(top, spaces, file).filter((u) => u.pkg.dir !== own));
+    }
     const w = deepest(spaces, file, (x) => x.root);
     if (!w) continue;
     if (file === (w.root === '.' ? 'Cargo.toml' : `${w.root}/Cargo.toml`)) { all(w, `${file} changed`); continue; }

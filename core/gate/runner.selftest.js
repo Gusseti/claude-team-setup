@@ -102,6 +102,13 @@ async function cargoCases() {
   write('rust/docs/notes.md', 'three\n');
   check(await test('rust', {}), 0, /cargo test --no-fail-fast -p c$/m, 'a compiled-in file outside its package');
   base();
+  // A .rs file of another package, taken in by #[path].
+  write('rust/crates/b/tests/common/mod.rs', 'pub const N: u32 = 1;\n');
+  add('crates/c/src/lib.rs', '#[cfg(test)]\n#[path = "../../b/tests/common/mod.rs"]\nmod common;\n');
+  base();
+  add('crates/b/tests/common/mod.rs', '// more\n');
+  check(await test('rust', {}), 0, /cargo test --no-fail-fast -p b -p c$/m, 'a source file of another package');
+  base();
   // Who only tests with a changed package runs, and does not pass it on; a threads number is the workers given.
   write('rust/crates/d/Cargo.toml', manifest('d', '[dev-dependencies]\nc = { path = "../c" }\n'));
   write('rust/crates/d/src/lib.rs', '');

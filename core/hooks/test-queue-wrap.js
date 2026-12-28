@@ -9,12 +9,12 @@
 // its turn (owner 2026-12-11; its cache lives 1 hour). Slipway down: as before.
 const http = require('http');
 
-const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|cargo(?:\s+(?:\+\S+|--color[\s=]\w+|-{1,2}[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w-]))/;
+const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|cargo(?:\s+(?:\+\S+|(?:--color|--config)[\s=]\S+|-Z\s*\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w-]))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
 const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
 // A program that stays open behind a cargo build would hold the queue place and the target folder until somebody ends it.
 const CARGO = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*cargo\b/;
-const CARGO_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:cargo\s+(?:\+\S+\s+)?(?:run|r|watch|tauri\s+dev)\b|["']?(?:\S*[\\/])?target[\\/](?:\S*[\\/])?(?:debug|release)[\\/])/;
+const CARGO_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:cargo(?:\s+(?:\+\S+|(?:--color|--config)[\s=]\S+|-Z\s*\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+(?:run|r|watch|tauri\s+dev)\b|["']?(?:\S*[\\/])?(?:target|\$\{?CARGO_TARGET_DIR\}?)[\\/](?:\S*[\\/])?(?:debug|release)[\\/])/;
 const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 // A part of a command line that calls `slipway chain`, not one that only names it (a commit message, a search).
@@ -177,8 +177,8 @@ if (require.main === module && process.argv[2] === '--wrap') {
   t('git status', false); t('bash ~/.claude/gate/jt.sh foo', false); t('git commit -m "run npx jest"', false); t('npx jest --listTests', false);
   t('npx playwright test a.pw.ts', true); t('cd tests && npm run smoke:browser', true); t('cd tests && E2E_X=1 npm run smoke:browser:local -- --mode extended', true);
   t('npm run smoke:browser:local -- --hold', false); t('npm run build && npm run smoke:browser:local -- --build --hold', false); t('npx playwright test --ui', false);
-  for (const c of ['cargo test', 'cargo test -p sim -- --nocapture', 'cd apps/x && cargo +nightly build --release', 'RUST_BACKTRACE=1 cargo clippy --all-targets', 'cargo check', 'cargo nextest run', 'cargo t', 'cargo b --release', 'cargo c', 'cargo -q test', 'cargo --locked test', 'cargo --color never test', 'cargo tauri build', 'cargo build && ./run.sh']) t(c, true);
-  for (const c of ['cargo build && cargo run', 'cargo build --release && ./target/release/app.exe', 'cargo check && cargo tauri dev', 'cargo build && cargo watch -x test', '(cd a && cargo build && cargo r)']) t(c, false);
+  for (const c of ['cargo test', 'cargo test -p sim -- --nocapture', 'cd apps/x && cargo +nightly build --release', 'RUST_BACKTRACE=1 cargo clippy --all-targets', 'cargo check', 'cargo nextest run', 'cargo t', 'cargo b --release', 'cargo c', 'cargo -q test', 'cargo --locked test', 'cargo --color never test', 'cargo tauri build', 'cargo build && ./run.sh', 'cargo --config a.toml test', 'cargo -Z unstable-options build']) t(c, true);
+  for (const c of ['cargo build && cargo run', 'cargo build --release && ./target/release/app.exe', 'cargo check && cargo tauri dev', 'cargo build && cargo watch -x test', '(cd a && cargo build && cargo r)', 'cargo build && cargo -q run', 'cargo build && cargo --locked run', 'cargo build -r && "$CARGO_TARGET_DIR/release/app.exe"']) t(c, false);
   for (const c of ['cargo run', 'cargo fmt', 'cargo metadata', 'cargo add serde', 'cargo test --help', 'cargo build-sbf', 'cargo clean', 'cargo tauri dev', 'cargo tree', 'grep -n "cargo test" a.md', 'git commit -m "cargo test"']) t(c, false);
   t('node my-recording.mjs', false); t('npx playwright install chromium', false); t('grep -n "npx playwright test" README.md', false);
   if (!wrap('npx jest a').includes('--maxWorkers=${JT_WORKERS:-2}')) { console.error('FAIL workers'); process.exitCode = 1; }
