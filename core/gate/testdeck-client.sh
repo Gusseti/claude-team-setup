@@ -297,13 +297,26 @@ _td_esc_nl() {
 # hashed with their names although git ignores them (a compiled folder, a generated client, a linked folder the tests read).
 # Fails outside a git work tree or when a git call fails (a failed call must not hash as a clean tree).
 td_cache_key() {
-  local head top files names envs sum xp xh="" f n=40 inst=()
+  local head top files names envs sum tree xp xh="" f n=40 inst=() kept ok=""
   head=$(git rev-parse HEAD 2>/dev/null) || return 1
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
   files=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null) || return 1
-  # git grep exits 1 for no match; any other failure must not drop the names from the key.
-  names=$(git -C "$top" grep --untracked -IohE "process\.env(\.|\[[\"'])[A-Za-z_][A-Za-z0-9_]*" 2>/dev/null) || [ $? = 1 ] || return 1
-  names=$(printf '%s\n' "$names" | sed -E 's/^process\.env(\.|\[.)//' | grep -vxE 'PATH|SystemRoot' | LC_ALL=C sort -u | paste -sd'|' -)
+  # The content of the tree: every tracked change and every untracked file.
+  tree=$(set -o pipefail; {
+    git -C "$top" diff HEAD --binary 2>/dev/null || exit 1
+    printf '%s\n' "$files"
+    if [ -n "$files" ]; then printf '%s\n' "$files" | git -C "$top" hash-object --stdin-paths 2>/dev/null || exit 1; fi
+  } | sha1sum) || return 1
+  # The names are searched once for this content (HEAD and the tree above): the search and its filters cost 0.7 s.
+  kept="${TEAM_TMP_DIR:-${TMPDIR:-/tmp}}/td-env-names"; f="$kept/$head-${tree%% *}"
+  { IFS= read -r names; IFS= read -r ok; } 2>/dev/null < "$f"
+  if [ "$ok" != ok ]; then
+    # git grep exits 1 for no match; any other failure must not drop the names from the key.
+    names=$(git -C "$top" grep --untracked -IohE "process\.env(\.|\[[\"'])[A-Za-z_][A-Za-z0-9_]*" 2>/dev/null) || [ $? = 1 ] || return 1
+    names=$(printf '%s\n' "$names" | sed -E 's/^process\.env(\.|\[.)//' | grep -vxE 'PATH|SystemRoot' | LC_ALL=C sort -u | paste -sd'|' -)
+    { [ -d "$kept" ] || mkdir -p "$kept"; } 2>/dev/null && { printf '%s\n' "$names" ok > "$f"; } 2>/dev/null
+    find "$kept" -type f -mtime +2 -delete >/dev/null 2>&1 </dev/null &
+  fi
   envs=$(env | grep -E "^(TEST_[A-Za-z0-9_]*|CUSTOM_[A-Za-z0-9_]*|REAL_DB_[A-Za-z0-9_]*|RDB_[A-Za-z0-9_]*|CI|NODE_[A-Za-z0-9_]*|JEST_[A-Za-z0-9_]*${names:+|$names}${TEAM_JT_CACHE_ENV:+|$TEAM_JT_CACHE_ENV})=" | LC_ALL=C sort)
   # A worktree with its own Prisma client has links into the shared install and a copy of npm's list, which stays as it was: no key.
   for f in "$top"{,/*}/node_modules/.own-prisma-client; do [ ! -e "$f" ] || return 1; done
@@ -321,10 +334,7 @@ td_cache_key() {
   sum=$(set -o pipefail; {
     printf '%s\n' "$*" "$PWD" "$head" "$envs"
     [ -z "$xh" ] || printf '%s\n' "extra:$xh"
-    printf '%s\n' "${inst[@]}"
-    git -C "$top" diff HEAD --binary 2>/dev/null || exit 1
-    printf '%s\n' "$files"
-    if [ -n "$files" ]; then printf '%s\n' "$files" | git -C "$top" hash-object --stdin-paths 2>/dev/null || exit 1; fi
+    printf '%s\n' "${inst[@]}" "tree:${tree%% *}"
   } | sha1sum - "${inst[@]}") || return 1
   while read -r f _; do printf '%s' "${f:0:n}"; n=12; done <<< "$sum"
 }

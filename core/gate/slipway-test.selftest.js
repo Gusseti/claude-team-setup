@@ -19,13 +19,15 @@ while [ $# -gt 0 ]; do
   [ "$1" != "\${F_RED:-}" ] || rc=3
   if [ "$1" = --files-from ]; then line="$line list<$(tr '\\n' ' ' < "$2")>"; shift; else line="$line <$1>"; fi; shift
 done
-echo "$line" >> "$LOG"; echo "Tests: 1 passed, 1 total"; exit $rc
+echo "$line" >> "$SLIPWAY_T_LOG"; echo "Tests: 1 passed, 1 total"; exit $rc
 `);
-  write('gate/check-receipt.sh', '#!/usr/bin/env bash\nl="receipt:"; for a; do l="$l <$a>"; done; echo "$l" >> "$LOG"; exit ${F_RC:-0}\n');
-  write('bin/gh', '#!/usr/bin/env bash\n[ -z "${F_GH_FAILS:-}" ] || exit 1\necho "gh: $*" >> "$LOG.gh"\nprintf "%s" "${F_PRS:-}" | tr " " "\\n"\n');
+  write('gate/check-receipt.sh', '#!/usr/bin/env bash\nl="receipt:"; for a; do l="$l <$a>"; done; echo "$l" >> "$SLIPWAY_T_LOG"; exit ${F_RC:-0}\n');
+  write('bin/gh', '#!/usr/bin/env bash\n[ -z "${F_GH_FAILS:-}" ] || exit 1\necho "gh: $*" >> "$SLIPWAY_T_LOG.gh"\nprintf "%s" "${F_PRS:-}" | tr " " "\\n"\n');
   fs.chmodSync(fwd('bin/gh'), 0o755);
   // The project's list: with --files it knows the files named there, unless F_NO_FILES; without, only those of F_branch.
   write('list.js', `const fs = require('fs'), a = process.argv, i = a.indexOf('--files');
+fs.appendFileSync(process.env.SLIPWAY_T_LOG + '.list', 'x');
+if (process.env.F_DURING) fs.writeFileSync(process.env.F_DURING, 'changed during the search\\n');
 if (process.env.F_LIST_FAILS) process.exit(1);
 const files = i < 0 ? (process.env.F_branch || '').split(' ').filter(Boolean) : process.env.F_NO_FILES ? [] : a.slice(i + 1);
 for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.indexOf('--split') + 1] + '/' + k + '.txt', files.filter((f) => /db/.test(f) === want).map((f) => f.replace(/^tests\\//, '') + '\\n').join(''));
@@ -47,7 +49,7 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   const slipway = (cwd, more, ...args) => new Promise((done) => {
     const log = fwd(`log${++n}`); let out = '';
     // The path is set inside bash: Git Bash puts its own folders in front of the one it gets.
-    const p = spawn('bash', ['-c', 'export PATH="$(cd "$0" && pwd):$PATH"; exec bash "$@"', fwd('bin'), fwd('gate/slipway.sh'), ...args], { cwd: fwd(cwd), windowsHide: true, env: { ...env, [PATHVAR]: env[PATHVAR], LOG: log, ...more } });
+    const p = spawn('bash', ['-c', 'export PATH="$(cd "$0" && pwd):$PATH"; exec bash "$@"', fwd('bin'), fwd('gate/slipway.sh'), ...args], { cwd: fwd(cwd), windowsHide: true, env: { ...env, [PATHVAR]: env[PATHVAR], SLIPWAY_T_LOG: log, ...more } });
     p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
     p.on('close', (rc) => done({ rc, out, log, ran: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] }));
   });
@@ -118,6 +120,36 @@ for (const [k, want] of [['rdb', true], ['plain', false]]) fs.writeFileSync(a[a.
   write('repo/client/jest.config.ts', '\n'); write('repo/client/c.test.ts', '1\n');
   ran('repo', {}, ['test', 'client/c.test.ts'], ['client: <c.test.ts>'], 'the nearest jest folder');
   refused('repo', {}, ['test', 'client/c.test.ts', 'units/a.test.ts'], /^slipway: .*two jest folders, tests and client/m, 'two jest folders');
+
+  // The project's answer is kept, and asked for again after any change that could turn it.
+  const store = fwd('tmp/slipway-test/related');
+  const stored = () => (fs.existsSync(store) ? fs.readdirSync(store).filter((f) => !f.includes('.')).length : 0);
+  const ask = async (searched, why, more = {}, file = 'units/a.test.ts') => {
+    const n = stored(), r = await slipway('repo', { F_KEPT: '1', ...more }, 'test', file);
+    assert.deepStrictEqual([r.rc, r.ran, fs.existsSync(`${r.log}.list`)], [0, [`tests: ${file.startsWith('db/') ? '<--rdb> ' : ''}<${file}>`], searched], `${why}: ${r.out}`);
+    // It is written after the call: wait for it, or long enough to know that none comes.
+    if (searched) for (let i = 0; i < 30 && stored() === n; i++) await new Promise((done) => setTimeout(done, 100));
+  };
+  const changes = async (why, change) => { change(); await ask(true, why); await ask(false, `${why}, asked twice`); };
+  await changes('the first question', () => {});
+  await ask(true, 'another file', {}, 'db/new.test.ts'); await ask(false, 'its list is kept too', {}, 'db/new.test.ts');
+  await changes('a tracked file changed', () => write('repo/server/src/a.ts', '3\n'));
+  await changes('a new untracked file', () => write('repo/server/src/n.ts', '1\n'));
+  await changes('an untracked file changed', () => write('repo/server/src/n.ts', '2\n'));
+  await changes('a staged change', () => { write('repo/server/src/a.ts', '4\n'); git('add', 'server/src/a.ts'); });
+  await changes('a deleted file', () => fs.rmSync(fwd('repo/server/src/a.ts')));
+  await changes('a new commit', () => { git('add', '-A'); git('commit', '-q', '-m', 'more'); });
+  await changes('the remote branch moved', () => git('update-ref', 'refs/remotes/origin/staging', 'HEAD'));
+  git('update-ref', 'refs/remotes/origin/feat/other', 'HEAD'); await ask(false, 'a push of another branch keeps the list');
+  await changes('another branch', () => git('checkout', '-q', '-b', 'feat/y'));
+  await changes('the list script outside the worktree changed', () => fs.appendFileSync(fwd('list.js'), '// more\n'));
+  await ask(true, 'another environment', { F_OTHER: '1' });
+  await ask(true, 'a list that fails', { F_NOTHING: '1' }, 'units/a.test.ts');
+  write('repo/server/src/n.ts', '5\n');
+  await ask(true, 'a file written during the search', { F_DURING: fwd('repo/server/src/n.ts') });
+  write('repo/server/src/n.ts', '5\n');
+  await ask(true, 'and put back: nothing of that search was kept', { F_DURING: fwd('repo/server/src/n.ts') });
+  write('repo/server/src/n.ts', '2\n'); git('checkout', '-q', 'feat/x');
 
   // slipway check
   const PR = 'gh: pr list -R o/r --head feat/x --state open';
