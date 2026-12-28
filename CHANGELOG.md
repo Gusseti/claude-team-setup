@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`slipway why` is red for a run that is missing from a saved output, 2026-12-28 (#8).** A run that still waits, was refused or cancelled, and a command that ended with another exit than 0, no longer read as "nothing here is red" behind a green run.
 - **`slipway test` in a project without jest, owner 2026-12-28 (#8).** It runs the command the project names as `TEAM_TEST_CMD`, in the same queue, and `slipway why` shows the end of its log; a project with neither is told what to write and where. A jest project runs as before.
 - **`slipway test` for Rust, owner 2026-12-28 (#8).** It runs `cargo test` for the packages the worktree changes and those that depend on them, `slipway why` names the failed test, file, line and message, and a raw `cargo test` or `cargo build` of an agent goes into the queue. cargo gets no more jobs and test threads than it was granted, and two runs on one target folder go one after the other.
 - **Planned work runs without an agent, owner 2026-12-28.** Slipway starts the core tests twice a day and the history copies itself, and says in `slipway status` and one Windows message when a run is red or missed, a copy is old, the PC slept or an account reached its weekly limit. 4 of 13 planned runs had failed without a word.

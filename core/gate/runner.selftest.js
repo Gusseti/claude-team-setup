@@ -175,6 +175,11 @@ async function cargoCases() {
   check(await why('own', fwd('mixed.txt')), 1, [/holds more than those runs/, /error TS2322: planted type error/], 'an error behind a green run');
   write('clean.txt', fine.out);
   check(await why('own', fwd('clean.txt')), 0, /nothing here is red/, 'a saved green run');
+  // A run without a start line: a jest run that waits, or one that was refused before it could say anything else.
+  for (const [name, text] of [['queued', 'queue: waiting for a free test slot (JT_SLOTS=1)\n'], ['refused', 'slipway: no such test file: x\n[exited with code 2]\n']]) {
+    write(`${name}.txt`, fine.out + text);
+    check(await why('own', fwd(`${name}.txt`)), 1, /did not start or has no result/, `a second run that was ${name}`);
+  }
   // Also when the second one only waits or was cancelled, and when `tail` cut the start of the first.
   const starts = 'slipway: run jt-1-2 starts\nqueue: waiting for a free test slot (JT_SLOTS=1)\n';
   for (const [name, text] of [['waits', fine.out + starts], ['cancelled', `${fine.out}${starts}slipway: request cancelled in the Slipway queue\n`],
