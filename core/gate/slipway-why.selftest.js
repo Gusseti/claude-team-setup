@@ -160,6 +160,26 @@ async function main() {
   git('checkout', '-q', '--', '.');
   const green = run(['a.test.js']);
   for (const input of [green.dir, output(green.summary)]) assert.deepStrictEqual(why(input), { rc: 0, out: 'RESULT: nothing here is red\n' });
+  // A saved output with a run that never started or has no result is not green, whatever else in it passed.
+  const preamble = 'slipway: no file named, so this runs the 2 test file(s) this worktree adds or changes\n';
+  const refusal = 'slipway: no such test file: x.test.js\n';
+  for (const [what, text] of [
+    ['a second run that waits in the file queue', `${green.summary}queue: waiting for a free test slot (/t/slots)\n`],
+    ['a second run that waits in Slipway', `${green.summary}queue: waiting in Slipway, position 2: no free cores\n`],
+    ['a second run that waits for RAM', `${green.summary}queue: waiting for RAM (900 MB free)\n`],
+    ['a second run that has only said what it will run', `${green.summary}${preamble}`],
+    ['a later run that was refused', `${green.summary}${refusal}[exited with code 2]\n`],
+    ['an earlier run that was refused', `${refusal}${green.summary}`],
+    ['a later run that was cancelled', `${green.summary}queue: waiting in Slipway, position 2\nslipway: request cancelled in the Slipway queue\n`],
+    ['a command that failed behind the run', `${green.summary}[exited with code 1]\n`],
+  ]) {
+    const said = why(output(text));
+    assert.ok(said.rc === 1 && !/nothing here is red/.test(said.out), `${what}: ${said.out}`);
+  }
+  // What a run says itself leaves it green.
+  for (const text of [`${preamble}queue: waiting for a free test slot (/t/slots)\n${green.summary}[exited with code 0]\n`,
+    `${green.summary}${green.summary}slipway: two runs: without the real database PASS, with it PASS\n`,
+    `${green.summary}jt: (cached 3m ago; TESTDECK_NO_CACHE=1 reruns)\n`]) assert.deepStrictEqual(why(output(text)), { rc: 0, out: 'RESULT: nothing here is red\n' }, text);
   git('checkout', '-q', '--', '.');
   fs.rmSync(`${tests}/new.test.js`);
 
