@@ -74,10 +74,11 @@ function start(args) {
     stop(`no jest.config file and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
   }
   const plan = runner.plan(ctx);
-  for (const note of plan.notes ?? []) console.error(`slipway: ${note}`);
+  const line = (s) => String(s).replace(/\s+/g, ' ').trim();
+  // One line each: `slipway why` skips the `slipway:` lines of a saved output.
+  for (const note of plan.notes ?? []) console.error(`slipway: ${line(note)}`);
   const dir = runFolder();
   fs.writeFileSync(`${dir}/plan.json`, JSON.stringify({ ...plan, tool: runner.tool, top: ctx.top, full: ctx.full }));
-  const line = (s) => String(s).replace(/\s+/g, ' ').trim();
   fs.writeFileSync(`${dir}/turn.txt`, `${line(plan.label)}\n${line(plan.command ?? plan.label)}\n${plan.workers ?? ''}\n`);
   const run = spawnSync('bash', [`${here}/runner-turn.sh`, dir], { cwd: ctx.top, stdio: 'inherit' });
   return run.status ?? 1;
@@ -131,7 +132,8 @@ function run(dir, workers) {
     }
   }
   said.push(code ? `slipway: exit ${code}, full log ${log} (what failed: slipway why)` : `slipway: pass, full log ${log}`);
-  if (plan.full) process.stdout.write(text);
+  // A log without a last newline would take the first line of the summary onto its own.
+  if (plan.full && text) process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
   console.log(said.join('\n'));
   const meta = { ticket: Number(process.env.TD_TICKET) || null, top: plan.top, tool: plan.tool, code, time: Math.floor(Date.now() / 1000) };
   // said and full: `slipway why` tells these lines of a saved output from what else is in it.

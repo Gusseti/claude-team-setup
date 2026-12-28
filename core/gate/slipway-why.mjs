@@ -267,21 +267,31 @@ const otherRun = (dir) => readJson(path.join(dir, 'run.json'));
 // Lines of a saved output that say nothing about it.
 const NOISE = /^(queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/;
 
-/** What the named runs printed themselves. */
+/** A run of runner.mjs says when it starts and when it ends: more starts than ends means one has no end here. */
+const unended = (lines) => lines.filter((l) => /^slipway: \S+, \d+ worker\(s\)$/.test(l)).length > lines.filter((l) => /^slipway: (pass|exit \d+), full log /.test(l)).length;
+
+/** What the named runs printed themselves, as a saved output is read: without colour codes. */
 function saidBy(dirs) {
   return new Set(dirs.flatMap((d) => {
     const other = otherRun(d);
     if (!other) return (read(path.join(d, 'summary.txt')) ?? '').split('\n');
-    return [...(other.said ?? []), ...(other.full ? (read(path.join(d, 'run.log')) ?? '').split('\n') : [])];
-  }).map((l) => l.trimEnd()));
+    // Not read() for the log: it trims the file, and an indented first line is compared as it is.
+    let log = '';
+    try { if (other.full) log = fs.readFileSync(path.join(d, 'run.log'), 'utf8'); } catch { /* the log is gone */ }
+    return [...(other.said ?? []), ...log.split('\n')];
+  }).map((l) => bare(l).trimEnd()));
 }
 
 function explainOther({ dirs, text }) {
   const runs = dirs.map((dir) => ({ dir, ...otherRun(dir) }));
   const red = runs.filter((r) => r.code);
   const theirs = saidBy(dirs);
-  const extra = (text ?? '').split('\n').map((l) => l.trimEnd()).filter((l) => l && !theirs.has(l) && !NOISE.test(l));
-  const more = extra.length ? [`this file holds more than those runs (${extra.length} line(s), not compared):`, ...faults(extra.join('\n'), null).slice(-3).map((l) => cut(l, 220))] : [];
+  const lines0 = (text ?? '').split('\n').map((l) => l.trimEnd());
+  const extra = lines0.filter((l) => l && !theirs.has(l) && !NOISE.test(l));
+  const more = [
+    ...(unended(lines0) ? ['this file has a run with no end line: it may still be going, or was stopped'] : []),
+    ...(extra.length ? [`this file holds more than those runs (${extra.length} line(s), not compared):`, ...faults(extra.join('\n'), null).slice(-3).map((l) => cut(l, 220))] : []),
+  ];
   if (!red.length && !more.length) end(0, 'RESULT: nothing here is red');
   const failures = red.flatMap((r) => r.failures.map((f) => ({ ...f, top: r.top })));
   const lines = [];
@@ -374,7 +384,7 @@ function around(text, dirs) {
   // The lines of a run of another tool have no jt: end line.
   const others = saidBy(dirs.filter(otherRun));
   const last = lines.filter((l) => !/^(\[exited with code|(queue|nap|testdeck|slipway): )/.test(l) && !others.has(l)).pop() ?? '';
-  const open = count(/^jt: (--maxWorkers|workers from)/) > count(/^jt: (exit \d|pass|full log)/) || !/^jt: (exit \d|pass,|full log|flaky|CONTROL)/.test(last);
+  const open = unended(lines) || count(/^jt: (--maxWorkers|workers from)/) > count(/^jt: (exit \d|pass|full log)/) || !/^jt: (exit \d|pass,|full log|flaky|CONTROL)/.test(last);
   return [
     ...(open ? ['this file has no end line at its end: a run in it may still be going'] : []),
     ...extra.filter((l) => l.startsWith('jt: ')),
