@@ -17,6 +17,15 @@ if [ -n "$cargo" ] && [ -n "${TD_WORKERS:-}" ]; then
     { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "$v=$TD_WORKERS"
   done
 fi
+# Vitest takes every core but one, and VITEST_MAX_WORKERS beats its config and its command line: hold it to the grant, except
+# where one of the two asks for one file at a time or for fewer workers. An npm script hides the command, so no name is looked for.
+if [ -n "${TD_WORKERS:-}" ]; then
+  asked="$line $(git grep --untracked -hE 'maxWorkers|ileParallelism|no-file-parallelism' -- '*vite*.config.*' '*package.json' 2>/dev/null)"
+  few='(maxWorkers|--maxWorkers)[ =:]+([0-9]+)'
+  if ! [[ $asked =~ no-file-parallelism || $asked =~ ileParallelism[\ =:]+false ]] && ! { [[ $asked =~ $few ]] && [ "${BASH_REMATCH[2]}" -le "$TD_WORKERS" ]; }; then
+    { [ "${VITEST_MAX_WORKERS:-0}" -gt 0 ] && [ "${VITEST_MAX_WORKERS}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "VITEST_MAX_WORKERS=$TD_WORKERS"
+  fi
+fi
 # One quoted argument that contains spaces is a whole command line ("npx next build"): run it through bash -c.
 if [ "$#" -eq 1 ] && case "$1" in *" "*) true ;; *) false ;; esac; then bash -c "$1"; else "$@"; fi
 rc=$?

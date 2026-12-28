@@ -1,4 +1,4 @@
-// `slipway test` where there is no jest config (runner.mjs): TEAM_TEST_CMD, cargo, the message when nothing is known, the
+// `slipway test` where there is no jest config (runner.mjs): TEAM_TEST_CMD, cargo, vitest (a stand-in), the message when nothing is known, the
 // queue and `slipway why` on such a run. The cargo cases build three tiny crates and are skipped without cargo. Throwaway repositories and a queue of its own in a private temp folder, without the
 // Slipway app; no network.
 const assert = require('node:assert');
@@ -31,6 +31,87 @@ function repo(name, files) {
   for (const [file, text] of Object.entries(files)) write(`${name}/${file}`, text);
   const git = (...a) => execFileSync('git', a, { cwd: fwd(name), env });
   git('init', '-q', '-b', 'staging'); git('add', '-A'); git('commit', '-q', '-m', 'base');
+}
+
+// A stand-in for vitest: it says its words, calls the reporters it is given as vitest does, and writes the report. The files
+// src/red.txt and src/none.txt of the repository plant a failed test and a run with no affected test.
+const FAKE_VITEST = `
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const args = process.argv.slice(2);
+const top = process.cwd().replace(/\\\\/g, '/');
+console.log('VT ' + args.join(' '));
+const projects = [{ config: { maxWorkers: 1 } }, { config: { maxWorkers: 31 } }];
+const vitest = { config: { maxWorkers: 31 }, projects };
+for (const a of args) if (/^--reporter=.*vitest-cap/.test(a)) new (await import(pathToFileURL(a.slice(11)).href)).default().onInit(vitest);
+console.log('held to ' + [vitest.config, ...projects.map((p) => p.config)].map((c) => c.maxWorkers).join(' '));
+if (fs.existsSync('src/none.txt')) { console.log('No affected test files found, exiting with code 0'); process.exit(0); }
+const red = fs.existsSync('src/red.txt');
+const message = 'AssertionError: expected 2 to be 3\\n    at ' + top + '/src/a.test.ts:2:17\\n    at ' + top + '/node_modules/vitest/x.js:1:1';
+const report = args.find((a) => a.startsWith('--outputFile.json=')).slice(18);
+fs.writeFileSync(report, JSON.stringify({ numPassedTests: 1, numFailedTests: red ? 1 : 0, numPendingTests: 0, numTodoTests: 0,
+  testResults: [{ name: top + '/src/a.test.ts', status: red ? 'failed' : 'passed', message: '', assertionResults: red ? [{ status: 'failed', fullName: 'adds wrong', failureMessages: [message] }] : [] }] }));
+process.exit(red ? 1 : 0);
+`;
+
+async function vitestCases() {
+  repo('vt', {
+    '.gitignore': 'node_modules\n',
+    'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n',
+    'vite.config.ts': 'export default {}\n',
+    'src/a.ts': 'export const two = 2\n',
+    'src/a.test.ts': "import './a'\n// line 2\n",
+    'node_modules/vitest/vitest.mjs': FAKE_VITEST,
+  });
+  const cwd = fwd('vt');
+  const git = (...a) => execFileSync('git', a, { cwd, env });
+  git('update-ref', 'refs/remotes/origin/staging', 'HEAD');
+  const add = (file, text = '\n') => fs.appendFileSync(fwd('vt', file), text);
+  const green = [/slipway: vitest, \d+ worker\(s\)/, /slipway: pass, full log/];
+
+  check(await test('vt', {}), 2, /this worktree changes nothing against origin\/staging: name files, or --all/, 'nothing changed');
+
+  add('src/a.ts');
+  const changed = await test('vt', {}, '--full');
+  check(changed, 0, [/no file named, so this runs what your changes touch: vitest run --changed=\w{8} --passWithNoTests$/m, /^VT run --changed=\w{40} --passWithNoTests --reporter=default --reporter=json /m, ...green, /Tests: +1 passed, 1 total/], 'a source changed');
+  // Every project is held to the workers of the run, and a smaller number of its own stays.
+  const n = /slipway: vitest, (\d+) worker/.exec(changed.out)[1];
+  assert.match(changed.out, new RegExp(`held to ${n} 1 ${n}\\b`), changed.out);
+  write('vt-green.txt', changed.out);
+
+  add('package.json');
+  check(await test('vt', {}, '--full'), 0, [/every test, because package\.json changed/, /^VT run --reporter=default /m, ...green], 'package.json changed');
+  git('commit', '-qam', 'next'); git('update-ref', 'refs/remotes/origin/staging', 'HEAD');
+
+  // A planted red test: the test, the file, the line and the message.
+  write('vt/src/red.txt', 'x\n');
+  check(await test('vt', {}), 1, [/FAIL src\/a\.test\.ts > adds wrong: AssertionError: expected 2 to be 3$/m, /Tests: +1 failed, 1 passed, 2 total/], 'red');
+  check(await why('vt'), 1, [/src\/a\.test\.ts > adds wrong/, /got: AssertionError: expected 2 to be 3$/m, /at src\/a\.test\.ts:2 +\/\/ line 2/, /RESULT: 1 failed test;/], 'why names it');
+  fs.rmSync(fwd('vt/src/red.txt'));
+
+  // No test imports the change: that is no pass.
+  write('vt/src/none.txt', 'x\n');
+  check(await test('vt', {}), 1, [/no test ran, so the run counts as failed/, /no test imports what this worktree changes/], 'no affected test');
+  fs.rmSync(fwd('vt/src/none.txt'));
+
+  // Names, a filter, --all, and what would hold the place in the queue.
+  check(await test('vt', {}, '--full', 'src/a.test.ts', '-t', 'adds'), 0, [/^VT run \S+\/vt\/src\/a\.test\.ts -t adds --reporter/m, /slipway: pass/], 'a test file');
+  check(await test('vt/src', {}, '--full', 'a.ts'), 0, /^VT related --run \S+\/vt\/src\/a\.ts --reporter/m, 'a source file');
+  check(await test('vt', {}, '--full', '--all'), 0, /^VT run --reporter/m, '--all');
+  check(await test('vt', {}, '--watch'), 2, /--watch keeps vitest open/, 'watch');
+  check(await test('vt', {}, 'nothing.ts'), 2, /no such file or folder: nothing\.ts/, 'no such file');
+  // A raw vitest run through heavy.sh (the queue hook): held to the grant, not where less is asked for.
+  const held = async (config, command, more = {}) => {
+    write('vt/vite.config.ts', `export default { test: { ${config} } }\n`);
+    const r = await sh('heavy.sh', 'vt', { JT_SLOT_HELD: '1', TD_WORKERS: '3', ...more }, [`echo "got=\${VITEST_MAX_WORKERS:-none}" ${command}`]);
+    return /got=(\S+)/.exec(r.out)?.[1] ?? r.out;
+  };
+  for (const [config, command, want, more] of [['', '', '3'], ['maxWorkers: 8', '', '3'], ['maxWorkers: Number(process.env.JT_WORKERS) || 4', '', '3'], ['maxWorkers: 1', '', 'none'],
+    ['fileParallelism: false', '', 'none'], ['', '--no-file-parallelism', 'none'], ['', '--maxWorkers=2', 'none'], ['', '--maxWorkers 12', '3'], ['', '', '2', { VITEST_MAX_WORKERS: '2' }], ['', '', '3', { VITEST_MAX_WORKERS: '16' }]]) {
+    assert.strictEqual(await held(config, command, more), want, `heavy.sh: ${config} ${command} ${JSON.stringify(more ?? {})}`);
+  }
+  repo('vt-bare', { 'package.json': '{ "devDependencies": { "vitest": "5.0.0" } }\n', 'a.test.ts': '\n' });
+  check(await test('vt-bare', {}, '--all'), 2, /vitest is not installed for /, 'not installed');
 }
 
 /** Three crates: b depends on a, c stands alone. */
@@ -140,7 +221,7 @@ async function cargoCases() {
 
   // Nothing is known here: the message says what to write, and where.
   repo('none', {});
-  check(await test('none', {}), 2, [/no jest\.config file, no Cargo\.toml and no TEAM_TEST_CMD/, /TEAM_TEST_CMD="<command>"/, /none\/\.claude\/team-setup\.env/], 'no tool');
+  check(await test('none', {}), 2, [/no jest\.config file, no Cargo\.toml, no package\.json with vitest and no TEAM_TEST_CMD/, /TEAM_TEST_CMD="<command>"/, /none\/\.claude\/team-setup\.env/], 'no tool');
 
   // The project's own command: its exit code decides, its words and files go behind it, from the top of the worktree.
   repo('own', {
@@ -198,6 +279,7 @@ async function cargoCases() {
   for (const r of both) check(r, 0, /slipway: pass/, 'both ran');
   assert.strictEqual(fs.readFileSync(fwd('marks'), 'utf8'), 'in\nout\nin\nout\n', 'the runs overlap');
   assert.match(both.map((r) => r.out).join(), /queue: waiting for a free test slot/);
+  await vitestCases();
   if (spawnSync('cargo', ['--version']).status !== 0) console.log('runner: no cargo here, so the cargo cases did not run');
   else await cargoCases();
   console.log('runner: ok');

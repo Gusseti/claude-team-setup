@@ -5,9 +5,9 @@
 //   plan(ctx)         which files are tests, and the commands for the named files or for what changed
 //                     -> { label, steps: [{ cwd, argv }], notes: [], mb?: MB per worker, locks?: cargo target folders }
 //   workers(n, env)   how to hold it to n workers: the environment to add
-//   argv(argv, n)     (when the command line itself can name more) the same, held to n
+//   argv(argv, n, step)  (when the command line itself can name more, or must name more) the command line to start
 //   read(step, text)  what failed: { failures: [{ suite, name, message, at }], passed, failed, skipped }, or null when only
-//                     the exit code can say
+//                     the exit code can say. step.report is a file of the run folder that the command may write
 // This file does the rest: the place in the queue (runner-turn.sh), the run folder `slipway why` reads, and the summary.
 // Exit: 0 passed, the tool's code when red, 2 wrong use, 3 cancelled in the queue, 4 the queue is frozen.
 import fs from 'node:fs';
@@ -20,9 +20,10 @@ import { teamConfig } from './config.mjs';
 import { git, readJson, slash } from './why-note.mjs';
 import cargo from './runner-cargo.mjs';
 import command from './runner-command.mjs';
+import vitest from './runner-vitest.mjs';
 
 // The first that is used here answers: what the project names itself comes before what is guessed from its files.
-const RUNNERS = [command, cargo];
+const RUNNERS = [command, cargo, vitest];
 const SHOWN = 30;
 const here = slash(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -31,16 +32,29 @@ const stop = (message) => { throw new Stop(message); };
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const tail = (text, n) => text.replace(/\s+$/, '').split('\n').slice(-n);
 
+/** The files this worktree changes against the integration branch, or why that cannot be said. */
+function changed(top, cfg) {
+  const branch = cfg('TEAM_INTEGRATION_BRANCH', 'staging');
+  let base;
+  try { base = git(top, 'merge-base', `origin/${branch}`, 'HEAD').trim(); } catch {
+    return { why: `there is no common commit with origin/${branch} (TEAM_INTEGRATION_BRANCH in .claude/team-setup.env)` };
+  }
+  const list = (...args) => git(top, ...args, '-z').split('\0').filter(Boolean);
+  return { branch, base, files: [...new Set([...list('diff', '--name-only', '--no-renames', base), ...list('ls-files', '-o', '--exclude-standard')])] };
+}
+
 function context(args) {
   let top;
   try { top = slash(git(process.cwd(), 'rev-parse', '--show-toplevel')); } catch { stop('not inside a git worktree'); }
   const from = slash(process.cwd());
   const end = args.indexOf('--');
   const own = end < 0 ? args : args.slice(0, end);
+  const cfg = teamConfig(top);
   return {
     top,
     from,
-    cfg: teamConfig(top),
+    cfg,
+    changed: () => changed(top, cfg),
     args: own.filter((a) => a !== '--full'),
     rest: end < 0 ? [] : args.slice(end + 1),
     full: own.includes('--full'),
@@ -73,7 +87,7 @@ function start(args) {
   const ctx = context(args);
   const runner = RUNNERS.find((r) => r.used(ctx));
   if (!runner) {
-    stop(`no jest.config file, no Cargo.toml and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
+    stop(`no jest.config file, no Cargo.toml, no package.json with vitest and no TEAM_TEST_CMD in ${ctx.top}: write the command that runs its tests into ${ctx.top}/.claude/team-setup.env, as TEAM_TEST_CMD="<command>"`);
   }
   const plan = runner.plan(ctx);
   const line = (s) => String(s).replace(/\s+/g, ' ').trim();
@@ -103,9 +117,10 @@ function run(dir, workers) {
   const total = { passed: 0, failed: 0, skipped: 0 };
   let code = 0;
   let counted = false;
-  for (const step of plan.steps) {
+  for (const [i, planned] of plan.steps.entries()) {
+    const step = { ...planned, report: `${dir}/report-${i}.json` };
     const from = fs.statSync(log).size;
-    const argv = runner.argv?.(step.argv, workers) ?? step.argv;
+    const argv = runner.argv?.(step.argv, workers, step) ?? step.argv;
     const ran = spawnSync(argv[0], argv.slice(1), { cwd: step.cwd, env: { ...env, ...step.env }, stdio: ['ignore', out, out] });
     if (ran.error) fs.writeSync(out, `slipway: ${step.argv[0]} did not start: ${ran.error.message}\n`);
     const rc = ran.status ?? 1;
@@ -134,6 +149,7 @@ function run(dir, workers) {
     // As with jest (jt.sh): a green run in which no test ran proves nothing.
     if (!code && total.passed + total.failed === 0) {
       said.push('slipway: no test ran, so the run counts as failed');
+      if (plan.none) said.push(`slipway: ${plan.none}`);
       code = 1;
     }
   }
