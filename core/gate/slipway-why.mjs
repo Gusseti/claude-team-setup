@@ -7,7 +7,8 @@
 // Any other output (tsc, eslint, a guard, a build) gets its error lines and the project's repair hint (checks.mjs, `faults`).
 // "The same way" is the whole error and every stack frame of the repository; a timeout never is.
 // Exit 1 when anything in the input is red or a run in it never started or has no result, else 0; 2 wrong use. It does not need the Slipway app.
-// Not seen: a jest run that was killed while it waited, with a later green run in the same saved output.
+// Not seen: a jest run that was killed while it waited, with a later green run in the same saved output or in a command that
+// still ends with 0.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +33,7 @@ const KNOWN = /^(?:jt: (?:--maxWorkers|workers from|exit \d|pass, |full log |fla
 // A line of a run that ended (jt.sh, runner.mjs).
 const ENDS = /^(?:jt: (?:exit \d|pass,|full log|flaky|CONTROL|\()|slipway: (?:pass|exit \d+), full log )/;
 // What a run that does start says with `slipway:`. Any other such line refuses or cancels one.
-const RUNNING = /^slipway: (?:no file named, so this runs |this runs every test, because |every test(?: in .+)?, because |TEAM_TEST_CMD |the generated Prisma client |the project does not say whether |two runs: |low RAM, this run was stopped |the Slipway app does not answer |lost the broker while waiting|it was restarted while this run waited|run jt-\d+-\d+ starts$|[\w-]+, \d+ worker\(s\)$|(?:pass|exit \d+), full log )/;
+const RUNNING = /^slipway: (?:no file named, so this runs |this runs every test, because |every test(?: in .+)?, because |TEAM_TEST_CMD |the generated Prisma client |the project does not say whether |two runs: |low RAM, this run was stopped |lost the broker while waiting|it was restarted while this run waited|run jt-\d+-\d+ starts$|[\w-]+, \d+ worker\(s\)$|(?:pass|exit \d+), full log )/;
 // Behind the last result: a run that waits, or has only said what it will run.
 const BEGINS = /^(?:queue: |slipway: (?!two runs: |(?:pass|exit \d+), full log ))/;
 

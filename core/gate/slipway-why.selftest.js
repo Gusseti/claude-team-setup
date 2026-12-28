@@ -190,12 +190,13 @@ async function main() {
     ['fewer workers for RAM', `jt: 3000 MB free RAM carries 1 worker(s), not 4 (TEAM_JT_WORKER_MB 700, reserve 2048 MB)\n${green.summary}`],
     ['another node', `jt: warning: node 26.1.0 runs this, but package.json asks for engines.node ">=20 <23"\n${green.summary}`],
     ['a run that was stopped for RAM and queued again', `${requeue}${stored}`],
-    ...['the generated Prisma client is made again', 'the project does not say whether it needs one', 'lost the broker while waiting; the file queue takes over', 'it was restarted while this run waited; asking again', 'this runs every test, because there is no common commit with origin/staging', 'every test in app, because Cargo.lock changed', 'the Slipway app does not answer on port 5000. Tests still run, two at a time.']
+    ...['the generated Prisma client is made again', 'the project does not say whether it needs one', 'lost the broker while waiting; the file queue takes over', 'it was restarted while this run waited; asking again', 'this runs every test, because there is no common commit with origin/staging', 'every test in app, because Cargo.lock changed']
       .map((said) => [said, `slipway: ${said}\n${green.summary}`]),
   ]) assert.deepStrictEqual(why(output(text)), { rc: 0, out: 'RESULT: nothing here is red\n' }, what);
   for (const [what, text] of [
     ['a killed run behind a cached answer', `jt: --maxWorkers=4\n${stored}jt: (cached 3m ago; TESTDECK_NO_CACHE=1 reruns)\n`],
     ['a killed run behind a joined answer', `jt: --maxWorkers=4\n${stored}jt: (joined an identical run)\n[exited with code 0]\n`],
+    ['another command that the app being closed refused', `slipway: the Slipway app does not answer on port 5000, so nobody can say that no job runs. Nothing was changed.\n${green.summary}[exited with code 0]\n`],
     ['a lane that refused', `rdb-lock: refusing: TEST_REDIS_URL must be loopback only\n${green.summary}`],
     ['an earlier command that failed', `${green.summary}[exited with code 2]\n${green.summary}[exited with code 0]\n`],
   ]) {
