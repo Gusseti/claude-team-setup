@@ -44,7 +44,7 @@ function runFolders() {
     .filter(([at]) => at).sort((a, b) => b[0] - a[0]).map(([, dir]) => dir);
 }
 
-const isRunFolder = (p) => exists(path.join(p, 'result.json')) || exists(path.join(p, 'jest.log'));
+const isRunFolder = (p) => ['result.json', 'jest.log', 'run.json'].some((f) => exists(path.join(p, f)));
 
 /** { dirs: [run folders] } or { text } for output that is no jest run. */
 function find(arg) {
@@ -67,9 +67,9 @@ function find(arg) {
     if (!isRunFolder(p)) end(2, `why: not a run folder of jt.sh: ${arg}`);
     return { dirs: [p] };
   }
-  if (/^(jest\.log|result\.json|summary\.txt|meta\.json)$/.test(path.basename(p)) && isRunFolder(path.dirname(p))) return { dirs: [path.dirname(p)] };
+  if (/^(jest\.log|result\.json|summary\.txt|meta\.json|run\.log|run\.json)$/.test(path.basename(p)) && isRunFolder(path.dirname(p))) return { dirs: [path.dirname(p)] };
   const text = bare(fs.readFileSync(p, 'utf8'));
-  const dirs = [...new Set([...text.matchAll(/full log (.*?)jest\.log/g)].map((m) => real(m[1])))];
+  const dirs = [...new Set([...text.matchAll(/full log (.*?)(?:jest|run)\.log/g)].map((m) => real(m[1])))];
   return dirs.length ? { dirs, text } : { text };
 }
 
@@ -261,8 +261,38 @@ function staging(run, failures) {
 
 // --- the answers ---
 
+// --- a run of another test tool (runner.mjs): its own failure list, and no comparison with the integration branch ---
+
+const otherRun = (dir) => readJson(path.join(dir, 'run.json'));
+
+function explainOther(dirs) {
+  const runs = dirs.map((dir) => ({ dir, ...otherRun(dir) }));
+  const red = runs.filter((r) => r.code);
+  if (!red.length) end(0, 'RESULT: nothing here is red');
+  const failures = red.flatMap((r) => r.failures.map((f) => ({ ...f, top: r.top })));
+  const lines = [];
+  for (const f of failures.slice(0, SHOWN)) {
+    lines.push(cut(f.name ? `${f.suite} > ${f.name}` : f.suite, 200));
+    lines.push(`  got: ${cut(f.message.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4).join(' | '), 220)}`);
+    const source = f.at && read(path.join(f.top, f.at.file))?.split('\n')[f.at.line - 1];
+    if (f.at) lines.push(cut(`  at ${f.at.file}:${f.at.line}  ${(source || '').trim()}`, 220));
+  }
+  if (failures.length > SHOWN) lines.push(`and ${failures.length - SHOWN} more`);
+  // A red run without a named test: what the log ends with.
+  for (const r of red.filter((x) => !x.failures.length).slice(0, 2)) {
+    const log = `${slash(r.dir)}/run.log`;
+    const last = bare(read(log) ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    lines.push(`${r.tool} run, exit ${r.code}, the end of ${log}:`, ...last.slice(-8).map((l) => `  ${cut(l, 200)}`));
+  }
+  const what = failures.length ? `${failures.length} failed test${failures.length === 1 ? '' : 's'}` : `red (exit ${red[0].code})`;
+  end(1, ...lines, `RESULT: ${what}; only a jest run is compared with the clean integration branch`);
+}
+
 /** One red run: its failures (with .staging and .random set), the lines about it, and every other reason it is red. */
 function judge(dir) {
+  const other = otherRun(dir);
+  // Beside jest runs, one of another tool is a reason as it stands.
+  if (other) return other.code ? { failures: [], notes: [], random: [], reasons: [`a ${other.tool} run is red too: slipway why ${slash(dir)}`] } : null;
   const result = readJson(path.join(dir, 'result.json'));
   const meta = readJson(path.join(dir, 'meta.json'));
   const summary = (read(path.join(dir, 'summary.txt')) ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
@@ -381,7 +411,8 @@ export function why(args) {
   try {
     if (args.length > 1 || args[0]?.startsWith('-')) end(2, 'usage: slipway why [ticket | log | run folder]');
     const what = find(args[0]);
-    if (what.dirs) explainRuns(what);
+    if (what.dirs?.every(otherRun)) explainOther(what.dirs);
+    else if (what.dirs) explainRuns(what);
     else explainText(what);
   } catch (e) {
     if (e instanceof Done) return e.code;

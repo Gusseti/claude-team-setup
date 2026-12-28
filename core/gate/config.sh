@@ -5,10 +5,11 @@
 # process environment, then the default below. The project file is checked in to a branch, so it is trusted less than the
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH
-#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT;
+#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD (a command, but only `slipway test` runs it, and that runs the
+#     branch's own code anyway);
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
 #     worktree, the shared install or the test-database lanes): TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES.
-# Paths, commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.
+# Paths, other commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.
 # The project root is `git rev-parse --show-toplevel` of the current directory (a linked worktree is its own root and holds
 # the checked-in file too); outside a git repository it is TEAM_REPO. TEAM_PROJECT_ENV points at another project file.
 # The machine file is sourced as shell. The project file comes from a repository, so it is only PARSED, never run: plain
@@ -25,7 +26,7 @@ _ts_top=""; _ts_common=""
 _ts_main=""; [ -n "$_ts_common" ] && _ts_main="${_ts_common%/*}"
 _ts_repo="${TEAM_REPO:-$_ts_main}"
 _ts_pf="${TEAM_PROJECT_ENV:-}"
-_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT "
+_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD "
 _ts_fill=" TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES "
 if [ -z "$_ts_pf" ]; then _ts_root="${_ts_top:-${TEAM_REPO:-}}"; [ -n "$_ts_root" ] && _ts_pf="$_ts_root/.claude/team-setup.env"; fi
 TEAM_PROJECT_ENV="$_ts_pf"

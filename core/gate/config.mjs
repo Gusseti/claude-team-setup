@@ -47,7 +47,7 @@ function gitDirs(cwd) {
   }
 }
 
-const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT']);
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
 export function teamConfig(cwd = process.cwd()) {
