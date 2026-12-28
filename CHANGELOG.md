@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **Planned work runs without an agent, owner 2026-12-28.** Slipway starts the core tests twice a day and the history copies itself, and says in `slipway status` and one Windows message when a run is red or missed, a copy is old, the PC slept or an account reached its weekly limit. 4 of 13 planned runs had failed without a word.
+- **A gate that waits for Allow holds no place, owner 2026-12-28.** Other jobs go on. `slipway allow <ticket>` lets exactly that waiting gate through on the owner's word and writes it down; no key or mouse for 15 minutes counts as nobody to ask.
+- **One script moves T3 Code's store and the Claude sessions to another disk, owner 2026-12-28.** The owner starts it by hand (`gate/move-data.cmd`; back with `gate/move-data-back.cmd`). It deletes nothing and leaves a junction at each old address.
+- **`slipway test` spends less time in its own scripts, 2026-12-28.** It keeps the results of the related-tests and environment searches, reads the Node version once and writes the run log in the background.
 - **Slipway draws its window without the graphics card, owner 2026-12-27.** It takes about 47 MB instead of 450 MB. The OpenGL driver kept memory of every frame, 13.7 GB in 34 hours, and DirectX took 200 to 450 MB in every variant we tried. In place of eframe there are two small files, `window.rs` (the window) and `raster.rs` (the pixels). While the window is in the tray nothing is drawn. The Copy button in Settings now reaches the Windows clipboard; before, the text never left Slipway.
 - **Fewer tokens per change, owner 2026-12-27.** Measured on the threads of one project: 46% of the cost was looking at code, issues and diffs, and a builder whose memory was summarised twice or more cost six times as much as one whose memory never was (its job was often bigger too). Measure again after three days and take out what does not help.
   - The lead builds alone under about 1,000 changed lines; a bigger part goes to a builder that fits its memory, and a fresh one takes over. Building runs at medium effort, critical areas at high. Opus leads only severe work.

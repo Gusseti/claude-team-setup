@@ -65,8 +65,12 @@ fn programs(n: u32, name: &str) -> String {
 /// Empty when nothing waits.
 pub fn sentence(c: &Core) -> String {
     let queue = &c.sched.queue;
-    let Some(first) = queue.first() else {
-        return String::new();
+    let waits_for_allow = |t| c.sched.gate_waits.contains_key(&t);
+    let Some(first) = queue.iter().find(|q| !waits_for_allow(q.ticket)) else {
+        return match queue.is_empty() {
+            true => String::new(),
+            false => "A release gate waits for Allow; it holds no place.".into(),
+        };
     };
     if c.sched.paused {
         return "The queue is paused.".into();
@@ -87,6 +91,7 @@ pub fn sentence(c: &Core) -> String {
     let own = |why: &&str| !why.starts_with("Waits behind");
     let why = queue
         .iter()
+        .filter(|q| !waits_for_allow(q.ticket))
         .map(|q| &*q.why)
         .find(own)
         .unwrap_or(&first.why);

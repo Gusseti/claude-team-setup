@@ -166,6 +166,17 @@ const SMALL_RUN: u32 = 2;
 const SMALL_RUNS: usize = 3;
 /// Guard messages the Jobs page keeps.
 const GUARD_LOG: usize = 5;
+/// So long without a key or the mouse: nobody is at the PC, so a gate does not ask.
+const IDLE_PC_SECS: Secs = 15.0 * 60.0;
+
+/// Text of a script as one short line of a log.
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.join(" ").chars().take(300).collect()
+}
 
 /// How an entry of the ribbon ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,6 +386,8 @@ pub struct Core {
     pub look: crate::clean::Look,
     /// What the staging watch found wrong; None while it is good or off.
     pub staging: Option<String>,
+    /// What is wrong with the planned work now, by key (`routine.rs`).
+    pub routine: Vec<(String, String)>,
     /// Where each landing is, as `land.sh` reports it (`steps.rs`).
     pub landings: crate::steps::Landings,
     /// The steps the running commands said they have (`steps.rs`). For show only.
@@ -497,6 +510,23 @@ impl Core {
         }
     }
 
+    /// One line per gate that has waited for Allow for at least `least` seconds.
+    pub fn gate_lines(&self, now: Secs, least: Secs) -> Vec<String> {
+        let waits = self.sched.queue.iter().filter_map(|q| {
+            let since = *self.sched.gate_waits.get(&q.ticket)?;
+            (now - since >= least).then(|| {
+                format!(
+                    "Gate waits for Allow: {}, ticket {}, for {}. On the owner's word only: slipway allow {} --said \"<their words>\"\n",
+                    crate::naming::who(&q.req),
+                    q.ticket,
+                    crate::ui::fmt_dur(now - since),
+                    q.ticket
+                )
+            })
+        });
+        waits.collect()
+    }
+
     pub fn log_guard(&mut self, message: String) {
         self.guard_log
             .push_front((crate::winproc::local_minutes(), message));
@@ -517,7 +547,10 @@ impl Core {
                     &self.config.night_start,
                     &self.config.night_end,
                 ),
-            gate_ask: self.config.gate_ask_in_user_mode && self.user_mode(),
+            // Nobody at the keyboard: there is nobody to ask, and nobody a gate would disturb.
+            gate_ask: self.config.gate_ask_in_user_mode
+                && self.user_mode()
+                && crate::winproc::idle_secs() < IDLE_PC_SECS,
             cores: self.cores,
             jobs_avg: self.load.jobs_avg,
             db_cores: self.load.others.databases.cores,
@@ -779,6 +812,7 @@ impl AppState {
             removals: Default::default(),
             look: Default::default(),
             staging: None,
+            routine: Vec::new(),
             landings: Default::default(),
             plans: Default::default(),
             changes: Default::default(),
@@ -1272,6 +1306,53 @@ impl AppState {
     /// Gate ask "Later": the gate waits 30 minutes, like outside the night window.
     pub fn snooze_gate(&self, t: Ticket) -> bool {
         self.with_admit(|c, now| c.sched.snooze_gate(t, now))
+    }
+
+    /// One line per gate that waits for Allow.
+    pub fn waiting_gates(&self) -> Vec<String> {
+        let now = self.now();
+        self.lock().gate_lines(now, 0.0)
+    }
+
+    /// `slipway allow`: lets through one gate that waits for Allow now, and writes down who said so. Nothing is
+    /// allowed ahead of time. Ok is the gate's requester.
+    pub fn allow_waiting_gate(&self, t: Ticket, by: &str, said: &str) -> Result<String, String> {
+        let said = one_line(said);
+        if said.is_empty() {
+            return Err("The owner's words are missing. Nothing was allowed.".into());
+        }
+        self.with_admit(|c, _| {
+            let gate = c.sched.queue.iter().find(|q| q.ticket == t);
+            let Some(who) = gate
+                .filter(|_| c.sched.gate_waits.contains_key(&t))
+                .map(|q| q.req.requester.clone())
+            else {
+                return Err(format!(
+                    "No gate with ticket {t} waits for Allow now. Nothing was allowed."
+                ));
+            };
+            let by = one_line(by);
+            if let Some(config) = &c.config_path {
+                let line = format!(
+                    "{}\tticket {t}\t{who}\tby {by}\tthe owner said: {said}\n",
+                    crate::winproc::local_time()
+                );
+                // The record comes first: an Allow that cannot be written down is not given.
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(config.with_file_name("allow.log"))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()))
+                    .map_err(|e| {
+                        format!("allow.log cannot be written ({e}). Nothing was allowed.")
+                    })?;
+            }
+            c.log_guard(format!(
+                "Gate of {who} allowed by {by}: the owner said \"{said}\""
+            ));
+            c.sched.allow_gate(t);
+            Ok(who)
+        })
     }
 
     /// The gate waiting for Allow / Later and its requester.
@@ -2074,6 +2155,39 @@ mod tests {
         s.tick();
         assert_eq!(s.lock().sched.running.len(), 1);
         assert!(dir.join("1").is_dir());
+    }
+
+    #[test]
+    fn allow_takes_only_the_gate_that_waits_now_and_writes_it_down() {
+        let dir = std::path::PathBuf::from(crate::mirror::scratch_dir("allow"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = Config {
+            mirror_dir: dir.join("mirror").to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let s = AppState::new(config, Some(dir.join("config.toml")), Deps::fake());
+        s.set_user_mode(true);
+        let gate = Request {
+            kind: Kind::Gate,
+            ..request(Some(13))
+        };
+        // Ahead of time: the gate is not there yet, so nothing is kept for it.
+        assert!(s.allow_waiting_gate(1, "master", "yes").is_err());
+        let g = s.acquire(gate);
+        assert!(!matches!(s.poll(g), Poll::Granted { .. }));
+        assert!(s.waiting_gates()[0].contains(&format!("slipway allow {g} --said")));
+        assert!(s.allow_waiting_gate(g, "master", " \n ").is_err());
+        assert!(s.allow_waiting_gate(g + 1, "master", "yes").is_err());
+        assert!(!dir.join("allow.log").exists());
+        assert!(s.allow_waiting_gate(g, "master", "let it\nrun").is_ok());
+        assert!(matches!(s.poll(g), Poll::Granted { .. }));
+        let log = std::fs::read_to_string(dir.join("allow.log")).unwrap();
+        assert!(
+            log.contains("by master\tthe owner said: let it run\n"),
+            "{log}"
+        );
+        assert!(s.allow_waiting_gate(g, "master", "yes").is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

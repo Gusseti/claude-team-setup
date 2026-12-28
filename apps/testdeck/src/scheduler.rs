@@ -425,8 +425,10 @@ pub struct Scheduler {
     pub gate_snooze: HashMap<Ticket, Secs>,
     /// Gates the user allowed through the gate ask.
     pub gate_allowed: HashSet<Ticket>,
-    /// The gate that could start and waits for Allow / Later (set by `admit`).
+    /// The first gate that waits for Allow / Later (set by `admit`).
     pub gate_asking: Option<Ticket>,
+    /// Every gate that waits for Allow, and since when (set by `admit`).
+    pub gate_waits: HashMap<Ticket, Secs>,
 }
 
 impl Scheduler {
@@ -763,6 +765,7 @@ impl Scheduler {
         let mut grants = Vec::new();
         self.arrange(cfg.gate_first, env.now);
         self.gate_asking = None;
+        let mut asking = HashMap::new();
         let mut blocked: Option<(Ticket, String)> = None;
         // Whether the first job that is not quick and does not fit was found.
         let mut big = false;
@@ -772,6 +775,14 @@ impl Scheduler {
         while !self.paused && i < self.queue.len() {
             let q = &self.queue[i];
             if self.gate_held(q, env) {
+                i += 1;
+                continue;
+            }
+            // A gate that waits for Allow holds no place: the others go on as if it were not there.
+            if self.must_ask(q, env) {
+                self.gate_asking.get_or_insert(q.ticket);
+                let since = self.gate_waits.get(&q.ticket).copied();
+                asking.insert(q.ticket, since.unwrap_or(env.now));
                 i += 1;
                 continue;
             }
@@ -806,10 +817,6 @@ impl Scheduler {
                     continue;
                 }
             };
-            if self.must_ask(q, env) {
-                self.gate_asking = Some(q.ticket);
-                break;
-            }
             let q = self.queue.remove(i);
             let set = self.start_set(&q);
             grants.push((q.ticket, workers));
@@ -838,6 +845,7 @@ impl Scheduler {
                 (i, blocked, big, quick_only) = (0, None, false, false);
             }
         }
+        self.gate_waits = asking;
         self.explain(cfg, env, blocked);
         grants
     }
@@ -899,7 +907,7 @@ impl Scheduler {
             && self
                 .queue
                 .iter()
-                .find(|q| !self.gate_held(q, env))
+                .find(|q| !self.gate_held(q, env) && !self.must_ask(q, env))
                 .is_some_and(|q| q.req.kind != Kind::Gate);
         if waiting {
             for r in self.running.iter_mut().filter(|r| follows(r)) {
@@ -998,7 +1006,7 @@ impl Scheduler {
                     format!("Waits for the night window ({}).", cfg.night_start)
                 } else if held {
                     "Held by Later.".to_string()
-                } else if self.gate_asking == Some(q.ticket) {
+                } else if self.gate_waits.contains_key(&q.ticket) {
                     "Waits for Allow: you are using the PC.".to_string()
                 } else {
                     match &blocked {
@@ -1006,7 +1014,7 @@ impl Scheduler {
                         _ => format!("Waits behind {ahead} job(s) ahead in the queue."),
                     }
                 };
-                ahead += u32::from(!held);
+                ahead += u32::from(!held && !self.gate_waits.contains_key(&q.ticket));
                 why
             })
             .collect();
@@ -1598,6 +1606,33 @@ mod tests {
         assert_eq!(s.queue[0].why, "Waits for Allow: you are using the PC.");
         s.allow_gate(gate);
         assert_eq!(s.admit(&cfg(), &ask).len(), 1);
+    }
+
+    #[test]
+    fn a_gate_that_waits_for_allow_holds_no_place() {
+        let mut s = queued(&[Kind::Gate, Kind::Jest]);
+        let ask = |now| Env {
+            user_mode: true,
+            gate_ask: true,
+            ..env(now, 0.0, 100.0)
+        };
+        let gate = s.queue[0].ticket;
+        assert_eq!(s.admit(&cfg(), &ask(1000.0)).len(), 1);
+        assert_eq!(s.running[0].req.kind, Kind::Jest);
+        assert_eq!(s.queue[0].why, "Waits for Allow: you are using the PC.");
+        assert_eq!(s.gate_asking, Some(gate));
+        s.admit(&cfg(), &ask(1600.0));
+        assert_eq!(s.gate_waits.get(&gate), Some(&1000.0));
+        // Allowed, it takes its place: nothing new starts, and it runs alone when the running job ended.
+        assert!(s.allow_gate(gate));
+        s.enqueue(req(Kind::Jest), 1601.0, true);
+        assert!(s.admit(&cfg(), &ask(1602.0)).is_empty());
+        assert!(s.gate_waits.is_empty());
+        let first = s.running[0].ticket;
+        s.release(first, None, 1603.0);
+        assert_eq!(s.admit(&cfg(), &ask(1604.0)).len(), 1);
+        assert_eq!(s.running[0].req.kind, Kind::Gate);
+        assert_eq!(s.queue[0].why, "Waits for the gate to finish.");
     }
 
     /// E5a: a request that names no `max_workers` is limited by the setting, its files, the free cores and the free

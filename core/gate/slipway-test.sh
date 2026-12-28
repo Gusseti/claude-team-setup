@@ -113,6 +113,61 @@ jt() {
 [ -z "$rdb" ] || { jt --rdb "${files[@]}"; exit $?; }
 [ "${#files[@]}" -gt 0 ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ] || { jt "" "${files[@]}"; exit $?; }
 
+# The answer is kept and used again while nothing it can come from has changed: the command (and a script of it outside the
+# worktree), the question, the environment, HEAD and its branch, the refs the command can name (not every remote branch: each
+# push of another team would throw the answer away), and the content of every tracked change and untracked file. Not seen: files git ignores. key_of <question words>.
+key_of() {
+  local state env w new="" ext=() refs=(refs/replace) b
+  for b in "$TEAM_INTEGRATION_BRANCH" main master; do refs+=("refs/heads/$b" "refs/remotes/origin/$b"); done
+  set -f
+  for w in $TEAM_RELATED_TESTS_CMD; do
+    w="${w#--*=}"; refs+=("refs/heads/$w" "refs/tags/$w" "refs/remotes/$w")
+    case "$w" in /*|[A-Za-z]:*) [ ! -f "$w" ] || ext+=("$w") ;; esac
+  done
+  set +f
+  local -x GIT_OPTIONAL_LOCKS=0
+  # One call for the commit, the branch and every changed or untracked path; the content of those is read only when there are some.
+  state="$(git -c core.quotePath=false status --porcelain=v2 --branch --no-ahead-behind --no-renames -uall)" || return 1
+  while IFS= read -r w; do [[ $w != "? "* ]] || new+="${w#? }"$'\n'; done <<< "$state"
+  env="$(export -p)"
+  w="$(set -o pipefail; {
+    printf '%s\n' "$top" "$TEAM_RELATED_TESTS_CMD" "$@" "$state"
+    # Without what each shell, agent session or run sets anew.
+    while IFS= read -r w; do
+      case "${w#declare -x }" in _=*|SHLVL=*|PWD=*|OLDPWD=*|GIT_OPTIONAL_LOCKS=*|T3CODE_*|CLAUDE*|CODEX_*|TD_*|TESTDECK_*|JT_*|SLIPWAY_*|WT_*|TERM*) ;; *) printf '%s\n' "$w" ;; esac
+    done <<< "$env"
+    git for-each-ref --format='%(objectname) %(refname)' "${refs[@]}" &&
+      { [[ $'\n'$state != *$'\n'[12u]" "* ]] || git diff HEAD --binary --no-ext-diff --no-textconv; } &&
+      { [ -z "$new" ] || printf '%s' "$new" | git hash-object --stdin-paths; } &&
+      { [ "${#ext[@]}" = 0 ] || sha1sum "${ext[@]}"; }
+  } 2>/dev/null | sha1sum)" || return 1
+  printf '%s' "${w%% *}"
+}
+# list_of <question words>: rdb.txt and plain.txt in $tmp, kept or asked for.
+list_of() {
+  local store="${TEAM_TMP_DIR:-$tmp}/slipway-test/related" key l k lines=() ok=""
+  rm -f "$tmp"/*.txt
+  key="$(key_of "$@")" || key=""
+  if [ -n "$key" ] && [ -r "$store/$key" ]; then
+    mapfile -t lines < "$store/$key"
+    if [ "${#lines[@]}" -gt 0 ] && [ "${lines[-1]}" = ok ]; then
+      : > "$tmp/rdb.txt"; : > "$tmp/plain.txt"
+      for l in "${lines[@]}"; do case "$l" in "rdb "*|"plain "*) printf '%s\n' "${l#* }" >> "$tmp/${l%% *}.txt" ;; esac; done
+      return 0
+    fi
+  fi
+  bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$@\"" _ "$(native "$tmp")" "$@" >/dev/null 2>&1 && [ -f "$tmp/plain.txt" ] && [ -f "$tmp/rdb.txt" ] || return 1
+  [ -n "$key" ] || return 0
+  lines=()
+  for k in rdb plain; do while IFS= read -r l || [ -n "$l" ]; do lines+=("$k ${l%$'\r'}"); done < "$tmp/$k.txt"; done
+  # Stored in the background, and only when the tree is still the one the question was asked about.
+  ( trap '' HUP
+    [ "$(key_of "$@")" = "$key" ] || exit 0
+    mkdir -p "$store" && printf '%s\n' "${lines[@]}" ok > "$store/$key.$$" && mv -f "$store/$key.$$" "$store/$key"
+    find "$store" -type f -mtime +2 -delete ) >/dev/null 2>&1 </dev/null &
+  return 0
+}
+
 # The project's answer: first for these files, then, for a command that does not take test files, its list of this branch.
 # A file in neither runs with --rdb, where every test can run (the rule of check-receipt.sh).
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -120,8 +175,7 @@ plain=(); real=(); left=("${files[@]}"); run="${TEAM_RELATED_RUN_DIR:-.}/"; run=
 for ask in files branch; do
   [ "${#left[@]}" -gt 0 ] || break
   more=(); [ $ask = branch ] || more=(--files "${left[@]}")
-  rm -f "$tmp"/*.txt
-  bash -c "$TEAM_RELATED_TESTS_CMD --list --split \"\$@\"" _ "$(native "$tmp")" "${more[@]}" >/dev/null 2>&1 && [ -f "$tmp/plain.txt" ] && [ -f "$tmp/rdb.txt" ] || continue
+  list_of "${more[@]}" || continue
   todo=("${left[@]}"); left=()
   for f in "${todo[@]}"; do
     if tr -d '\r' < "$tmp/rdb.txt" | grep -qxF -- "${f#"$run"}"; then real+=("$f")

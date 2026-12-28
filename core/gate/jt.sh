@@ -33,7 +33,24 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   fi
   # learn B490: one line when node's major version is outside the project's engines.node range (tests on one major, the
   # deployed services on another).
-  _jt_ne="$(node "$(dirname "${BASH_SOURCE[0]}")/node-engines.mjs" 2>/dev/null)"; [ -n "$_jt_ne" ] && echo "jt: $_jt_ne" >&2
+  # Read once: its line is kept until node itself or a package.json it can come from changes. Only builtins on a kept answer.
+  _jt_engines() {
+    local d="$PWD" f files=() node c="${TEAM_TMP_DIR:-${TMPDIR:-/tmp}}/jt-engines" key was="" seen="" ok="" new=""
+    local here="${BASH_SOURCE[0]%/*}"; [ "$here" != "${BASH_SOURCE[0]}" ] || here=.
+    _jt_ne=""; hash node 2>/dev/null; node="${BASH_CMDS[node]:-}"
+    while [ -n "$d" ]; do [ ! -f "$d/package.json" ] || files+=("$d/package.json"); d="${d%/*}"; done
+    for f in ${_jt_top:+"$_jt_top"/*/package.json}; do [ ! -f "$f" ] || files+=("$f"); done
+    key="${PWD//[^A-Za-z0-9]/_}"; [ ${#key} -le 150 ] || key="${key: -150}"; c="$c/$key"
+    { IFS= read -r was; IFS= read -r seen; IFS= read -r _jt_ne; IFS= read -r ok; } 2>/dev/null < "$c"
+    [ "$ok" = ok ] && [ "$was" = "$node" ] && [ "$seen" = "${files[*]}" ] && [ ! "$node" -nt "$c.node" ] && [ ! "$node" -ot "$c.node" ] || new=1
+    for f in "${files[@]}" "$here/node-engines.mjs"; do [ "$f" -ot "$c.at" ] || new=1; done
+    [ -n "$new" ] || return 0
+    [ -d "${c%/*}" ] || mkdir -p "${c%/*}"
+    : > "$c.at"   # before the read: a file that changes meanwhile is newer
+    _jt_ne="$(node "$here/node-engines.mjs" 2>/dev/null)" || return 0
+    [ -n "$node" ] && touch -r "$node" "$c.node" && printf '%s\n' "$node" "${files[*]}" "$_jt_ne" ok > "$c"
+  } 2>/dev/null
+  _jt_engines; [ -n "$_jt_ne" ] && echo "jt: $_jt_ne" >&2
   _jt_out="$(mktemp)"
   # Run timing (setup P4, owner 2026-12-07): the phases of this run go to a side file that jt-runlog.mjs record puts into
   # the run log as "tm" (ms): total, slot (queue wait), lane (real-DB lane wait), pre (npx and jest start-up before the
@@ -41,7 +58,12 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   JT_TIMING_FILE="$(mktemp)"; export JT_TIMING_FILE; _jt_t0=$(date +%s%3N)
   JT_TOTALS_WRAP=1 JT_OUT_FILE="$_jt_out" bash "${BASH_SOURCE[0]}" "$@"; _jt_rc=$?
   # The copy (_jt_tee) is complete once its tee is gone.
-  if { read -r _jt_tp < "$_jt_out.tee"; } 2>/dev/null; then while kill -0 "$_jt_tp" 2>/dev/null; do sleep 0.1; done; fi
+  # The tee is not a child of this shell, so no `wait`. It is gone within milliseconds: look without starting a program for
+  # 0.1 s, and only then sleep between looks.
+  if { read -r _jt_tp < "$_jt_out.tee"; } 2>/dev/null; then
+    _jt_until=$(( ${EPOCHREALTIME//[!0-9]/} + 100000 ))
+    while kill -0 "$_jt_tp" 2>/dev/null; do [ "${EPOCHREALTIME//[!0-9]/}" -lt "$_jt_until" ] || sleep 0.1; done
+  fi
   echo "total=$(( $(date +%s%3N) - _jt_t0 ))" >> "$JT_TIMING_FILE"
   case " $* " in *" --listTests"*) _jt_list=1 ;; *) _jt_list="" ;; esac
   if [ "$_jt_rc" -eq 0 ] && [ -z "$_jt_list" ] && ! sed 's/\x1b\[[0-9;]*m//g' "$_jt_out" | grep -qE '^Tests:.* [1-9][0-9]* total'; then
@@ -49,8 +71,14 @@ if [ -z "${JT_TOTALS_WRAP:-}" ]; then
   fi
   # learn R182: one line per run in the worktree's git folder, so `jt-runlog.mjs check` can show that an E-line test
   # failed before the source change of its commit.
-  [ -n "$_jt_list" ] || node "$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs" record "$_jt_rc" "$@" >/dev/null 2>&1
-  rm -f "$_jt_out" "$_jt_out.tee" "$JT_TIMING_FILE"; exit "$_jt_rc"
+  # In the background, so the caller does not wait for it. No stream of the caller stays open in it, and it takes no
+  # git index lock: the caller's next git command may run beside it.
+  if [ -z "$_jt_list" ]; then
+    ( trap '' HUP
+      GIT_OPTIONAL_LOCKS=0 node "$(dirname "${BASH_SOURCE[0]}")/jt-runlog.mjs" record "$_jt_rc" "$@"
+      rm -f "$JT_TIMING_FILE" ) >/dev/null 2>&1 </dev/null &
+  else rm -f "$JT_TIMING_FILE"; fi
+  rm -f "$_jt_out" "$_jt_out.tee"; exit "$_jt_rc"
 fi
 # _jt_tee: from here on the output also goes to the file the outer jt.sh checks. Called once the run has its turn (or a stored
 # result), so a run that waits in the queue holds no tee.

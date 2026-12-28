@@ -36,6 +36,7 @@ pub fn router(shared: Shared) -> Router {
         .route("/cancel", post(cancel))
         .route("/pause", post(pause))
         .route("/resume", post(resume))
+        .route("/allow", get(waiting_gates).post(allow))
         .route("/orphans", get(orphans_list))
         .route("/orphans/kill", post(orphans_kill))
         .route("/cache/lookup", post(crate::cache::lookup))
@@ -194,6 +195,29 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
             }
         };
         return Json(reply).into_response();
+    }
+}
+
+async fn waiting_gates(State(s): State<Shared>) -> String {
+    let lines = s.waiting_gates();
+    if lines.is_empty() {
+        return "No gate waits for Allow.\n".into();
+    }
+    lines.concat()
+}
+
+#[derive(Deserialize)]
+struct AllowBody {
+    ticket: Ticket,
+    /// Who asked, and the owner's words.
+    by: String,
+    said: String,
+}
+
+async fn allow(State(s): State<Shared>, Json(b): Json<AllowBody>) -> Response {
+    match s.allow_waiting_gate(b.ticket, &b.by, &b.said) {
+        Ok(who) => Json(json!({"status": "ok", "gate": who})).into_response(),
+        Err(reason) => (StatusCode::CONFLICT, Json(json!({"reason": reason}))).into_response(),
     }
 }
 

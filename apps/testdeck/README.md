@@ -21,6 +21,9 @@ good, 2 wrong use, 5 the app does not answer.
     turn, cores or memory and never changes the order of the queue. The steps go when the command's process ends, and
     without the app, or with one that does not know the call, the command runs as before.
   - The chain itself takes no turn. Each step waits as the same command typed alone would.
+- `slipway allow [<ticket> --said "<the owner's words>"]`: lets through the one gate that waits for Allow now, and writes
+  time, ticket, requester, caller and the words to `allow.log` in the data folder (`POST /allow`). It refuses a gate that
+  does not wait yet, so nothing is allowed ahead of time. Alone it lists the gates that wait.
 - `slipway check [<pr>]`: the quick checks of `check-receipt.sh`; `--full` is the full check with receipt.
 - `slipway clean`: which finished worktrees and leftovers go by themselves, which worktrees stay and why (unsaved or unmerged
   work first), and programs without a job (`clean.rs`). It only shows; "What it removes by itself" has the rules. It prints
@@ -125,6 +128,20 @@ shows the reason, and one message says when it is good again. When GitHub does n
 network of the PC is the fault: no message, only a line in `slipway status`.
 The addresses are `TEAM_VERSION_URL` and `TEAM_STAGING_PAGE` in `team-setup.env`; without the first the watch is off. An
 address whose host does not say staging, or says prod, is never asked.
+
+## Planned work
+
+Every 5 minutes (`routine.rs`) Slipway runs `routine.mjs tick` from the folder of `team-setup.env`. The script says what
+is due (the core tests on staging, the daily and weekly history copies) and what is wrong: a red or missed test run, an
+old copy, a PC that slept, an account at its weekly limit. Slipway starts the due jobs (`routine.mjs run <job>`), sends
+one message of Windows for a new problem and keeps a `Planned work:` line in `slipway status` while it lasts. No agent
+takes part. The keys are in `config/team-setup.env.example`; without them the jobs are off.
+
+## A gate that waits for Allow
+
+In user mode a gate asks first. While the question is open it holds no place: other jobs start and end. Allow (window,
+tray or `slipway allow`) gives it its place, and it runs alone as always. Nobody is asked when no key or mouse moved for
+15 minutes. After 10 minutes of waiting `slipway status` has a line for it and Windows shows one more message.
 
 ## How a job is admitted
 
