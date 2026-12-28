@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **`slipway test` in a project without jest, owner 2026-12-28 (#8).** It runs the command the project names as `TEAM_TEST_CMD`, in the same queue, and `slipway why` shows the end of its log; a project with neither is told what to write and where. A jest project runs as before.
 - **Planned work runs without an agent, owner 2026-12-28.** Slipway starts the core tests twice a day and the history copies itself, and says in `slipway status` and one Windows message when a run is red or missed, a copy is old, the PC slept or an account reached its weekly limit. 4 of 13 planned runs had failed without a word.
 - **A gate that waits for Allow holds no place, owner 2026-12-28.** Other jobs go on. `slipway allow <ticket>` lets exactly that waiting gate through on the owner's word and writes it down; no key or mouse for 15 minutes counts as nobody to ask.
 - **One script moves T3 Code's store and the Claude sessions to another disk, owner 2026-12-28.** The owner starts it by hand (`gate/move-data.cmd`; back with `gate/move-data-back.cmd`). It deletes nothing and leaves a junction at each old address.
