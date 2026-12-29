@@ -36,7 +36,7 @@ else if (line.startsWith('api -X PUT')) { state.merged = head(); fs.writeFileSyn
 else if (line.startsWith('api repos/o/other/contents/')) {
   const ref = line.split('?ref=')[1].split(' ')[0];
   console.log(Buffer.from(git('show', ref + ':.claude/team-setup.env')).toString('base64'));
-} else if (line.startsWith('api repos/o/other ')) console.log('main');
+} else if (line.startsWith('api repos/o/other ')) console.log(state.base);
 else if (args[0] !== 'issue') { console.error('gh stand-in: ' + line); process.exit(1); }
 `;
 
@@ -44,7 +44,7 @@ try {
   for (const f of ['check-receipt.sh', 'land.sh', 'config.sh', 'config.mjs', 'nap.sh', 'kill-tree.sh', 'checks.mjs', 'testdeck-client.sh', 'freeze.sh']) {
     write(`setup/gate/${f}`, fs.readFileSync(path.join(__dirname, f)));
   }
-  for (const f of ['merge-guard.js', 'role-guard.js']) write(`setup/hooks/${f}`, fs.readFileSync(path.join(__dirname, '..', 'hooks', f)));
+  for (const f of ['merge-guard.js', 'role-guard.js', 'worktree-guard.js']) write(`setup/hooks/${f}`, fs.readFileSync(path.join(__dirname, '..', 'hooks', f)));
   write('setup/gate/heavy.sh', '#!/usr/bin/env bash\nexec "$@"\n');
   write('gh.js', GH);
   // Node on Windows starts gh.exe only, so the guard's calls are sent to the stand-in from inside node.
@@ -88,21 +88,21 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', fwd('origin.git')], { env });
   execFileSync('git', ['clone', '-q', fwd('origin.git'), fwd('other')], { env, stdio: 'pipe' });
   /** A fresh PR on a main whose settings file is `text`. */
-  const fresh = (text) => {
+  const fresh = (text, base = 'main') => {
     fs.rmSync(fwd('tree'), { recursive: true, force: true });
     git('other', 'worktree', 'prune');
-    git('other', 'checkout', '-q', '-B', 'main');
+    git('other', 'checkout', '-q', '-B', base);
     write('other/.claude/team-setup.env', text);
     write('other/a.txt', `${Math.random()}\n`);
     git('other', 'add', '-A'); git('other', 'commit', '-q', '-m', 'base');
-    git('other', 'push', '-q', '-f', 'origin', 'main');
+    git('other', 'push', '-q', '-f', 'origin', base);
     git('other', 'branch', '-q', '-f', 'pr');
     git('other', 'worktree', 'add', '-q', fwd('tree'), 'pr');
     write('tree/a.txt', 'changed\n');
     git('tree', 'commit', '-q', '-am', 'pr');
     git('tree', 'push', '-q', '-f', 'origin', 'pr');
     const head = git('tree', 'rev-parse', 'HEAD');
-    write('pr.json', JSON.stringify({ base: 'main', comments: [{ body: `Review: opus, reviewed head ${head}. Verdict: APPROVE.`, author: { login: 'o' }, createdAt: '2000-01-01T00:00:00Z' }] }));
+    write('pr.json', JSON.stringify({ base, comments: [{ body: `Review: opus, reviewed head ${head}. Verdict: APPROVE.`, author: { login: 'o' }, createdAt: '2000-01-01T00:00:00Z' }] }));
     for (const f of ['gh.log', 'tests.log']) fs.rmSync(fwd(f), { force: true });
   };
   const land = (cwd = 'other', more, ...args) => bash(cwd, [fwd('setup/gate/land.sh')], ['5', '--full-check', ...args], more);
@@ -111,7 +111,7 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   // What the scripts read there: nothing of the machine's project, and its own tree.
   fresh(settings());
   const say = 'for k in TEAM_OTHER_PROJECT TEAM_REPO TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_WORKTREES_DIR TEAM_RELATED_TESTS_CMD TEAM_VERSION_URL TEAM_LAND_RAILWAY TEAM_LAND_HOLD_RE; do echo "$k=${!k:-}"; done';
-  const keys = (cwd) => Object.fromEntries(bash(cwd, ['-c', `. '${fwd('setup/gate/config.sh')}'; ${say}`], []).out.trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  const keys = (cwd, more) => Object.fromEntries(bash(cwd, ['-c', `. '${fwd('setup/gate/config.sh')}'; ${say}`], [], more).out.trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
   const same = (p) => fs.realpathSync.native(p).toLowerCase();
   for (const cwd of ['other', 'tree']) {
     const k = keys(cwd);
@@ -124,11 +124,21 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   let k = keys('mine');
   assert.deepStrictEqual([k.TEAM_OTHER_PROJECT, k.TEAM_GH_REPO, k.TEAM_RELATED_TESTS_CMD, k.TEAM_VERSION_URL], ['', 'o/mine', machine.TEAM_RELATED_TESTS_CMD, machine.TEAM_VERSION_URL]);
   // config.mjs says the same as config.sh.
-  const node = (cwd) => JSON.parse(execFileSync('node', ['--input-type=module', '-e', `const { team } = await import(${JSON.stringify(`file:///${fwd('setup/gate/config.mjs').replace(/^\//, '')}`)}); console.log(JSON.stringify([team.other, team('TEAM_GH_REPO'), team('TEAM_INTEGRATION_BRANCH'), team('TEAM_RELATED_TESTS_CMD'), team('TEAM_REPO')]))`], { cwd: fwd(cwd), encoding: 'utf8', env }));
+  const node = (cwd, more) => JSON.parse(execFileSync('node', ['--input-type=module', '-e', `const { team } = await import(${JSON.stringify(`file:///${fwd('setup/gate/config.mjs').replace(/^\//, '')}`)}); console.log(JSON.stringify([team.other, team('TEAM_GH_REPO'), team('TEAM_INTEGRATION_BRANCH'), team('TEAM_RELATED_TESTS_CMD'), team('TEAM_REPO')]))`], { cwd: fwd(cwd), encoding: 'utf8', env: { ...env, ...more } }));
   let n = node('tree');
   assert.deepStrictEqual(n.slice(0, 4), [true, 'o/other', 'main', '']);
   assert.strictEqual(same(n[4]), same(fwd('other')));
   assert.deepStrictEqual(node('mine').slice(0, 2), [false, 'o/mine']);
+  // A second checkout of the machine's project is no other project, also without TEAM_GH_REPO in the machine file.
+  fs.mkdirSync(fwd('mine2'));
+  git('mine2', 'init', '-q', '-b', 'staging');
+  write('mine2/.claude/team-setup.env', 'TEAM_GH_REPO="o/mine"\n');
+  const without = (key) => { write(`no-${key}.env`, read('machine.env').replace(new RegExp(`^${key}=.*\n`, 'm'), '')); return { TEAM_SETUP_ENV: fwd(`no-${key}.env`) }; };
+  assert.strictEqual(keys('mine2', without('TEAM_GH_REPO')).TEAM_OTHER_PROJECT, '');
+  assert.strictEqual(node('mine2', without('TEAM_GH_REPO'))[0], false);
+  // A recursive delete in the machine's own worktrees folder is refused from the other project too.
+  const del = spawnSync('node', [fwd('setup/hooks/worktree-guard.js')], { cwd: fwd('other'), encoding: 'utf8', env, input: JSON.stringify({ cwd: fwd('other'), tool_input: { command: `rm -rf ${fwd('mine/trees/shared')}` } }) });
+  assert.match(del.stdout, /"deny"/);
   // The lists of the two readers are one.
   const list = (file, re) => re.exec(fs.readFileSync(path.join(__dirname, file), 'utf8'))[1];
   assert.strictEqual(list('config.mjs', /const OWN = new Set\('([^']*)'/), list('config.sh', /_ts_own="([^"]*)"/));
@@ -162,6 +172,28 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   assert.match(guard({}).stdout, /REFUSE #5 release:/);
   assert.match(guard({ TEAM_LAND_DEFAULT_OK: 'main' }).stdout, /^PASS #5/);
 
+  // Also not on a default branch of another name, or with main as the machine's own integration branch.
+  fresh(settings('TEAM_LAND_ON_DEFAULT_BRANCH="trunk"\n').replace('BRANCH="main"', 'BRANCH="trunk"'), 'trunk');
+  r = land('other', { TEAM_SETUP_ENV: fwd('developer.env') });
+  assert.ok(r.rc === 1 && /role developer/.test(r.out) && !merged(), r.out);
+  fresh(settings('TEAM_LAND_ON_DEFAULT_BRANCH="main"\n'));
+  write('developer-main.env', read('developer.env').replace('TEAM_INTEGRATION_BRANCH="staging"', 'TEAM_INTEGRATION_BRANCH="main"'));
+  r = land('other', { TEAM_SETUP_ENV: fwd('developer-main.env') });
+  assert.ok(r.rc === 1 && /role developer/.test(r.out) && !merged(), r.out);
+  // The push and merge hooks read the same: main stays production there.
+  const prod = execFileSync('node', ['-e', `require('${fwd('setup/hooks/role-guard.js')}').roleSetup('${fwd('other')}').then((s) => console.log(s.prod('main')))`], { cwd: fwd('other'), encoding: 'utf8', env: { ...env, TEAM_SETUP_ENV: fwd('developer-main.env') } });
+  assert.strictEqual(prod.trim(), 'true');
+
+  // A machine file that names only one of TEAM_REPO and TEAM_GH_REPO: the scripts that land starts read the same.
+  for (const key of ['TEAM_REPO', 'TEAM_GH_REPO']) {
+    fresh(settings('TEAM_LAND_ON_DEFAULT_BRANCH="main"\n').replace(/^TEAM_TEST_CMD=.*$/m, 'TEAM_TEST_CMD="exit 1"'));
+    r = land('other', without(key), '--', 'echo typed');
+    assert.ok(r.rc === 1 && /STOPPED at check/.test(r.out) && !merged(), `without ${key}: ${r.out}`);
+    fresh(settings('TEAM_LAND_ON_DEFAULT_BRANCH="main"\n'));
+    r = land('other', without(key));
+    assert.ok(r.rc === 0 && read('tests.log').trim() === 'tested', `without ${key}: ${r.out}`);
+  }
+
   // A missing setting is said before anything runs: the branch, then any check at all.
   fresh('TEAM_GH_REPO="o/other"\n');
   r = land();
@@ -177,11 +209,14 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   // Remotes of another repository than the one that would be landed in.
   fresh(settings('TEAM_LAND_ON_DEFAULT_BRANCH="main"\n'));
   git('other', 'remote', 'add', 'hub', 'https://github.com/o/else.git');
-  r = land();
-  assert.ok(r.rc === 1 && /STOPPED at repository: .* belongs to o\/else, not to o\/other/.test(r.out) && !merged(), r.out);
   r = bash('tree', [fwd('setup/gate/check-receipt.sh')], ['5']);
   assert.ok(r.rc === 2 && /belongs to o\/else/.test(r.out), r.out);
+  // land pushes to origin: that one must be the repository, whatever the other remotes are.
   git('other', 'remote', 'set-url', 'hub', 'github.com:o/Other.git');
+  git('other', 'remote', 'set-url', '--push', 'origin', 'https://github.com/o/else.git');
+  r = land();
+  assert.ok(r.rc === 1 && /STOPPED at repository: .* belongs to o\/else, not to o\/other/.test(r.out) && !merged(), r.out);
+  git('other', 'config', '--unset', 'remote.origin.pushurl');
   assert.strictEqual(land().rc, 0);
   git('other', 'remote', 'remove', 'hub');
   // A checkout without its own file, of another repository than the machine's.

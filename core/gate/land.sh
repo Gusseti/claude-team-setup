@@ -19,7 +19,7 @@
 #     (config.sh, TEAM_OTHER_PROJECT): another project whose base is its default branch lands there when
 #     TEAM_LAND_ON_DEFAULT_BRANCH="<that branch>" stands in .claude/team-setup.env on that branch; its default branch is
 #     refused without that line, whatever its name;
-#   - only in the repository of the worktree: remotes of another repository than TEAM_GH_REPO stop it;
+#   - only in the repository of the worktree: an origin that fetches from or pushes to another one than TEAM_GH_REPO stops it;
 #   - a PR that changes a held path (TEAM_LAND_HOLD_RE: migrations and .env files by default) is refused: those merge by hand;
 #   - not during a release freeze;
 #   - hooks/merge-guard.js judges the PR before the check (a missing review stops it before the long run) and again before the
@@ -89,8 +89,8 @@ done
 unset TEAM_LAND_DEFAULT_OK   # only this script says it, below, to the merge guard
 ! lacks="$(team_project_lacks)" || stop config "$lacks"
 [ -n "$TEAM_GH_REPO" ] || stop config "TEAM_GH_REPO is not set"
-# same_repo: the folder here has nothing to do with another repository than the one the PR is landed in.
-same_repo() { team_same_repo . || stop repository "$PWD belongs to$team_remotes, not to $TEAM_GH_REPO: write that project's own TEAM_GH_REPO and TEAM_INTEGRATION_BRANCH into its .claude/team-setup.env"; }
+# same_repo: origin of the folder here, which the merge of the base is fetched from and pushed to, is that repository.
+same_repo() { team_same_repo . origin || stop repository "$PWD belongs to$team_remotes, not to $TEAM_GH_REPO: write that project's own TEAM_GH_REPO and TEAM_INTEGRATION_BRANCH into its .claude/team-setup.env"; }
 same_repo
 guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 [ -r "$guard" ] || stop config "hooks/merge-guard.js is missing"

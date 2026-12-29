@@ -5,15 +5,16 @@
 # process environment, then the default below. The project file is checked in to a branch, so it is trusted less than the
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH
-#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD (a command, but only `slipway test` runs it, and that runs the
-#     branch's own code anyway);
+#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD (a command, but only `slipway test` and, in another project,
+#     the check run it, and both run the branch's own code anyway);
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
 #     worktree, the shared install or the test-database lanes): TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES.
 # Paths, other commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.
 # The project root is `git rev-parse --show-toplevel` of the current directory (a linked worktree is its own root and holds
 # the checked-in file too); outside a git repository it is TEAM_REPO. TEAM_PROJECT_ENV points at another project file.
 # Another project than the machine's (TEAM_OTHER_PROJECT=1): a checkout with its own project file whose repository (that
-# file's TEAM_GH_REPO, else origin) is not the machine's TEAM_GH_REPO, outside the machine's TEAM_REPO. The machine's
+# file's TEAM_GH_REPO, else origin) is not that of the machine's project (TEAM_GH_REPO, and the checkout TEAM_REPO, both
+# read from the machine file alone), outside the machine's TEAM_REPO. The machine's
 # settings for its own project (_ts_own below) do not apply there, and TEAM_REPO is that checkout's main working tree.
 # config.mjs does the same.
 # The machine file is sourced as shell. The project file comes from a repository, so it is only PARSED, never run: plain
@@ -40,15 +41,30 @@ team_slug() {
   ! [[ "$u" =~ ([^/]+)/([^/]+)$ ]] || printf '%s' "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
 }
 _ts_own="TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_TEST_FILE_RE TEAM_GOLDEN_FILE_RE TEAM_SHORTCUT_IGNORE_RE TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RELATED_TESTS_CMD TEAM_RELATED_RUN_DIR TEAM_CORE_PATHS_CMD TEAM_UNTESTED_CHANGES_CMD TEAM_JT_CACHE_ENV TEAM_JT_CACHE_PATHS TEAM_PACKAGES_CHECK_CMD TEAM_GATE_WIDE_CMD TEAM_VERSION_URL TEAM_LAND_RAILWAY TEAM_LAND_WAIT_MIN TEAM_LAND_HOLD_RE"
+team_lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+# team_repo_of <settings file> <checkout>: the repository a checkout says it is: its file's TEAM_GH_REPO, else its origin.
+team_repo_of() {
+  local line id="" re="^[[:space:]]*(export[[:space:]]+)?TEAM_GH_REPO=[\"']?([^\"'#[:space:]]*)"
+  if [ -r "$1" ]; then while IFS= read -r line || [ -n "$line" ]; do ! [[ "$line" =~ $re ]] || id="${BASH_REMATCH[2]}"; done < "$1"; fi
+  [ -n "$id" ] || id="$(team_slug "$(git -C "$2" remote get-url origin 2>/dev/null | tr -d '\r')")"
+  printf '%s' "$id"
+}
 TEAM_OTHER_PROJECT=""; team_named_branch=""
-if [ -n "$_ts_main" ] && [ -r "$_ts_pf" ] && ! [ "$_ts_main" -ef "${TEAM_REPO:-}" ]; then
-  if [ -n "${TEAM_GH_REPO:-}" ]; then
-    _ts_id=""; _ts_re="^[[:space:]]*(export[[:space:]]+)?TEAM_GH_REPO=[\"']?([^\"'#[:space:]]*)"
-    while IFS= read -r _ts_line || [ -n "$_ts_line" ]; do [[ "$_ts_line" =~ $_ts_re ]] && _ts_id="${BASH_REMATCH[2]}"; done < "$_ts_pf"
-    [ -n "$_ts_id" ] || _ts_id="$(team_slug "$(git remote get-url origin 2>/dev/null)")"
-    [ -z "$_ts_id" ] || [ "${_ts_id,,}" = "${TEAM_GH_REPO,,}" ] || TEAM_OTHER_PROJECT=1
-    unset _ts_id _ts_re
-  elif [ -n "${TEAM_REPO:-}" ]; then TEAM_OTHER_PROJECT=1; fi
+if [ -n "$_ts_main" ] && [ -r "$_ts_pf" ]; then
+  # The machine's project, from the machine file alone: a script that started this one exports what it read where it ran.
+  _ts_mrepo=""; _ts_mgh=""
+  { IFS= read -r _ts_mrepo; IFS= read -r _ts_mgh; } < <(unset TEAM_REPO TEAM_GH_REPO; [ ! -r "$TEAM_SETUP_ENV" ] || . "$TEAM_SETUP_ENV" > /dev/null 2>&1; printf '%s\n%s\n' "${TEAM_REPO:-}" "${TEAM_GH_REPO:-}") || true
+  if [ -n "$_ts_mrepo$_ts_mgh" ] && ! [ "$_ts_main" -ef "$_ts_mrepo" ]; then
+    _ts_names=" $_ts_mgh "
+    [ -z "$_ts_mrepo" ] || _ts_names+="$(team_repo_of "$_ts_mrepo/.claude/team-setup.env" "$_ts_mrepo") "
+    if [ -z "${_ts_names// /}" ]; then TEAM_OTHER_PROJECT=1
+    else
+      _ts_id="$(team_lower "$(team_repo_of "$_ts_pf" .)")"
+      [ -z "$_ts_id" ] || case "$(team_lower "$_ts_names")" in *" $_ts_id "*) ;; *) TEAM_OTHER_PROJECT=1 ;; esac
+    fi
+    unset _ts_names _ts_id
+  fi
+  unset _ts_mrepo _ts_mgh
 fi
 if [ -n "$TEAM_OTHER_PROJECT" ]; then unset $_ts_own; TEAM_REPO="$_ts_main"; fi
 _ts_repo="${TEAM_REPO:-$_ts_main}"
@@ -106,16 +122,18 @@ team_project_lacks() {
   [ -z "$TEAM_GH_REPO" ] || [ -z "$team_named_branch" ] || return 1
   echo "this project is not the one of this computer's settings, so it says these itself: write TEAM_GH_REPO=\"owner/name\" and TEAM_INTEGRATION_BRANCH=\"<the branch its pull requests go into>\" into $TEAM_PROJECT_ENV, and commit it"
 }
-# team_same_repo <folder>: fails when the folder's remotes are on a server and none is TEAM_GH_REPO; team_remotes names them.
+# team_same_repo <folder> [remote]: fails when the folder's remotes are on a server and none is TEAM_GH_REPO. With a remote
+# name, fails when that one fetches from or pushes to another repository. team_remotes names the others.
 team_same_repo() {
-  local url s; team_remotes=""
-  while read -r _ url _; do
+  local url s found="" want; team_remotes=""; want="$(team_lower "$TEAM_GH_REPO")"
+  while IFS= read -r url; do
     s="$(team_slug "$url")"
     [ -n "$s" ] || continue
-    [ "${s,,}" != "${TEAM_GH_REPO,,}" ] || return 0
+    if [ "$(team_lower "$s")" = "$want" ]; then found=1; continue; fi
     case "$team_remotes " in *" $s "*) ;; *) team_remotes+=" $s" ;; esac
-  done < <(git -C "$1" remote -v 2>/dev/null | tr -d '\r')
-  [ -z "$team_remotes" ]
+  done < <({ if [ -n "${2:-}" ]; then git -C "$1" remote get-url --all "$2"; git -C "$1" remote get-url --all --push "$2"
+    else git -C "$1" remote -v | awk '{print $2}'; fi; } 2>/dev/null | tr -d '\r')
+  [ -z "$team_remotes" ] || { [ -z "${2:-}" ] && [ -n "$found" ]; }
 }
 # team_redis_ok <port>: the Redis on 127.0.0.1:<port> answers PING with PONG within 2 s. An open port is not enough: a
 # Redis that is still loading or hung accepts the connection, and a lane with such a Redis gave false reds (learn B480, B486).
