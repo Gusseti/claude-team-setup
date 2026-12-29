@@ -47,6 +47,35 @@ function gitDirs(cwd) {
   }
 }
 
+// The machine's settings for its own project, which do not apply in another one (the same list and rule as config.sh).
+const OWN = new Set('TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_TEST_FILE_RE TEAM_GOLDEN_FILE_RE TEAM_SHORTCUT_IGNORE_RE TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RELATED_TESTS_CMD TEAM_RELATED_RUN_DIR TEAM_CORE_PATHS_CMD TEAM_UNTESTED_CHANGES_CMD TEAM_JT_CACHE_ENV TEAM_JT_CACHE_PATHS TEAM_PACKAGES_CHECK_CMD TEAM_GATE_WIDE_CMD TEAM_VERSION_URL TEAM_LAND_RAILWAY TEAM_LAND_WAIT_MIN TEAM_LAND_HOLD_RE'.split(' '));
+
+/** "owner/name" of a repository on a server; '' for a folder of this computer. */
+export function slug(url) {
+  let u = String(url || '').trim().replace(/\/+$/, '').replace(/\.git$/, '');
+  if (u.includes('://')) u = u.startsWith('file://') ? '' : u.replace(/^[^:]+:\/\/[^/]*\//, '');
+  else if (/^([A-Za-z]:|[/.])/.test(u) || !u.includes(':')) u = '';
+  else u = u.slice(u.indexOf(':') + 1);
+  return (/([^/]+\/[^/]+)$/.exec(u) || [])[1] || '';
+}
+
+function originOf(cwd) {
+  try { return slug(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return ''; }
+}
+
+/** Git Bash's /c/... as Windows reads it. */
+function winPath(p) {
+  return process.platform === 'win32' ? p.replace(/^\/([A-Za-z])\//, '$1:/') : p;
+}
+
+/** The same folder, however it is written (Git Bash's /c/... too). */
+function sameFolder(a, b) {
+  const real = (p) => {
+    try { const r = fs.realpathSync.native(winPath(p)); return process.platform === 'win32' ? r.toLowerCase() : r; } catch { return ''; }
+  };
+  return !!a && !!b && real(a) !== '' && real(a) === real(b);
+}
+
 const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
@@ -61,8 +90,22 @@ export function teamConfig(cwd = process.cwd()) {
   const project = projFile ? parse(projFile, validProject) : {};
   // The project file is checked in to a branch: it beats the machine file only for PROJECT_FIRST keys, fills in FILL_IN keys
   // when the machine file and the environment have none, and is ignored for every other key (same rule as config.sh).
-  const raw = k => (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined);
-  const repo = (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
+  // The machine file alone: a script that started this one exports what it read where it ran.
+  const mineRepo = machine.TEAM_REPO ? expandWith(machine.TEAM_REPO, main) : '';
+  const own = k => (machine[k] ? expandWith(machine[k], mineRepo || main) : '');
+  const other = (() => {
+    const mine = winPath(mineRepo);
+    const gh = own('TEAM_GH_REPO');
+    if (!main || !projFile || !fs.existsSync(projFile) || (!mine && !gh) || sameFolder(main, mine)) return false;
+    const names = [gh, mine && (parse(path.join(mine, '.claude', 'team-setup.env')).TEAM_GH_REPO || originOf(mine))]
+      .filter(Boolean).map(s => s.toLowerCase());
+    if (!names.length) return true;
+    const id = (project.TEAM_GH_REPO || originOf(cwd)).toLowerCase();
+    return !!id && !names.includes(id);
+  })();
+  const raw = k => (other && OWN.has(k) ? project[k]
+    : (PROJECT_FIRST.has(k) ? project[k] : undefined) ?? machine[k] ?? process.env[k] ?? (FILL_IN.has(k) ? project[k] : undefined));
+  const repo = other ? main : (raw('TEAM_REPO') ? expandWith(raw('TEAM_REPO'), main) : '') || main;
   const team = function team(key, fallback = '') {
     if (key === 'TEAM_REPO') return repo || fallback;
     const v = raw(key);
@@ -70,6 +113,9 @@ export function teamConfig(cwd = process.cwd()) {
   };
   // The raw value of one key in each layer, not merged: { project, machine, env } (empty string when absent).
   // merge-guard.js uses it to guard the union of the project file's and the machine file's repository.
+  team.other = other;
+  // The machine file's own value, also where it does not apply (worktree-guard.js protects the machine's folders everywhere).
+  team.own = own;
   team.layers = key => ({ project: project[key] ?? '', machine: machine[key] ?? '', env: process.env[key] ?? '' });
   return team;
 }
