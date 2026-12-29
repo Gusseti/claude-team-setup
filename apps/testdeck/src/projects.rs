@@ -49,6 +49,8 @@ pub struct Projects {
     of_cwd: HashMap<String, String>,
     /// The job folders in a second checkout of a project: read again, as the first one may have been moved away.
     second: HashSet<String>,
+    /// The roots a project was moved away from, and its repository: one moved back may lack its settings file.
+    former: HashMap<String, String>,
     /// The key of the temp folder: a checkout in there is a throwaway, not a project of its own.
     temp: Option<String>,
 }
@@ -61,6 +63,8 @@ pub struct Found {
     settings: Option<String>,
     /// The key of the project of this repository whose checkout is no longer there.
     gone: Option<String>,
+    /// Without a settings file: the repository its `origin` names.
+    origin: Option<String>,
 }
 
 /// One folder, however it is written: `/d/a`, `D:\a\` and `d:/a` are the same.
@@ -113,6 +117,29 @@ fn plain(path: &Path) -> PathBuf {
     out
 }
 
+/// "owner/name" of the GitHub repository that `origin` of the checkout at `root` names, when it says one.
+fn origin(root: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(root.join(".git/config")).ok()?;
+    let url = config
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| *l != "[remote \"origin\"]")
+        .skip(1)
+        .take_while(|l| !l.starts_with('['))
+        .find_map(|l| l.strip_prefix("url")?.trim_start().strip_prefix('='))?;
+    let (_, path) = url.split_once("github.com")?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut parts = path.rsplit(['/', ':']);
+    let (name, owner) = (parts.next()?, parts.next()?);
+    Some(format!("{owner}/{name}"))
+}
+
+/// Whether `origin` names a repository, and not `github`.
+fn another(origin: Option<&str>, github: &str) -> bool {
+    origin.is_some_and(|o| !o.eq_ignore_ascii_case(github))
+}
+
 /// The checkout `cwd` lies in, if any.
 fn find(cwd: &str) -> Option<Found> {
     let from = folder(cwd);
@@ -124,10 +151,12 @@ fn find(cwd: &str) -> Option<Found> {
     let settings = file
         .is_file()
         .then(|| std::fs::read_to_string(file).unwrap_or_default());
+    let origin = settings.is_none().then(|| origin(&root)).flatten();
     Some(Found {
         root,
         settings,
         gone: None,
+        origin,
     })
 }
 
@@ -181,6 +210,17 @@ impl Projects {
     /// What the disk says about `cwd`. Like `find`, to be read outside the app's lock.
     pub fn find(&self, cwd: &str) -> Option<Found> {
         let mut found = find(cwd)?;
+        // A folder the project had before is read as its own, also without the settings file.
+        if found.settings.is_none() {
+            let before = self.former.get(&key(&found.root));
+            found.settings = before
+                .filter(|g| !another(found.origin.as_deref(), g))
+                .filter(|g| {
+                    self.by_github(g)
+                        .is_some_and(|p| !p.root.join(".git").exists())
+                })
+                .map(|g| format!("TEAM_GH_REPO={g}\n"));
+        }
         let text = found.settings.as_deref().unwrap_or_default();
         let github = setup_value(text, "TEAM_GH_REPO").unwrap_or_default();
         found.gone = self
@@ -198,12 +238,14 @@ impl Projects {
             root,
             settings,
             gone,
+            origin,
         } = found;
         let mut k = key(&root);
         // A checkout that was moved, or cloned anew, takes over from the one that is gone.
         if let Some(old) = gone.filter(|_| !self.temporary(&k)) {
             // The insert below adds the new one, as `by_github` does not find the old one any more.
-            if self.found.remove(&old).is_some() {
+            if let Some(moved) = self.found.remove(&old) {
+                self.former.insert(old.clone(), moved.github);
                 for (at, of) in self.of_cwd.iter_mut().filter(|(_, of)| **of == old) {
                     of.clone_from(&k);
                     // Read again from now on: the checkout may be moved back.
@@ -214,6 +256,14 @@ impl Projects {
         self.second.remove(cwd);
         if !self.found.contains_key(&k) {
             let Some(text) = settings else {
+                // A folder that has a project is read again; another repository in it is not that project.
+                let other =
+                    |p: &Project| !p.github.is_empty() && another(origin.as_deref(), &p.github);
+                if self.of(cwd).is_some_and(other) {
+                    self.of_cwd.remove(cwd);
+                } else if self.of_cwd.contains_key(cwd) {
+                    self.second.insert(cwd.to_string());
+                }
                 return;
             };
             let github = setup_value(&text, "TEAM_GH_REPO").unwrap_or_default();
@@ -415,7 +465,54 @@ mod tests {
         // And back to where a job ran before.
         std::fs::rename(dir.join("moved"), dir.join("new")).unwrap();
         p.see(&text(&new));
-        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(new));
+        assert_eq!(
+            p.by_github("o/two").map(|p| p.root.clone()),
+            Some(new.clone())
+        );
+        assert_eq!(p.list().len(), 2);
+        // Moved and back once more, now on a branch without its settings file.
+        std::fs::rename(dir.join("new"), dir.join("third")).unwrap();
+        p.see(&text(&dir.join("third/main")));
+        std::fs::rename(dir.join("third"), dir.join("new")).unwrap();
+        std::fs::remove_file(new.join(FILE)).unwrap();
+        p.see(&text(&new));
+        assert_eq!(
+            p.by_github("o/two").map(|p| p.root.clone()),
+            Some(new.clone())
+        );
+        assert_eq!(p.of(&text(&new)).map(|p| p.root.clone()), Some(new.clone()));
+        assert_eq!(p.list().len(), 2);
+        // Another repository in a folder where a job of the project ran before: its jobs are not the project's, and it does
+        // not take the project over when that one is moved again.
+        let origin = |main: &Path, url: &str| {
+            let config = format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n");
+            file(&main.join(".git/config"), &config);
+        };
+        let at = |p: &Projects| p.by_github("o/two").map(|p| p.root.clone());
+        let (other, _) = checkout(&dir.join("old"), None);
+        origin(&other, "github.com:o/other.git");
+        p.see(&text(&other));
+        assert!(p.of(&text(&other)).is_none());
+        std::fs::rename(dir.join("new"), dir.join("archive")).unwrap();
+        let archive = dir.join("archive/main");
+        let sub = other.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        p.see(&text(&sub));
+        assert!(p.of(&text(&sub)).is_none());
+        file(&archive.join(FILE), "TEAM_GH_REPO=o/two\n");
+        p.see(&text(&archive));
+        assert_eq!(at(&p), Some(archive));
+        // The project cloned again into a former folder, on a branch without its settings file: its jobs stay its own,
+        // and it is followed there once the folder that is known is gone.
+        let (again, _) = checkout(&dir.join("third"), None);
+        origin(&again, "https://github.com/O/Two.git");
+        // As the job that ran here before wrote its folder.
+        let cwd = text(&dir.join("third/main"));
+        p.see(&cwd);
+        assert!(p.of(&cwd).is_some());
+        std::fs::remove_dir_all(dir.join("archive")).unwrap();
+        p.see(&cwd);
+        assert_eq!(at(&p), Some(again));
         assert_eq!(p.list().len(), 2);
     }
 
