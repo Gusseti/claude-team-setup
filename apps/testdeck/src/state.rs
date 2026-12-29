@@ -947,8 +947,11 @@ impl AppState {
         // Read now, while the client waits for the answer: at the grant the pid may be another process's.
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
         // Read from the disk before the lock is taken.
-        let new = !self.lock().projects.knows(&req.cwd);
-        let found = new.then(|| crate::projects::find(&req.cwd)).flatten();
+        let projects = self.lock().projects.clone();
+        let new = !projects.knows(&req.cwd);
+        let found = new.then(|| projects.find(&req.cwd)).flatten();
+        // Before `store`: with a second holder it would copy the whole list.
+        drop(projects);
         self.with_admit(|c, now| {
             if let Some(found) = found {
                 Arc::make_mut(&mut c.projects).store(&req.cwd, found);

@@ -2,7 +2,7 @@
 //! that has its own `.claude/team-setup.env`. There is no list to keep: the jobs name their folders.
 use crate::lanes::{setup_value, windows_path};
 use crate::state::AppState;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,6 +47,8 @@ pub struct Projects {
     found: BTreeMap<String, Project>,
     /// The key of the project of every job folder that lies in one.
     of_cwd: HashMap<String, String>,
+    /// The job folders in a second checkout of a project: read again, as the first one may have been moved away.
+    second: HashSet<String>,
     /// The key of the temp folder: a checkout in there is a throwaway, not a project of its own.
     temp: Option<String>,
 }
@@ -57,6 +59,8 @@ pub struct Found {
     root: PathBuf,
     /// The text of its settings file, when it has one.
     settings: Option<String>,
+    /// The key of the project of this repository whose checkout is no longer there.
+    gone: Option<String>,
 }
 
 /// One folder, however it is written: `/d/a`, `D:\a\` and `d:/a` are the same.
@@ -86,10 +90,11 @@ fn main_checkout(from: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot).ok()?;
     let git = folder(text.trim().strip_prefix("gitdir:")?.trim());
     let git = plain(&below.join(git));
-    let common = git.parent()?.parent()?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
+    // A submodule in a subfolder has its git folder deeper: "<main>/.git/modules/<a>/<b>".
+    let common = git
+        .ancestors()
+        .skip(1)
+        .find(|a| a.file_name().is_some_and(|n| n == ".git"))?;
     common.parent().map(Path::to_path_buf)
 }
 
@@ -109,7 +114,7 @@ fn plain(path: &Path) -> PathBuf {
 }
 
 /// The checkout `cwd` lies in, if any.
-pub fn find(cwd: &str) -> Option<Found> {
+fn find(cwd: &str) -> Option<Found> {
     let from = folder(cwd);
     if !from.is_absolute() {
         return None;
@@ -119,7 +124,11 @@ pub fn find(cwd: &str) -> Option<Found> {
     let settings = file
         .is_file()
         .then(|| std::fs::read_to_string(file).unwrap_or_default());
-    Some(Found { root, settings })
+    Some(Found {
+        root,
+        settings,
+        gone: None,
+    })
 }
 
 impl Projects {
@@ -156,7 +165,7 @@ impl Projects {
 
     /// Whether `see` has nothing to learn from this folder.
     pub fn knows(&self, cwd: &str) -> bool {
-        self.of_cwd.contains_key(cwd)
+        self.of_cwd.contains_key(cwd) && !self.second.contains(cwd)
     }
 
     /// A job ran or runs in `cwd`.
@@ -164,15 +173,45 @@ impl Projects {
         if self.knows(cwd) {
             return;
         }
-        if let Some(found) = find(cwd) {
+        if let Some(found) = self.find(cwd) {
             self.store(cwd, found);
         }
     }
 
+    /// What the disk says about `cwd`. Like `find`, to be read outside the app's lock.
+    pub fn find(&self, cwd: &str) -> Option<Found> {
+        let mut found = find(cwd)?;
+        let text = found.settings.as_deref().unwrap_or_default();
+        let github = setup_value(text, "TEAM_GH_REPO").unwrap_or_default();
+        found.gone = self
+            .by_github(&github)
+            .filter(|p| !p.machine && key(&p.root) != key(&found.root))
+            // Not the settings file: a branch without it is still checked out there.
+            .filter(|p| !p.root.join(".git").exists())
+            .map(|p| key(&p.root));
+        Some(found)
+    }
+
     /// What `find` read for `cwd`.
     pub fn store(&mut self, cwd: &str, found: Found) {
-        let Found { root, settings } = found;
+        let Found {
+            root,
+            settings,
+            gone,
+        } = found;
         let mut k = key(&root);
+        // A checkout that was moved, or cloned anew, takes over from the one that is gone.
+        if let Some(old) = gone.filter(|_| !self.temporary(&k)) {
+            // The insert below adds the new one, as `by_github` does not find the old one any more.
+            if self.found.remove(&old).is_some() {
+                for (at, of) in self.of_cwd.iter_mut().filter(|(_, of)| **of == old) {
+                    of.clone_from(&k);
+                    // Read again from now on: the checkout may be moved back.
+                    self.second.insert(at.clone());
+                }
+            }
+        }
+        self.second.remove(cwd);
         if !self.found.contains_key(&k) {
             let Some(text) = settings else {
                 return;
@@ -181,6 +220,7 @@ impl Projects {
             // A second checkout of a known repository is that project.
             if let Some(known) = self.by_github(&github) {
                 k = key(&known.root);
+                self.second.insert(cwd.to_string());
             } else if self.temporary(&k) {
                 return;
             } else {
@@ -318,6 +358,65 @@ mod tests {
         let tree = main.join(".claude/worktrees/w2");
         file(&tree.join(".git"), "gitdir: ../../../.git/worktrees/w2\n");
         assert_eq!(of(&tree), Some(key(&main)));
+        // A submodule in a subfolder keeps its git folder below a folder of the same name, and may have worktrees.
+        let deep = main.join("vendor/deep/sub");
+        file(
+            &deep.join(".git"),
+            "gitdir: ../../../.git/modules/vendor/deep/sub\n",
+        );
+        assert_eq!(of(&deep), Some(key(&main)));
+        let its = dir.join("its-tree");
+        let gitdir = main.join(".git/modules/vendor/deep/sub/worktrees/t");
+        file(
+            &its.join(".git"),
+            &format!("gitdir: {}\n", text(&gitdir).replace('\\', "/")),
+        );
+        assert_eq!(of(&its), Some(key(&main)));
+    }
+
+    #[test]
+    fn a_moved_or_newly_cloned_second_project_is_followed_to_its_new_folder() {
+        let (dir, _scratch) = scratch("projects-moved");
+        let repo = Some("TEAM_GH_REPO=o/two\n");
+        let (one, _) = checkout(&dir.join("one"), None);
+        let (old, _) = checkout(&dir.join("old"), repo);
+        let mut p = Projects::default();
+        p.ignore(&dir.join("temp"));
+        p.machine(&format!(
+            "TEAM_REPO=\"{}\"\n",
+            text(&one).replace('\\', "/")
+        ));
+        p.see(&text(&old));
+        // Cloned anew while the old one still stands: the one seen first stays the project, also on a branch without
+        // its settings file.
+        let (new, _) = checkout(&dir.join("new"), repo);
+        std::fs::remove_file(old.join(FILE)).unwrap();
+        p.see(&text(&new));
+        assert_eq!(
+            p.by_github("o/two").map(|p| p.root.clone()),
+            Some(old.clone())
+        );
+        std::fs::remove_dir_all(dir.join("old")).unwrap();
+        // A throwaway checkout does not take over.
+        let (temp, _) = checkout(&dir.join("temp/t"), repo);
+        p.see(&text(&temp));
+        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(old));
+        p.see(&text(&new));
+        let two = p.by_github("o/two").map(|p| p.root.clone());
+        assert_eq!(two, Some(new.clone()));
+        assert_eq!(p.of(&text(&new)).map(|p| p.root.clone()), Some(new.clone()));
+        assert_eq!(p.list().len(), 2, "the old folder is gone from the list");
+        // Moved while Slipway runs, to a folder no job ran in yet.
+        std::fs::rename(dir.join("new"), dir.join("moved")).unwrap();
+        let moved = dir.join("moved/main");
+        p.see(&text(&moved));
+        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(moved));
+        assert_eq!(p.list().len(), 2);
+        // And back to where a job ran before.
+        std::fs::rename(dir.join("moved"), dir.join("new")).unwrap();
+        p.see(&text(&new));
+        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(new));
+        assert_eq!(p.list().len(), 2);
     }
 
     #[test]

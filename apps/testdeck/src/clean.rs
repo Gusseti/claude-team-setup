@@ -81,7 +81,10 @@ pub fn start(s: &Shared, first: impl FnOnce(&Shared) -> Option<String> + Send + 
                 rows.sort_by_key(|t| (t.verdict == Verdict::Never, Reverse(t.size)));
                 (look.trees, look.error) = (Arc::new(rows), None);
             }
-            Err(e) => (look.trees, look.error) = (Arc::default(), Some(e)),
+            Err(e) => {
+                (look.trees, look.error) = (Arc::default(), Some(e));
+                look.unlisted.clear();
+            }
         }
         look.left = Arc::new(left);
         (look.at, look.busy) = (Some(Instant::now()), false);
@@ -348,6 +351,23 @@ mod tests {
             unlisted.starts_with("The worktrees of main are not listed: "),
             "{unlisted}"
         );
+    }
+
+    #[test]
+    fn when_the_machines_list_fails_only_that_error_shows() {
+        let (mine, other) = (Yard::new("clean-old"), Yard::new("clean-old-other"));
+        file(&other.main().join(crate::projects::FILE), "");
+        let (t, _guard) = scratch("clean-temp5");
+        let s = with_two(&mine, &other.tree("w9"), &t);
+        s.lock().look.unlisted = "The worktrees of main are not listed: old.".into();
+        std::fs::remove_dir_all(mine.main().join(".git")).unwrap();
+        assert!(start(&s, |_| None));
+        while s.lock().look.busy {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let look = s.lock().look.clone();
+        assert!(look.error.is_some());
+        assert_eq!(look.unlisted, "");
     }
 
     #[tokio::test]
