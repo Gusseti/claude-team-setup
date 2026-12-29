@@ -50,7 +50,7 @@ impl Default for Look {
             at: None,
             busy: false,
             note: String::new(),
-            temp: std::env::temp_dir(),
+            temp: crate::removal::own_temp_folder().unwrap_or_default(),
         }
     }
 }
@@ -216,6 +216,9 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
     if !on {
         out += "Nothing goes by itself: \"Remove finished worktrees and leftovers\" is off in Settings.\n";
     }
+    if look.temp.as_os_str().is_empty() {
+        out += &format!("{}\n", crate::removal::NO_TEMP);
+    }
     if let Some(why) = stopped {
         out += &format!("No worktree goes by itself until Slipway starts again: {why}.\n");
     }
@@ -334,6 +337,18 @@ mod tests {
         );
         leftovers::auto_remove(&s, &t, &[]);
         assert!(!finished.exists() && others.exists(), "as it said");
+    }
+
+    #[tokio::test]
+    async fn a_temp_folder_nobody_named_is_said() {
+        let yard = Yard::new("clean-notemp");
+        let deps = Deps {
+            lanes: Arc::new(yard.pc()),
+            ..Deps::fake()
+        };
+        let s = state(deps, Path::new(""));
+        let (_, said) = answer(s, Duration::from_secs(60)).await;
+        assert!(said.contains(crate::removal::NO_TEMP), "{said}");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use testdeck::config::Config;
 use testdeck::state::{AppState, Deps};
 use testdeck::worktrees::{self, Tree, Verdict};
-use testdeck::{folders, history::History, lanes, leftovers};
+use testdeck::{folders, history::History, lanes, leftovers, removal};
 
 fn mb(bytes: u64) -> String {
     format!("{:>8.1} MB", bytes as f64 / f64::from(1 << 20))
@@ -52,7 +52,8 @@ fn main() -> anyhow::Result<()> {
     );
     print("Worktrees nobody removes here", Verdict::Never);
 
-    let left = leftovers::free(&s, &std::env::temp_dir(), &jobs);
+    let temp = removal::own_temp_folder().unwrap_or_default();
+    let left = leftovers::free(&s, &temp, &jobs);
     let sum = left.iter().map(|l| l.size).sum();
     println!(
         "\nLeftovers that would go: {}, {}",
