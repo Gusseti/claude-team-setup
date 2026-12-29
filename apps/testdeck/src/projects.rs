@@ -443,12 +443,15 @@ mod tests {
             p.by_github("o/two").map(|p| p.root.clone()),
             Some(new.clone())
         );
-        assert_eq!(p.of(&text(&new)).map(|p| p.root.clone()), Some(new));
+        assert_eq!(p.of(&text(&new)).map(|p| p.root.clone()), Some(new.clone()));
         assert_eq!(p.list().len(), 2);
-        // A folder the project once had is not taken for it while the project stands elsewhere.
+        // Another checkout in a folder the project once had is not taken for it while the project stands elsewhere.
         let (other, _) = checkout(&dir.join("old"), None);
-        p.see(&text(&other));
-        assert!(p.of(&text(&other)).is_none());
+        let sub = other.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        p.see(&text(&sub));
+        assert!(p.of(&text(&sub)).is_none());
+        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(new));
     }
 
     #[test]
