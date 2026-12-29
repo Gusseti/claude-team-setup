@@ -114,8 +114,8 @@ time, path, size and reason.
   again, and the window says so.
 - **Leftovers** (`leftovers.rs`), with the same switch: caches of worktrees that are gone, old file maps of jest,
   browser profiles nobody wrote to for 24 hours (48 in a scratchpad), and the folders of test runs: directly in the temp
-  folder, named `prepush-` or `system-map-` with the ending of `mkdtemp` (`-` and 6 letters or digits), without a git
-  repository in them and not written for 24 hours.
+  folder, named `prepush-` or `system-map-` with the ending of `mkdtemp` (`-` and 6 letters or digits), holding no
+  `.git` at any depth, not a bare clone itself, and not written for 24 hours.
 - **Files of ended Claude sessions**, same switch: in `<temp>/claude/<project>/<session>`, each file over 30 MB; the
   folders and the smaller files stay. Only when the session is not open and neither its log nor anything in that folder
   was written for 3 days, and all of it is asked again right before a file goes. A session without a log, one that a
