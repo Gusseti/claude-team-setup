@@ -228,6 +228,18 @@ impl History {
         log_err("recent", run())
     }
 
+    /// Every folder a job ran in that ended since `since_unix`.
+    pub fn cwds_since(&self, since_unix: f64) -> Vec<String> {
+        let c = self.conn();
+        let run = || -> rusqlite::Result<Vec<String>> {
+            let mut st =
+                c.prepare_cached("SELECT DISTINCT cwd FROM jobs WHERE ended_unix >= ?1")?;
+            let rows = st.query_map([since_unix], |r| r.get(0))?;
+            rows.collect()
+        };
+        log_err("cwds_since", run())
+    }
+
     /// Every distinct cwd with its latest requester, and every distinct command that names a `cacheDirectory`: where
     /// the Cleanup page looks for jest caches.
     pub fn job_paths(&self) -> Vec<crate::folders::JobPath> {

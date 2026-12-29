@@ -277,7 +277,11 @@ fn waiting(ui: &mut Ui, i: usize, q: &QueueRow) {
 fn ended(ui: &mut Ui, d: &Done, job: &FinishedJob, snap: &Snapshot) {
     let p = theme::palette(ui);
     let named = crate::naming::name(&job.into());
-    name(ui, &named.name, &job.requester);
+    name(
+        ui,
+        &named.name,
+        &snap.projects.label(&job.cwd, &job.requester),
+    );
     let (words, bad) = result(d, job, named.cat);
     let ago = match ((snap.now - d.end).max(0.0) / 60.0) as u64 {
         0 => "just now".to_string(),

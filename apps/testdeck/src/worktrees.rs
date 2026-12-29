@@ -10,6 +10,7 @@
 //! The steps: rename the folder (proof that no program holds it), check again, copy the reports, unlink, check the
 //! shared install, rename once more (from here a crash is finished later instead of undone), delete, prune, branch.
 use crate::lanes::{setup_value, windows_path};
+use crate::projects::Project;
 use crate::removal::{self, is_link, norm, survey, under, unix, Live, Survey, REMOVED};
 use crate::state::AppState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,6 +106,25 @@ impl Repo {
         })
     }
 
+    /// The repository of a second project, at `main`, from its own settings and the machine's. Its worktrees are in its
+    /// own folder, and the machine's names of the shared install and the gate win, as the scripts read them. Without a
+    /// name of the shared install it is only looked at, never cleaned.
+    pub fn other(main: &Path, project: &str, machine: &str) -> Self {
+        let get = |text: &str, key: &str| setup_value(text, key).filter(|v| !v.is_empty());
+        let either =
+            |first: &str, then: &str, key: &str| get(first, key).or_else(|| get(then, key));
+        let name = |key: &str| either(machine, project, key).unwrap_or_default();
+        Self {
+            main: main.to_path_buf(),
+            root: main.join(".claude").join("worktrees"),
+            shared: name("TEAM_SHARED_INSTALL_WORKTREE"),
+            gate: name("TEAM_GATE_WORKTREE"),
+            base: either(project, machine, "TEAM_INTEGRATION_BRANCH")
+                .unwrap_or_else(|| "staging".into()),
+            github: get(project, "TEAM_GH_REPO").unwrap_or_default(),
+        }
+    }
+
     pub fn load(file: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
@@ -182,6 +202,8 @@ pub enum Verdict {
 #[derive(Clone, Debug)]
 pub struct Tree {
     pub path: PathBuf,
+    /// The main checkout of its repository.
+    pub main: PathBuf,
     pub name: String,
     /// None: no branch, only a commit.
     pub branch: Option<String>,
@@ -239,16 +261,47 @@ pub fn repo(s: &AppState) -> Result<Repo, String> {
     Repo::load(&file)
 }
 
-/// Runs `f` with the real programs, jobs and GitHub. Blocking.
+/// The repository of one project, to look at its worktrees.
+pub fn repo_of(s: &AppState, project: &Project) -> Result<Repo, String> {
+    if project.machine {
+        return repo(s);
+    }
+    let file = s.lanes.config_file();
+    let machine = file.and_then(|f| std::fs::read_to_string(f).ok());
+    let machine = machine.unwrap_or_default();
+    Ok(Repo::other(&project.root, &project.settings(), &machine))
+}
+
+/// Runs `f` with the real programs, jobs and GitHub, on the machine's repository. Blocking.
 pub fn with_keeper<R>(s: &AppState, f: impl FnOnce(&Keeper) -> R) -> Result<R, String> {
-    let repo = repo(s)?;
+    Ok(keeper(s, repo(s)?, f))
+}
+
+/// `with_keeper` on the repository of the project at `main`.
+pub fn with_keeper_at<R>(
+    s: &AppState,
+    main: &Path,
+    f: impl FnOnce(&Keeper) -> R,
+) -> Result<R, String> {
+    let projects = s.lock().projects.clone();
+    let Some(project) = projects.at(main).filter(|p| !p.machine) else {
+        return with_keeper(s, f);
+    };
+    let repo = repo_of(s, project)?;
+    if repo.shared.is_empty() {
+        return Err("TEAM_SHARED_INSTALL_WORKTREE is not set for it, so the shared install cannot be protected".into());
+    }
+    Ok(keeper(s, repo, f))
+}
+
+fn keeper<R>(s: &AppState, repo: Repo, f: impl FnOnce(&Keeper) -> R) -> R {
     let github = repo.clone();
-    Ok(f(&Keeper {
+    f(&Keeper {
         repo,
         live: &|| Live::now(s),
         merged: &|branch| github.merged_on_github(branch),
         now: unix(std::time::SystemTime::now()),
-    }))
+    })
 }
 
 /// The shared install lost something: no worktree is removed any more, and the owner hears it.
@@ -591,6 +644,7 @@ impl Keeper<'_> {
     fn judge(&self, e: &Entry, entries: &[Entry], live: &Live) -> (Tree, PathBuf) {
         let mut t = Tree {
             path: e.path.clone(),
+            main: self.repo.main.clone(),
             name: e
                 .path
                 .file_name()
@@ -1186,7 +1240,7 @@ pub(crate) mod tests {
             yard
         }
 
-        fn main(&self) -> &Path {
+        pub(crate) fn main(&self) -> &Path {
             &self.repo.main
         }
 
@@ -1327,6 +1381,17 @@ pub(crate) mod tests {
             got.0 == verdict && got.1.contains(part),
             "{got:?}, not {verdict:?} {part:?}"
         );
+    }
+
+    #[test]
+    fn a_second_projects_names_are_read_as_the_scripts_read_them() {
+        let project = "TEAM_SHARED_INSTALL_WORKTREE=\"mine\"\nTEAM_GATE_WORKTREE=\"gate\"\n\
+                       TEAM_INTEGRATION_BRANCH=\"next\"\nTEAM_WORKTREES_DIR=\"C:/elsewhere\"\n";
+        let machine = "TEAM_SHARED_INSTALL_WORKTREE=\"wShared\"\nTEAM_GH_REPO=\"o/first\"\n";
+        let r = Repo::other(Path::new("C:\\two"), project, machine);
+        assert_eq!((r.shared.as_str(), r.gate.as_str()), ("wShared", "gate"));
+        assert_eq!((r.base.as_str(), r.github.as_str()), ("next", ""));
+        assert_eq!(r.root, Path::new("C:\\two\\.claude\\worktrees"));
     }
 
     #[test]

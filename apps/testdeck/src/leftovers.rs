@@ -104,6 +104,15 @@ fn known(s: &AppState, jobs: &[JobPath]) -> Result<HashSet<String>, String> {
     for path in repo.checkouts()? {
         names.extend(cache_names(&path));
     }
+    // The other projects' too; one that is gone from the disk holds no cache.
+    for p in crate::projects::current(s).list() {
+        if p.machine || !p.root.join(".git").exists() {
+            continue;
+        }
+        for path in worktrees::repo_of(s, &p)?.checkouts()? {
+            names.extend(cache_names(&path));
+        }
+    }
     let cwds: HashSet<&str> = jobs.iter().map(|j| j.cwd.as_str()).collect();
     for top in cwds.iter().filter_map(|c| checkout(&from_msys(c))) {
         names.extend(cache_names(&top));

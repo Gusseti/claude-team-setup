@@ -119,6 +119,21 @@ The Cleanup page shows every worktree with its size and the reason it stays. Its
 what would go, without removing anything: `slipway clean`, or, without the app and with every worktree,
 `cargo run --release --example removals`.
 
+## Several projects
+
+A project is the checkout the machine's `team-setup.env` names (`TEAM_REPO`), and every other checkout a job ran in during
+the last 14 days that has its own `.claude/team-setup.env` (`projects.rs`). There is no list to keep. A second checkout
+of the same GitHub repository is the same project, and a checkout in the temp folder is not a project of its own. With one
+project nothing looks different. With more:
+
+- every job, change and team carries its project's name, in the window and in `slipway status`;
+- the Changes group shows the worktrees of each project, and each repository has its own turn to merge;
+- the Cleanup page lists the worktrees in `<project>/.claude/worktrees` of every project whose shared install is there under
+  the name the scripts use (the machine's `TEAM_SHARED_INSTALL_WORKTREE`), and says why when it is not. Its Remove button
+  works there too. The automatic removal takes the finished ones of the machine's project only;
+- the staging watch reads `TEAM_VERSION_URL`, `TEAM_STAGING_PAGE` and `TEAM_INTEGRATION_BRANCH` from the project's own file.
+  A project without the first is not watched.
+
 ## The staging watch
 
 Every 5 minutes (`staging.rs`) Slipway asks which commit is deployed on staging and whether the start page opens. It only
@@ -126,7 +141,8 @@ reads. It says something only when it is wrong: an address gives no good answer 
 deployed for 45 minutes while the integration branch has a newer one. Then comes one message of Windows, `slipway status`
 shows the reason, and one message says when it is good again. When GitHub does not answer either, the
 network of the PC is the fault: no message, only a line in `slipway status`.
-The addresses are `TEAM_VERSION_URL` and `TEAM_STAGING_PAGE` in `team-setup.env`; without the first the watch is off. An
+The addresses are `TEAM_VERSION_URL` and `TEAM_STAGING_PAGE` in `team-setup.env` (a second project's: in its own
+`.claude/team-setup.env`, which only the watch reads for these two); without the first the watch is off. An
 address whose host does not say staging, or says prod, is never asked.
 
 ## Planned work

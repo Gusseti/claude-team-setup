@@ -19,13 +19,17 @@ mod worktrees;
 
 pub(crate) use disk::{fmt_bytes, shown_path};
 
+use crate::changes::Change;
 use crate::config::Config;
 use crate::history::History;
 use crate::naming::Named;
 use crate::progress::JobProgress;
-use crate::scheduler::Ticket;
+use crate::projects::Projects;
+use crate::scheduler::{Scheduler, Ticket};
 use crate::state::{CacheStats, Done, Leftover, LoadPoint, Shared};
+use crate::steps::Plan;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -81,9 +85,11 @@ pub(crate) struct Snapshot {
     pub now_unix: f64,
     pub running: Vec<RunRow>,
     pub queue: Vec<QueueRow>,
-    /// Where each change is, stopped first, and the PR that has the turn to merge.
-    pub changes: Vec<crate::changes::Change>,
-    pub turn: Option<u32>,
+    /// Where each change is, stopped first, and the PRs that have the turn to merge: (repository, PR).
+    pub changes: Vec<Change>,
+    pub turns: Vec<(String, u32)>,
+    /// To name the project of a finished job.
+    pub projects: Arc<Projects>,
     /// The steps of the commands that said them (`steps.rs`).
     pub plans: Vec<crate::steps::Plan>,
     /// The teams that were started and show nothing else yet, and since when.
@@ -135,7 +141,7 @@ impl Hub {
         let gate_asking = shared.gate_asking();
         let lanes = shared.lanes.snapshot();
         let mut c = shared.lock();
-        let running: Vec<RunRow> = c
+        let mut running: Vec<RunRow> = c
             .sched
             .running
             .iter()
@@ -160,7 +166,7 @@ impl Hub {
                 }
             })
             .collect();
-        let queue: Vec<QueueRow> = c
+        let mut queue: Vec<QueueRow> = c
             .sched
             .queue
             .iter()
@@ -176,15 +182,22 @@ impl Hub {
                 why: q.why.clone(),
             })
             .collect();
-        let job = |folder: &str| crate::changes::job_of(&c, folder);
+        let job =
+            |project: Option<&Path>, folder: &str| crate::changes::job_of(&c, project, folder);
         let zero = shared.to_unix(0.0);
-        let changes = c.changes.list(&c.landings.list(), &job, now, zero);
+        let mut changes = c.changes.list(&c.landings.list(), &job, now, zero);
         let at_work = |team: &str| {
             changes.iter().any(|x| x.team == team)
                 || running.iter().any(|r| r.team == team)
                 || queue.iter().any(|q| q.team == team)
         };
         c.changes.forget(&at_work);
+        let mut plans = c.plans.list();
+        let projects = c.projects.clone();
+        if projects.several() {
+            let rows = (&mut running[..], &mut queue[..]);
+            name_projects(&projects, &c.sched, rows, &mut changes, &mut plans);
+        }
         let capacity = c.capacity(now);
         Snapshot {
             now,
@@ -193,8 +206,9 @@ impl Hub {
             queue,
             reading: c.changes.reading(now),
             changes,
-            turn: crate::landing::holder(),
-            plans: c.plans.list(),
+            turns: crate::landing::holders(),
+            projects,
+            plans,
             progress: c.progress.clone(),
             leftovers: c.leftovers().cloned().collect(),
             paused: c.sched.paused,
@@ -218,6 +232,50 @@ impl Hub {
             removed: c.removals.last,
             hold: crate::hold::sentence(&c),
             gate_asking,
+        }
+    }
+}
+
+/// With several projects every job, change, list of steps and team carries its project's name. The rows are in the
+/// order of the scheduler's.
+fn name_projects(
+    projects: &Projects,
+    sched: &Scheduler,
+    (running, queue): (&mut [RunRow], &mut [QueueRow]),
+    changes: &mut [Change],
+    plans: &mut [Plan],
+) {
+    // The name of each team as it was, and with its project.
+    let mut teams = HashMap::new();
+    let mut name = |team: &mut String, named: String| {
+        teams.insert(std::mem::replace(team, named.clone()), named);
+    };
+    for (row, r) in running.iter_mut().zip(&sched.running) {
+        row.requester = projects.label(&r.req.cwd, &row.requester);
+        let named = projects.label(&r.req.cwd, &row.team);
+        name(&mut row.team, named);
+    }
+    for (row, q) in queue.iter_mut().zip(&sched.queue) {
+        row.requester = projects.label(&q.req.cwd, &row.requester);
+        let named = projects.label(&q.req.cwd, &row.team);
+        name(&mut row.team, named);
+    }
+    for change in changes {
+        let seen = change.project.as_deref();
+        // Its worktree says it best.
+        let project = seen
+            .and_then(|root| projects.at(root))
+            .or_else(|| projects.by_github(&change.repo));
+        let named = projects.named(project, &change.team);
+        name(&mut change.team, named);
+        // As its jobs are labelled, so that its check finds them.
+        if !change.folder.is_empty() {
+            change.folder = projects.named(project, &change.folder);
+        }
+    }
+    for plan in plans {
+        if let Some(named) = teams.get(&plan.team) {
+            plan.team.clone_from(named);
         }
     }
 }
@@ -426,6 +484,7 @@ mod tests {
     use super::{clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE};
     use crate::lanes::{Lane, Status};
     use crate::others::Part;
+    use crate::projects::Projects;
     use crate::scheduler::{Kind, Queued, Request, Running};
     use crate::state::{AppState, Deps, Done, FinishedJob, JobLoad, Leftover, Outcome, Shared};
     use std::sync::Arc;
@@ -500,6 +559,69 @@ mod tests {
             busy: 0,
             peak_gb: 0.0,
         }
+    }
+
+    /// Two checkouts with their own settings file, and the projects that knows them by a job in each.
+    fn two_projects(at: &std::path::Path) -> (Projects, [std::path::PathBuf; 2]) {
+        let mut projects = Projects::default();
+        let roots = ["shop", "site"].map(|name| {
+            let root = at.join(name);
+            std::fs::create_dir_all(root.join(".git")).unwrap();
+            let settings = format!("TEAM_GH_REPO=owner/{name}\n");
+            crate::removal::tests::file(&root.join(crate::projects::FILE), &settings);
+            projects.see(&root.to_string_lossy());
+            root
+        });
+        (projects, roots)
+    }
+
+    /// Team B471's change, as `land.sh` reports it from a repository.
+    fn lands_in(shared: &Shared, repo: &str) {
+        landing(shared, 41, "wb471-x", "turn", "");
+        let body = serde_json::json!({"pr": 41, "win_pid": 41, "step": "turn", "repo": repo});
+        let body = serde_json::from_value(body).unwrap();
+        let now = shared.now();
+        let mut c = shared.lock();
+        c.landings.report(body, now, &|_| None, &|_| true);
+    }
+
+    #[test]
+    fn with_two_projects_every_job_carries_its_projects_name() {
+        let (dir, _scratch) = crate::removal::tests::scratch("ui-projects");
+        let (projects, [shop, site]) = two_projects(&dir);
+        let (app, shared) = app();
+        busy(&shared);
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let before = app.hub.snapshot();
+        assert_eq!(
+            before.running[0].requester, "wB471",
+            "one project: as before"
+        );
+        {
+            let mut c = shared.lock();
+            c.projects = Arc::new(projects);
+            c.sched.running[0].req.cwd = text(&shop);
+            c.sched.queue[0].req.cwd = text(&site);
+        }
+        let snap = app.hub.snapshot();
+        assert_eq!(snap.running[0].requester, "shop · wB471");
+        assert_eq!(snap.running[0].team, "shop · B471");
+        assert_eq!(snap.queue[0].requester, "site · wB470");
+        lands_in(&shared, "Owner/Shop");
+        let snap = app.hub.snapshot();
+        assert_eq!(
+            snap.changes[0].team, "shop · B471",
+            "one team with its jobs"
+        );
+        assert_eq!(snap.changes[0].folder, "shop · wb471-x");
+        let c = shared.lock();
+        let of = |root: &std::path::Path| crate::changes::job_of(&c, Some(root), "wB471");
+        assert!(matches!(of(&shop), crate::changes::Job::Runs(_)));
+        assert_eq!(
+            of(&site),
+            crate::changes::Job::Nothing,
+            "its namesake elsewhere"
+        );
     }
 
     fn queued(ticket: u64, kind: Kind, command: &str, why: &str) -> Queued {

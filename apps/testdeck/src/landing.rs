@@ -1,5 +1,5 @@
-//! `POST /landing {pr, win_pid, done}`: the turn to merge. One landing at a time takes staging in and merges, so none
-//! moves staging under another. `core/gate/land.sh` asks; the long check and the wait for the deploy are outside the turn.
+//! `POST /landing {pr, win_pid, done, repo}`: the turn to merge. One landing per repository at a time takes staging in
+//! and merges, so none moves staging under another. `core/gate/land.sh` asks; the long check and the wait for the deploy are outside the turn.
 //! The line lives in memory: after a restart of the app a landing asks again and sees by `turn` that it is a new one.
 use crate::scheduler::Secs;
 use crate::state::Shared;
@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,6 +17,8 @@ const SILENT: Secs = crate::scheduler::QUEUE_POLL_TIMEOUT;
 
 struct Landing {
     pr: u32,
+    /// "owner/name", lower case; empty from a script that does not say, and then it stands in every repository's line.
+    repo: String,
     win_pid: u32,
     /// When that process started, so another process with the same id is not taken for it. None = unreadable.
     born: Option<u64>,
@@ -30,10 +33,14 @@ enum Answer {
     Waiting { position: usize, holder: u32 },
 }
 
+fn same(a: &str, b: &str) -> bool {
+    a.is_empty() || b.is_empty() || a == b
+}
+
+/// Every landing in the order it came; one waits for those before it in the same repository.
 #[derive(Default)]
 struct Line(Vec<Landing>);
 
-/// shortcut: one line for the whole computer; one per repository when a second project lands here.
 static LINE: Mutex<Line> = Mutex::new(Line(Vec::new()));
 
 fn line() -> MutexGuard<'static, Line> {
@@ -44,7 +51,7 @@ impl Line {
     /// Lines a landing up, or asks again for it. `number` becomes the turn's number when it gets the turn now.
     fn ask(
         &mut self,
-        pr: u32,
+        (pr, repo): (u32, &str),
         win_pid: u32,
         now: Secs,
         number: u64,
@@ -61,6 +68,7 @@ impl Line {
             None => {
                 self.0.push(Landing {
                     pr,
+                    repo: repo.to_ascii_lowercase(),
                     win_pid,
                     born: born(win_pid),
                     asked: now,
@@ -70,36 +78,53 @@ impl Line {
             }
         };
         self.0[i].asked = now;
-        if i > 0 {
+        let (before, rest) = self.0.split_at_mut(i);
+        let mine = &mut rest[0];
+        let mut ahead = before.iter().filter(|l| same(&l.repo, &mine.repo));
+        if let Some(first) = ahead.next() {
             return Answer::Waiting {
-                position: i,
-                holder: self.0[0].pr,
+                position: 1 + ahead.count(),
+                holder: first.pr,
             };
         }
-        Answer::Yours(self.0[0].turn.get_or_insert((now, number)).1)
+        Answer::Yours(mine.turn.get_or_insert((now, number)).1)
     }
 
     fn done(&mut self, win_pid: u32) {
         self.0.retain(|l| l.win_pid != win_pid);
     }
 
+    /// The landings that have the turn: (repository, PR).
+    fn holders(&self) -> Vec<(String, u32)> {
+        let has = self.0.iter().filter(|l| l.turn.is_some());
+        has.map(|l| (l.repo.clone(), l.pr)).collect()
+    }
+
+    /// One line per turn; the repository is named only when more than one is landing.
     fn text(&self, now: Secs) -> String {
-        match self.0.first() {
-            Some(l) => format!(
-                "Landing: #{} for {}, {} waiting\n",
+        let repos = self.0.iter().filter(|l| !l.repo.is_empty());
+        let several = repos.map(|l| &l.repo).collect::<HashSet<_>>().len() > 1;
+        let mut out = String::new();
+        for l in self.0.iter().filter(|l| l.turn.is_some()) {
+            let waiting = |w: &&Landing| w.turn.is_none() && same(&w.repo, &l.repo);
+            let repo = match several && !l.repo.is_empty() {
+                true => format!("{} ", l.repo),
+                false => String::new(),
+            };
+            out += &format!(
+                "Landing: {repo}#{} for {}, {} waiting\n",
                 l.pr,
                 fmt_dur(now - l.turn.map_or(l.asked, |t| t.0)),
-                self.0.len() - 1
-            ),
-            None => String::new(),
+                self.0.iter().filter(waiting).count()
+            );
         }
+        out
     }
 }
 
-/// The PR whose landing has the turn, for the Jobs page.
-pub fn holder() -> Option<u32> {
-    let line = line();
-    line.0.first().filter(|l| l.turn.is_some()).map(|l| l.pr)
+/// The landings that have the turn, for the Jobs page: (repository, PR).
+pub fn holders() -> Vec<(String, u32)> {
+    line().holders()
 }
 
 /// The line for `slipway status`; nothing when no landing has the turn.
@@ -111,6 +136,8 @@ pub fn text(now: Secs) -> String {
 pub struct Body {
     pr: u32,
     win_pid: u32,
+    #[serde(default)]
+    repo: String,
     /// The landing gives the turn, or its place, back.
     #[serde(default)]
     done: bool,
@@ -131,7 +158,7 @@ pub async fn post(State(s): State<Shared>, Json(b): Json<Body>) -> Json<Value> {
             .map_or(0, |d| d.as_micros() as u64);
         let ctl = &s.proc_ctl;
         let answer = line().ask(
-            b.pr,
+            (b.pr, &b.repo),
             b.win_pid,
             s.now(),
             number,
@@ -171,7 +198,7 @@ mod tests {
         /// PR number and turn number follow from the pid and the time.
         fn ask(&self, l: &mut Line, pid: u32, now: Secs) -> Answer {
             l.ask(
-                pid * 10,
+                (pid * 10, ""),
                 pid,
                 now,
                 now as u64,
@@ -259,5 +286,23 @@ mod tests {
         let first = w.ask(&mut l, 1, 1.0);
         let mut l = Line::default();
         assert_ne!(w.ask(&mut l, 1, 50.0), first);
+    }
+
+    #[test]
+    fn each_repository_has_its_own_line_and_a_script_without_one_stands_in_all() {
+        let (w, mut l) = three();
+        w.start(4, 100);
+        let ask = |l: &mut Line, pid: u32, repo: &str| {
+            let born = |p| w.0.borrow().get(&p).copied();
+            l.ask((pid * 10, repo), pid, 0.0, u64::from(pid), &born, &|_| true)
+        };
+        assert_eq!(ask(&mut l, 1, "o/one"), Answer::Yours(1));
+        assert_eq!(ask(&mut l, 2, "o/two"), Answer::Yours(2));
+        assert_eq!(ask(&mut l, 3, ""), waits(2, 1), "it may be either");
+        assert_eq!(ask(&mut l, 4, "O/Two"), waits(2, 2));
+        let turns = [("o/one".to_string(), 10), ("o/two".to_string(), 20)];
+        assert_eq!(l.holders(), turns);
+        let said = "Landing: o/one #10 for 5s, 1 waiting\nLanding: o/two #20 for 5s, 2 waiting\n";
+        assert_eq!(l.text(5.0), said);
     }
 }

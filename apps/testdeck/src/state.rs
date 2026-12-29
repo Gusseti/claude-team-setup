@@ -394,6 +394,8 @@ pub struct Core {
     pub plans: crate::steps::Plans,
     /// The changes before their landing (`changes.rs`).
     pub changes: crate::changes::Changes,
+    /// The projects jobs ran in; names them on the page and in `slipway status` when there is more than one.
+    pub projects: Arc<crate::projects::Projects>,
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
@@ -517,7 +519,7 @@ impl Core {
             (now - since >= least).then(|| {
                 format!(
                     "Gate waits for Allow: {}, ticket {}, for {}. On the owner's word only: slipway allow {} --said \"<their words>\"\n",
-                    crate::naming::who(&q.req),
+                    self.projects.label(&q.req.cwd, &crate::naming::who(&q.req)),
                     q.ticket,
                     crate::ui::fmt_dur(now - since),
                     q.ticket
@@ -816,6 +818,7 @@ impl AppState {
             landings: Default::default(),
             plans: Default::default(),
             changes: Default::default(),
+            projects: Default::default(),
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
             stale_jobs: 0,
@@ -943,7 +946,13 @@ impl AppState {
         }
         // Read now, while the client waits for the answer: at the grant the pid may be another process's.
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
+        // Read from the disk before the lock is taken.
+        let new = !self.lock().projects.knows(&req.cwd);
+        let found = new.then(|| crate::projects::find(&req.cwd)).flatten();
         self.with_admit(|c, now| {
+            if let Some(found) = found {
+                Arc::make_mut(&mut c.projects).store(&req.cwd, found);
+            }
             c.prepare(&mut req);
             let gate_first = c.config.gate_first;
             let waited = waited.min(req.pid_start.map_or(0, age_secs));
@@ -1363,7 +1372,7 @@ impl AppState {
             .queue
             .iter()
             .find(|q| q.ticket == t)
-            .map(|q| (t, q.req.requester.clone()))
+            .map(|q| (t, c.projects.label(&q.req.cwd, &q.req.requester)))
     }
 
     /// Toast when a gate, or any job that ran at least `toast_min_minutes`, ends by itself. Kills are a click

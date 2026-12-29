@@ -18,7 +18,7 @@ fn remove(shared: &Shared, t: &Tree) -> String {
     let log = |path: &std::path::Path, size: u64, why: &str| {
         crate::removal::log(shared, path, size, why);
     };
-    match worktrees::with_keeper(shared, |k| k.remove(t, true, &log)) {
+    match worktrees::with_keeper_at(shared, &t.main, |k| k.remove(t, true, &log)) {
         Ok(Ok(said)) => said,
         Ok(Err(fail)) => {
             if let Fail::Shared(why) = &fail {
@@ -38,11 +38,14 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
     if due && st.ask.is_none() {
         clean::start(shared, |_| None);
     }
-    let (rows, error, busy, scanned, note, stopped) = {
+    let (rows, error, busy, scanned, note, unlisted, stopped, projects) = {
         let c = shared.lock();
         let l = &c.look;
         let (rows, error, note) = (l.trees.clone(), l.error.clone(), l.note.clone());
-        (rows, error, l.busy, l.at, note, c.removals.stopped.clone())
+        let stopped = c.removals.stopped.clone();
+        let unlisted = l.unlisted.clone();
+        let projects = c.projects.clone();
+        (rows, error, l.busy, l.at, note, unlisted, stopped, projects)
     };
     super::wake_for_scan(ui, busy, scanned, FRESH);
     let mut yes = false;
@@ -53,6 +56,8 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
             theme::row_colored(ui, name, (&why, color), 0.0, |_, _| {});
         }
         for t in rows.iter() {
+            // The automatic removal takes the machine's project only.
+            let auto = auto && projects.by_itself(&t.main);
             row(ui, t, busy, auto, &mut st.ask, &mut yes);
         }
         let total: u64 = rows.iter().map(|t| t.size).sum();
@@ -66,7 +71,8 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
             ),
         };
         let looking = if busy { "Looking now." } else { "" };
-        let help = [&note, error.as_deref().unwrap_or_default(), looking].join(" ");
+        let error = error.as_deref().unwrap_or_default();
+        let help = [&note, error, &unlisted, looking].join(" ");
         theme::row(ui, &found, help.trim(), 112.0, |ui, _| {
             let again = Button::new("Look again").enabled(!busy);
             if again.clicked(ui, "worktree-scan") {

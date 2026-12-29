@@ -27,6 +27,8 @@ pub struct Look {
     pub trees: Arc<Vec<Tree>>,
     /// Why there is no list of worktrees.
     pub error: Option<String>,
+    /// Why the worktrees of another project are not among them.
+    pub unlisted: String,
     /// The biggest first.
     left: Arc<Vec<Leftover>>,
     /// When it ended; None before the first one.
@@ -43,6 +45,7 @@ impl Default for Look {
         Self {
             trees: Arc::default(),
             error: None,
+            unlisted: String::new(),
             left: Arc::default(),
             at: None,
             busy: false,
@@ -67,13 +70,14 @@ pub fn start(s: &Shared, first: impl FnOnce(&Shared) -> Option<String> + Send + 
         let temp = s.lock().look.temp.clone();
         let (trees, mut left) = std::thread::scope(|t| {
             let left = t.spawn(|| leftovers::free(&s, &temp, &s.sink.job_paths()));
-            let trees = worktrees::with_keeper(&s, |k| k.list()).and_then(|l| l);
+            let trees = trees(&s);
             (trees, left.join().unwrap_or_default())
         });
         left.sort_by_key(|l| Reverse(l.size));
         let look = &mut s.lock().look;
         match trees {
-            Ok(mut rows) => {
+            Ok((mut rows, unlisted)) => {
+                look.unlisted = unlisted;
                 rows.sort_by_key(|t| (t.verdict == Verdict::Never, Reverse(t.size)));
                 (look.trees, look.error) = (Arc::new(rows), None);
             }
@@ -86,6 +90,29 @@ pub fn start(s: &Shared, first: impl FnOnce(&Shared) -> Option<String> + Send + 
         }
     });
     true
+}
+
+/// The worktrees of the machine's project and of each other one, and why those of another are not among them. What
+/// keeps the machine's from being listed is the error. With several projects each name has its project's in front.
+fn trees(s: &Shared) -> Result<(Vec<Tree>, String), String> {
+    let projects = crate::projects::current(s);
+    let mut all = worktrees::with_keeper(s, |k| k.list()).and_then(|l| l)?;
+    let mut unlisted = Vec::new();
+    for p in projects.list().iter().filter(|p| !p.machine) {
+        // Without a worktree beside its main checkout there is nothing to list, and nothing to say.
+        let checkouts = worktrees::repo_of(s, p).and_then(|r| r.checkouts());
+        if checkouts.as_ref().is_ok_and(|all| all.len() < 2) {
+            continue;
+        }
+        match worktrees::with_keeper_at(s, &p.root, |k| k.list()).and_then(|l| l) {
+            Ok(more) => all.extend(more),
+            Err(e) => unlisted.push(format!("The worktrees of {} are not listed: {e}.", p.name)),
+        }
+    }
+    for t in &mut all {
+        t.name = projects.named(projects.at(&t.main), &t.name);
+    }
+    Ok((all, unlisted.join(" ")))
 }
 
 pub async fn get(State(s): State<Shared>) -> (StatusCode, String) {
@@ -122,8 +149,13 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
     };
     // What went since the look is not told.
     let here = look.trees.iter().filter(|t| t.path.exists());
-    let (goes, mut stays): (Vec<&Tree>, Vec<&Tree>) =
+    let projects = s.lock().projects.clone();
+    let (finished, mut stays): (Vec<&Tree>, Vec<&Tree>) =
         here.partition(|t| t.verdict == Verdict::Goes);
+    // Another project's finished worktree waits for a click.
+    let (goes, click): (Vec<&Tree>, Vec<&Tree>) = finished
+        .into_iter()
+        .partition(|t| projects.by_itself(&t.main));
     stays.sort_by_key(|t| !t.work);
     let tree = |t: &&Tree| {
         // The shared install and the gate are not measured.
@@ -135,6 +167,7 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
     };
     let goes: Vec<_> = goes.iter().map(tree).collect();
     let stays: Vec<_> = stays.iter().map(tree).collect();
+    let click: Vec<_> = click.iter().map(tree).collect();
     // One line for each reason: there can be hundreds.
     let left: Vec<&Leftover> = look.left.iter().filter(|l| l.path.exists()).collect();
     let mut kinds: Vec<(&str, Vec<&Leftover>)> = Vec::new();
@@ -162,7 +195,12 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
             "Worktrees that {}: {}; that stay: {}.",
             verb(trees_go),
             sum(goes.iter().map(|r| r.0)),
-            sum(stays.iter().map(|r| r.0))
+            sum(stays
+                .iter()
+                .chain(&click)
+                .map(|r| r.0)
+                .collect::<Vec<_>>()
+                .into_iter())
         ),
     };
     out += &format!(
@@ -181,6 +219,11 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
     let when = |on: bool| if on { ", gone at the next cleanup" } else { "" };
     let title = format!("Finished worktrees{}", when(trees_go));
     list(&mut out, &title, &goes);
+    let title = "Finished worktrees of other projects, removed only with a click";
+    list(&mut out, title, &click);
+    if !look.unlisted.is_empty() {
+        out += &format!("{}\n", look.unlisted);
+    }
     list(&mut out, &format!("Leftovers{}", when(on)), &kinds);
     list(&mut out, "Worktrees that stay", &stays);
     let orphans: Vec<_> = orphans
@@ -252,6 +295,84 @@ mod tests {
     fn part<'a>(text: &'a str, title: &str) -> Vec<&'a str> {
         let rest = text.lines().skip_while(|l| !l.starts_with(title)).skip(1);
         rest.take_while(|l| l.starts_with("  ")).collect()
+    }
+
+    /// The app on the machine's project `mine`, with a job seen in `cwd`.
+    fn with_two(mine: &Yard, cwd: &Path, temp: &Path) -> Shared {
+        let deps = Deps {
+            lanes: Arc::new(mine.pc()),
+            ..Deps::fake()
+        };
+        let s = state(deps, temp);
+        Arc::make_mut(&mut s.lock().projects).see(&cwd.to_string_lossy());
+        s
+    }
+
+    #[tokio::test]
+    async fn another_projects_finished_worktree_is_never_promised_to_go() {
+        let (mine, other) = (Yard::new("clean-said"), Yard::new("clean-said-other"));
+        let (finished, others) = (mine.idle("w8"), other.idle("w9"));
+        file(&other.main().join(crate::projects::FILE), "");
+        let (t, _guard) = scratch("clean-temp3");
+        let s = with_two(&mine, &others, &t);
+
+        let (status, said) = answer(s.clone(), Duration::from_secs(60)).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert!(said.starts_with("Worktrees that go: 1, "), "{said}");
+        let goes = part(&said, "Finished worktrees, gone at the next cleanup");
+        assert!(
+            goes.len() == 1 && goes[0].starts_with("  main · w8"),
+            "{said}"
+        );
+        let click = part(&said, "Finished worktrees of other projects");
+        assert!(
+            click.len() == 1 && click[0].starts_with("  main · w9"),
+            "{said}"
+        );
+        leftovers::auto_remove(&s, &t, &[]);
+        assert!(!finished.exists() && others.exists(), "as it said");
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_listed_says_why() {
+        let (mine, other) = (Yard::new("clean-why"), Yard::new("clean-why-other"));
+        let open = other.tree("w9");
+        file(&other.main().join(crate::projects::FILE), "");
+        let shared = other.main().join(".claude/worktrees/wShared");
+        std::fs::rename(&shared, shared.with_file_name("deps")).unwrap();
+        let (t, _guard) = scratch("clean-temp4");
+        let s = with_two(&mine, &open, &t);
+        let (rows, unlisted) = trees(&s).unwrap();
+        assert!(!rows.iter().any(|t| t.path.ends_with("w9")));
+        assert!(
+            unlisted.starts_with("The worktrees of main are not listed: "),
+            "{unlisted}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_project_is_listed_and_cleaned_in_its_own_folder() {
+        let (mine, other) = (Yard::new("clean-mine"), Yard::new("clean-other"));
+        let finished = other.idle("w9");
+        file(&other.main().join(crate::projects::FILE), "");
+        let (t, _guard) = scratch("clean-temp2");
+        let deps = Deps {
+            lanes: Arc::new(mine.pc()),
+            ..Deps::fake()
+        };
+        let s = state(deps, &t);
+        let seen = finished.to_string_lossy().into_owned();
+        Arc::make_mut(&mut s.lock().projects).see(&seen);
+
+        let (rows, unlisted) = trees(&s).unwrap();
+        assert_eq!(unlisted, "");
+        let row = rows.iter().find(|t| t.path.ends_with("w9")).unwrap();
+        // Both folders are called "main".
+        assert_eq!(row.name, "main · w9");
+        let said =
+            worktrees::with_keeper_at(&s, &row.main, |k| k.remove(row, false, &|_, _, _| {}));
+        assert!(said.unwrap().is_ok());
+        assert!(!finished.exists());
     }
 
     #[tokio::test]

@@ -26,6 +26,7 @@ pub mod others;
 pub mod portcheck;
 pub mod priority;
 pub mod progress;
+pub mod projects;
 pub mod raster;
 pub mod removal;
 pub mod routine;
@@ -161,6 +162,13 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         procs: others::ProcSampler::system(),
     };
     let shared = AppState::new(config, Some(path), deps);
+    // The projects: the machine's own, and where jobs ran lately.
+    let mut projects = (*projects::current(&shared)).clone();
+    projects.ignore(&std::env::temp_dir());
+    for cwd in history.cwds_since(shared.to_unix(0.0) - projects::REMEMBERED_SECS) {
+        projects.see(&cwd);
+    }
+    shared.lock().projects = Arc::new(projects);
     // The usual durations, read once; every job that ends is added in memory.
     let (stats, peaks) = (history.job_averages(), history.job_peaks());
     let recent = history.recent(shared.to_unix(0.0) - state::RIBBON_SECS, 100);
