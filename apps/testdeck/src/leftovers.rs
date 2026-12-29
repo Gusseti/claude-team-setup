@@ -400,13 +400,13 @@ mod tests {
         file(&temp.join("jest").join("haste-map-new"), "x");
         junction(&temp.join("linked"), &far);
         let now = unix(SystemTime::now());
-        let found = find(&temp, Some(&known), &Logs, now);
+        let found = find(&temp, Some(&known), &Logs::default(), now);
         let mut paths: Vec<_> = found.iter().map(|l| l.path.clone()).collect();
         let mut want = goes.to_vec();
         paths.sort();
         want.sort();
         assert_eq!(paths, want);
-        let blind = find(&temp, None, &Logs, now);
+        let blind = find(&temp, None, &Logs::default(), now);
         assert!(blind.iter().all(|l| !l.path.ends_with(gone)), "no list");
 
         // One is held by a program; the others go.
