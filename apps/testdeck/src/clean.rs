@@ -50,7 +50,7 @@ impl Default for Look {
             at: None,
             busy: false,
             note: String::new(),
-            temp: std::env::temp_dir(),
+            temp: crate::removal::own_temp_folder().unwrap_or_default(),
         }
     }
 }
@@ -215,6 +215,9 @@ fn text(s: &AppState, orphans: &[Orphan]) -> (StatusCode, String) {
     );
     if !on {
         out += "Nothing goes by itself: \"Remove finished worktrees and leftovers\" is off in Settings.\n";
+    }
+    if look.temp.as_os_str().is_empty() {
+        out += &format!("{}\n", crate::removal::NO_TEMP);
     }
     if let Some(why) = stopped {
         out += &format!("No worktree goes by itself until Slipway starts again: {why}.\n");

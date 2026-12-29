@@ -2,6 +2,7 @@
 //! follows a link, the rename that proves nobody holds a folder, and the log with one line per removed thing.
 use crate::state::AppState;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs::Metadata;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,23 @@ fn lower(s: &str) -> String {
 /// `p` is `root` or lies below it.
 pub fn under(p: &Path, root: &Path) -> bool {
     norm(p).starts_with(norm(root))
+}
+
+/// The temp folder that `TMP`, else `TEMP`, names: a full path, and no drive as a whole. Without one, nothing in a temp
+/// folder is removed; `std::env::temp_dir` would answer with the user's or the Windows folder.
+pub fn temp_folder(tmp: Option<OsString>, temp: Option<OsString>) -> Option<PathBuf> {
+    tmp.into_iter()
+        .chain(temp)
+        .map(PathBuf::from)
+        .find(|p| p.is_absolute() && p.parent().is_some())
+}
+
+/// What is said when there is none.
+pub const NO_TEMP: &str = "TMP and TEMP name no full path, so nothing in a temp folder is removed.";
+
+/// `temp_folder` of this process.
+pub fn own_temp_folder() -> Option<PathBuf> {
+    temp_folder(std::env::var_os("TMP"), std::env::var_os("TEMP"))
 }
 
 /// A junction, a symlink or a mount point.
@@ -104,6 +122,12 @@ impl Live {
             _ => path.to_string(),
         };
         self.texts.iter().any(|t| names(t, path) || names(t, &bash))
+    }
+
+    /// A program or job says `word` somewhere: the id of a session.
+    pub fn mentions(&self, word: &str) -> bool {
+        let word = lower(word);
+        !word.is_empty() && self.texts.iter().any(|t| t.contains(&word))
     }
 }
 

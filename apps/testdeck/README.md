@@ -112,8 +112,17 @@ time, path, size and reason.
   anything in it is open; then the links are taken away without entering them, reports are copied to the main checkout,
   and the shared install is checked before and after. When it lost something, no worktree is removed until Slipway starts
   again, and the window says so.
-- **Leftovers** (`leftovers.rs`), with the same switch: caches of worktrees that are gone, old file maps of jest, and
-  browser profiles nobody wrote to for 24 hours (48 in a scratchpad).
+- **Leftovers** (`leftovers.rs`), with the same switch: caches of worktrees that are gone, old file maps of jest,
+  browser profiles nobody wrote to for 24 hours (48 in a scratchpad), and folders directly in the temp folder whose name
+  starts with `prepush-`, `e2e-local-` or `system-map-` and that nobody wrote to for 24 hours.
+- **Files of ended Claude sessions**, same switch: in `<temp>/claude/<project>/<session>`, the items over 30 MB (an item
+  is an entry of the session folder, of its `scratchpad` or of its `tasks`). Only when neither the session's log nor
+  anything in that folder was written for 3 days. A session without a log, one that a program or a job names, a git
+  repository and every smaller item stay. The logs are read, never changed: beside the gate folder, and of the accounts in
+  `TEAM_SECOND_HOMES`.
+
+The temp folder is the one `TMP`, else `TEMP`, names; when neither names a full path, nothing in a temp folder is removed.
+A link is removed as a link and never entered.
 
 The Cleanup page shows every worktree with its size and the reason it stays. Its Remove button asks once more. To see
 what would go, without removing anything: `slipway clean`, or, without the app and with every worktree,

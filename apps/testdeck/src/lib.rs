@@ -184,8 +184,14 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     let (s, h) = (shared.clone(), history.clone());
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(30 * 60));
-        let (temp, jobs) = (std::env::temp_dir(), h.job_paths());
-        if let Some(o) = folders::auto_clean(&s, &temp, &jobs) {
+        let (temp, jobs) = (removal::own_temp_folder(), h.job_paths());
+        if temp.is_none() {
+            eprintln!("slipway: {}", removal::NO_TEMP);
+        }
+        if let Some(o) = temp
+            .as_ref()
+            .and_then(|t| folders::auto_clean(&s, t, &jobs))
+        {
             if !o.removed.is_empty() || !o.failed.is_empty() {
                 eprintln!(
                     "slipway: disk cleanup freed {} MB in {} folders, {} kept or failed",
@@ -195,7 +201,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
                 );
             }
         }
-        leftovers::auto_remove(&s, &temp, &jobs);
+        // The finished worktrees go also without a temp folder; in an empty path nothing is looked for.
+        leftovers::auto_remove(&s, &temp.unwrap_or_default(), &jobs);
     });
     // The first look takes minutes on a full disk: made now, `slipway clean` and the Cleanup page have it when somebody asks.
     clean::start(&shared, |_| None);

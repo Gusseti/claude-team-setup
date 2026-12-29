@@ -401,7 +401,7 @@ fn rules(ui: &mut egui::Ui, snap: &Snapshot) -> bool {
             _ => String::new(),
         };
         let help = format!(
-            "And browser profiles and caches nothing uses. removed.log lists each one.{last}"
+            "And temp leftovers and caches nothing uses. removed.log lists each one.{last}"
         );
         let on = state(cfg.auto_remove);
         theme::value_row(ui, "Finished worktrees", &help, on);
