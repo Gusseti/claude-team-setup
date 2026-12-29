@@ -100,12 +100,18 @@ case "$pr" in ''|*[!0-9]*) pr="" ;; esac
 if [ -z "$pr" ] || { [ -n "$delta" ] && [ "$#" -lt 1 ]; } || { [ -n "$quick" ] && [ "$#" -gt 0 ]; }; then
   echo "usage: bash ~/.claude/gate/check-receipt.sh [--dry-run] [--delta] [--all] [--serial] [--fresh] <pr number> ['<command>' ...]  or  check-receipt.sh --quick <pr number>" >&2; exit 2
 fi
+! lacks="$(team_project_lacks)" || { echo "check-receipt: refused: $lacks" >&2; exit 2; }
 team_need TEAM_GH_REPO
-if [ "$#" = 0 ] && [ -z "$quick" ] && [ -z "${TEAM_RELATED_TESTS_CMD:-}" ]; then
+# Another project has no related-test command: its checks are its checks.json, its TEAM_TEST_CMD and the typed ones.
+if [ "$#" = 0 ] && [ -z "$quick" ] && [ -z "${TEAM_RELATED_TESTS_CMD:-}" ] && [ -z "$TEAM_OTHER_PROJECT" ]; then
   echo "check-receipt: refused: no test command. Type one, or set the machine key TEAM_RELATED_TESTS_CMD (the project's list of related tests)" >&2; exit 2
 fi
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "check-receipt: refused: not inside a git worktree" >&2; exit 2; }
 cd "$top" || exit 2
+team_same_repo . || { echo "check-receipt: refused: this worktree belongs to$team_remotes, not to $TEAM_GH_REPO: write its own TEAM_GH_REPO=\"owner/name\" and TEAM_INTEGRATION_BRANCH into $top/.claude/team-setup.env" >&2; exit 2; }
+if [ -n "$TEAM_OTHER_PROJECT" ] && [ "$#" = 0 ] && [ -z "$quick" ] && [ -z "${TEAM_TEST_CMD:-}" ] && [ ! -f .claude/team/checks.json ]; then
+  echo "check-receipt: refused: this project has no check: write TEAM_TEST_CMD=\"<command that runs its tests>\" into $TEAM_PROJECT_ENV, or list its checks in $top/.claude/team/checks.json" >&2; exit 2
+fi
 dirty() { [ -n "$(git status --porcelain --untracked-files=no)" ]; }
 head="$(git rev-parse HEAD)"
 if dirty; then echo "check-receipt: refused: tracked files are modified; commit and push first" >&2; exit 2; fi
@@ -274,6 +280,9 @@ if [ -z "$delta" ]; then
     esac
   done < "$run/plan"
   quick_n=${#pq[@]}; cmds=("${pq[@]}" "${pf[@]}" "${cmds[@]}")
+  if [ -n "$TEAM_OTHER_PROJECT" ] && [ -z "$quick" ] && [ -n "${TEAM_TEST_CMD:-}" ]; then
+    printf '%s\n' "${cmds[@]}" | grep -qxF -- "$TEAM_TEST_CMD" || cmds+=("$TEAM_TEST_CMD")
+  fi
   [ -z "$quick" ] || [ "$quick_n" -gt 0 ] || { echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"; [ -z "${dfail:-}" ]; exit $?; }
 fi
 # show_faults <index>: every fault of a failed command, and how to repair it.

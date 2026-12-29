@@ -120,6 +120,7 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_MERGE_GUARD_BODY` | machine | what `hooks/merge-guard.js` does when the PR body has no `Review path:` line, or no `Reuse:` line while the diff adds a file that is not a `.md` file: `block`, `warn` or `off` | `block` |
 | `TEAM_MERGE_GUARD_REVIEWERS` | machine | what the guard does when a listed reviewer's latest verdict does not approve the head: `warn`, `block` or `off` | `warn` |
 | `TEAM_INTEGRATION_BRANCH` | project | branch that PRs target; gate runs compare to `origin/<it>`; the rule files call it `staging` | `staging` |
+| `TEAM_LAND_ON_DEFAULT_BRANCH` | project, never the machine's project | the default branch that `slipway land` may land on in another project whose integration branch it is; read on GitHub from that branch | none: such a landing is refused |
 | `TEAM_OWNER_DECISIONS_ISSUE` | project | the decisions issue: every question only the owner can answer is logged there (no script reads it; the Master reads the project file) | none (asked in chat) |
 | `TEAM_SHARED_INSTALL_WORKTREE` | machine, else project | worktree that owns the shared `node_modules` | none: required by `slipway worktree`, `regen-prisma-clients.sh` and Slipway's removal of worktrees |
 | `TEAM_GATE_WORKTREE` | machine, else project | persistent worktree of the gate | none: required by `gate.sh` |
@@ -133,6 +134,8 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
 Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.
+
+**Another project than the machine's** is a checkout with its own project file whose repository is not the machine file's `TEAM_GH_REPO`. Nothing the machine file says about its own project applies there (repository, integration branch, test and other commands, deploy address and services, held paths, folders, database name). Its file names `TEAM_GH_REPO` and `TEAM_INTEGRATION_BRANCH`. Its full check is its `.claude/team/checks.json`, its `TEAM_TEST_CMD` and the `--check` commands typed. `slipway land` waits for no deploy there.
 
 **Adding a second project:** run `bash install.sh --apply --init-project /path/to/other-project`, fill in its `.claude/team-setup.env`, commit it there. Nothing changes in `~/.claude`: the same scripts read whichever project file belongs to the directory they run in. The gate worktree, shared-install worktree and test lanes are per project, so give each project its own names and ports.
 

@@ -562,7 +562,10 @@ async function main() {
   if (process.argv[2] === '--check') {
     let pr;
     try { pr = readPr(process.argv[3], process.argv[4]); } catch (err) { console.error(`merge-guard: could not read the PR: ${String(err.stderr || err.message).trim()}`); process.exit(2); }
-    const no = releaseRefusal(pr, await roleSetup(process.cwd()), okWords(process.env.OWNER_OK_MAIN));
+    const setup = await roleSetup(process.cwd());
+    // land.sh, for another project whose own file allows its default branch. This path only judges; the hook's does not ask.
+    const granted = setup.other && setup.role === 'owner' && process.env.TEAM_LAND_DEFAULT_OK === pr.baseRefName;
+    const no = granted ? '' : releaseRefusal(pr, setup, okWords(process.env.OWNER_OK_MAIN));
     if (no) { console.log(`REFUSE #${pr.number} release: ${no}`); process.exit(1); }
     const r = judgeIn(process.cwd(), pr);
     console.log(`${r.ok ? 'PASS' : 'REFUSE'} #${pr.number}: ${r.reason}`);

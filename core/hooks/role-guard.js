@@ -40,6 +40,7 @@ async function roleSetup(cwd) {
     const team = teamConfig(cwd || process.cwd());
     if (String(team.layers('TEAM_ROLE').machine).trim().toLowerCase() === 'owner') s.role = 'owner';
     s.integration = team('TEAM_INTEGRATION_BRANCH') || 'staging';
+    s.other = team.other;
     // A project whose integration branch is main has no separate production branch. Only the machine file can say so.
     const own = team.layers('TEAM_INTEGRATION_BRANCH').machine;
     s.prod = (ref) => MAIN.test(ref) && ref !== own;
