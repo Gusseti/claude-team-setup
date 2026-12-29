@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Three faults of the window with several projects, 2026-12-28 (#16).** A second project that is moved or cloned again is followed to its new folder, and the old name goes. A submodule, also in a subfolder, stays with the project it sits in. When the list of the machine's project fails, the Changes page shows that error alone.
 - **Slipway shows several projects, owner 2026-12-28 (#8).** A project is known by its own `.claude/team-setup.env`, without a list to keep. With more than one, every job carries its project's name, the Changes and Cleanup pages cover each project's worktrees, each repository has its own turn to merge, and each project with a `TEAM_VERSION_URL` has its staging watched. The automatic removal of worktrees stays with the machine's project. With one project nothing looks different.
 - **`install.sh --apply --wait`, 2026-12-28 (#8).** It takes a turn in the test queue as a job that runs alone, writes the files and gives the place back, so an install no longer needs a moment in which nothing runs (298 tries in 2 hours found none). Jobs that wait go on waiting. A release freeze still refuses.
 - **`slipway why` is green for a real-database run that waited while another lane was down, 2026-12-28 (#8).** The line `rdb-lock: not in use, ...` read as a red.
