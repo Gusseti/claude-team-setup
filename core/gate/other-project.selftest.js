@@ -194,6 +194,15 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
     assert.ok(r.rc === 0 && read('tests.log').trim() === 'tested', `without ${key}: ${r.out}`);
   }
 
+  // A machine file that uses $TEAM_REPO before the line that sets it, read by a script with `set -u` that got TEAM_REPO
+  // from the script which started it: still the other project's settings.
+  write('early.env', `TEAM_REPORTS_DIR="$TEAM_REPO/reports"\n${read('machine.env')}`);
+  fresh(settings());
+  const strict = (more) => bash('tree', ['-c', `set -u; . '${fwd('setup/gate/config.sh')}'; ${say}`], [], { TEAM_SETUP_ENV: fwd('early.env'), ...more }).out;
+  assert.match(strict({ TEAM_REPO: fwd('mine') }), /^TEAM_OTHER_PROJECT=1\n(.*\n)?TEAM_GH_REPO=o\/other$/m);
+  // With nobody to give it one, bash names the file and the variable.
+  assert.match(strict({}), /early\.env: line 1: TEAM_REPO: unbound variable/);
+
   // A missing setting is said before anything runs: the branch, then any check at all.
   fresh('TEAM_GH_REPO="o/other"\n');
   r = land();

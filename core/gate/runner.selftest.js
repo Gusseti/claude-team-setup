@@ -13,7 +13,8 @@ const write = (name, text) => { fs.mkdirSync(path.dirname(fwd(name)), { recursiv
 const gate = __dirname.replace(/\\/g, '/');
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
-for (const k of Object.keys(env)) if (/^(TEAM_|TD_|JT_)|^(GATE_EXCL_HELD|FREEZE_OK)$/.test(k)) delete env[k];
+// Nor the workers an outer queue gave this run: the cases below count what their own queue gives.
+for (const k of Object.keys(env)) if (/^(TEAM_|TD_|JT_|SLIPWAY_|VITEST_)|^(GATE_EXCL_HELD|FREEZE_OK|CARGO_BUILD_JOBS|RUST_TEST_THREADS)$/.test(k)) delete env[k];
 Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TMPDIR: fwd('tmp'), TEMP: fwd('tmp'), TMP: fwd('tmp'), TESTDECK_PORT: '0', FREEZE_FILE: fwd('none.txt') });
 
 const sh = (file, cwd, more, args) => new Promise((done) => {

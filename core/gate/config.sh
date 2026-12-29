@@ -53,7 +53,8 @@ TEAM_OTHER_PROJECT=""; team_named_branch=""
 if [ -n "$_ts_main" ] && [ -r "$_ts_pf" ]; then
   # The machine's project, from the machine file alone: a script that started this one exports what it read where it ran.
   _ts_mrepo=""; _ts_mgh=""
-  { IFS= read -r _ts_mrepo; IFS= read -r _ts_mgh; } < <(unset TEAM_REPO TEAM_GH_REPO; [ ! -r "$TEAM_SETUP_ENV" ] || . "$TEAM_SETUP_ENV" > /dev/null 2>&1; printf '%s\n%s\n' "${TEAM_REPO:-}" "${TEAM_GH_REPO:-}") || true
+  # Without the caller's -e and -u: a line that uses $TEAM_REPO before it is set would end this read with both names empty.
+  { IFS= read -r _ts_mrepo; IFS= read -r _ts_mgh; } < <(set +eu; unset TEAM_REPO TEAM_GH_REPO; [ ! -r "$TEAM_SETUP_ENV" ] || . "$TEAM_SETUP_ENV" > /dev/null 2>&1; printf '%s\n%s\n' "${TEAM_REPO:-}" "${TEAM_GH_REPO:-}") || true
   if [ -n "$_ts_mrepo$_ts_mgh" ] && ! [ "$_ts_main" -ef "$_ts_mrepo" ]; then
     _ts_names=" $_ts_mgh "
     [ -z "$_ts_mrepo" ] || _ts_names+="$(team_repo_of "$_ts_mrepo/.claude/team-setup.env" "$_ts_mrepo") "
