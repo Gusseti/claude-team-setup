@@ -47,6 +47,8 @@ pub struct Tree {
     pub finished: bool,
     /// The main checkout of its project.
     pub project: Option<PathBuf>,
+    /// "owner/name" of its project; empty when not said.
+    pub repo: String,
 }
 
 /// A passed quick check: the step before the review.
@@ -61,8 +63,8 @@ struct Review {
 pub struct Changes {
     trees: Vec<Tree>,
     reviews: HashMap<String, Review>,
-    /// When the change of a folder went live: git may not have fetched that yet.
-    landed: HashMap<String, f64>,
+    /// When the change of a folder went live, by repository and folder: git may not have fetched that yet.
+    landed: HashMap<(String, String), f64>,
     /// A team that was started, and when.
     reading: Vec<(String, Secs)>,
     /// When a team reported that it is done. It can leave worktrees whose work landed from another branch, and git cannot
@@ -122,11 +124,12 @@ impl Changes {
     }
 
     /// The landing of this folder is done.
-    pub fn landed(&mut self, folder: &str, now_unix: f64) {
+    pub fn landed(&mut self, folder: &str, repo: &str, now_unix: f64) {
         if self.landed.len() >= MOST {
             self.landed.clear();
         }
-        self.landed.insert(folder.into(), now_unix);
+        let at = (repo.to_string(), folder.to_string());
+        self.landed.insert(at, now_unix);
         self.reviews.remove(folder);
     }
 
@@ -167,11 +170,20 @@ impl Changes {
         now: Secs,
         zero: f64,
     ) -> Vec<Change> {
+        let landed = |t: &Tree| {
+            let its = self.landed.iter();
+            let its = its.filter(|((repo, f), _)| *f == t.folder && same(repo, &t.repo));
+            its.map(|(_, at)| *at).reduce(f64::max)
+        };
         let since = |t: &Tree| {
-            let before = self.landed.get(&t.folder).copied();
+            let before = landed(t);
             t.made.max(before.unwrap_or(0.0)) - zero
         };
-        let tree = |folder: &str| self.trees.iter().find(|t| t.folder == folder);
+        // Two projects may name a worktree alike.
+        let tree = |l: &Landing| {
+            let its = |t: &&Tree| t.folder == l.folder && same(&l.repo, &t.repo);
+            self.trees.iter().find(its)
+        };
         let over = |team: &str, last: f64| self.done.get(team).is_some_and(|at| last <= *at);
         let mut list: Vec<Change> = landings
             .iter()
@@ -181,17 +193,18 @@ impl Changes {
                 title: l.title.clone(),
                 team: l.team.clone(),
                 folder: l.folder.clone(),
-                project: tree(&l.folder).and_then(|t| t.project.clone()),
+                project: tree(l).and_then(|t| t.project.clone()),
                 repo: l.repo.clone(),
-                since: tree(&l.folder).map_or(l.since, since),
+                since: tree(l).map_or(l.since, since),
                 step: l.step,
                 stop: l.stop.clone(),
                 note: String::new(),
             })
             .collect();
         for t in &self.trees {
-            let known = landings.iter().any(|l| l.folder == t.folder);
-            let gone = self.landed.get(&t.folder).is_some_and(|at| t.edited <= *at);
+            let its = |l: &Landing| l.folder == t.folder && same(&l.repo, &t.repo);
+            let known = landings.iter().any(its);
+            let gone = landed(t).is_some_and(|at| t.edited <= at);
             if known || gone || t.finished {
                 continue;
             }
@@ -270,6 +283,11 @@ pub fn running(job: &str) -> String {
 
 pub fn waiting(job: &str) -> String {
     format!("waiting to run {}", kind(job))
+}
+
+/// Whether two names of a repository can be the same one: an unsaid one can be any.
+fn same(a: &str, b: &str) -> bool {
+    a.is_empty() || b.is_empty() || a.eq_ignore_ascii_case(b)
 }
 
 /// What the jobs of a folder of this project say now.
@@ -394,10 +412,11 @@ fn all(s: &Shared, now_unix: f64) -> Vec<Tree> {
     let mut trees = Vec::new();
     for p in projects.list() {
         let found = crate::worktrees::repo_of(s, &p).and_then(|repo| look(&repo, now_unix, &busy));
-        let project = Some(p.root);
+        let (project, github) = (Some(p.root), p.github);
         match found {
             Ok(found) => trees.extend(found.into_iter().map(|t| Tree {
                 project: project.clone(),
+                repo: github.clone(),
                 ..t
             })),
             Err(_) => trees.extend(before.iter().filter(|t| t.project == project).cloned()),
@@ -449,6 +468,7 @@ pub fn look(repo: &Repo, now_unix: f64, busy: &dyn Fn(&str) -> bool) -> Result<V
             edited,
             finished: log.worked && !left,
             project: None,
+            repo: String::new(),
         });
     }
     Ok(trees)
@@ -535,6 +555,7 @@ mod tests {
             edited: if files == 0 { 0.0 } else { ZERO + edited },
             finished: false,
             project: None,
+            repo: String::new(),
         }
     }
 
@@ -675,13 +696,30 @@ mod tests {
         assert_eq!(shown(&c, Job::Nothing, 101.0 + IDLE), 0);
         let runs = Job::Runs("Tests".into());
         assert_eq!(shown(&c, runs, 101.0 + IDLE), 1, "a job runs in it");
-        c.landed("b70-x", ZERO + 150.0);
+        c.landed("b70-x", "", ZERO + 150.0);
         assert_eq!(shown(&c, Job::Nothing, 160.0), 0, "git did not fetch yet");
         c.trees[0].edited = ZERO + 170.0;
         let next = c.list(&[], &|_, _| Job::Nothing, 180.0, ZERO);
         assert_eq!(next[0].since, 150.0, "the next change in it");
         c.trees[0].finished = true;
         assert_eq!(shown(&c, Job::Nothing, 180.0), 0);
+    }
+
+    #[test]
+    fn a_worktree_of_one_project_is_not_hidden_by_its_namesakes_landing() {
+        let of = |repo: &str| Tree {
+            repo: repo.into(),
+            ..tree("w1", 2, 100.0)
+        };
+        let mut c = with(vec![of("o/a"), of("o/b")]);
+        let mut list = crate::steps::Landings::default();
+        let body = json!({"pr": 1, "win_pid": 1, "folder": "w1", "step": "check", "repo": "O/A"});
+        let body = serde_json::from_value(body).unwrap();
+        list.report(body, 50.0, &|_| None, &|_| true);
+        let rows = c.list(&list.list(), &|_, _| Job::Nothing, 110.0, ZERO);
+        assert_eq!(rows.len(), 2, "one lands, the other is still at work");
+        c.landed("w1", "o/a", ZERO + 150.0);
+        assert_eq!(c.list(&[], &|_, _| Job::Nothing, 160.0, ZERO).len(), 1);
     }
 
     #[test]

@@ -122,14 +122,15 @@ what would go, without removing anything: `slipway clean`, or, without the app a
 ## Several projects
 
 A project is the checkout the machine's `team-setup.env` names (`TEAM_REPO`), and every other checkout a job ran in during
-the last 14 days that has its own `.claude/team-setup.env` (`projects.rs`). There is no list to keep. With one project
-nothing looks different. With more:
+the last 14 days that has its own `.claude/team-setup.env` (`projects.rs`). There is no list to keep. A second checkout
+of the same GitHub repository is the same project, and a checkout in the temp folder is not a project of its own. With one
+project nothing looks different. With more:
 
 - every job, change and team carries its project's name, in the window and in `slipway status`;
 - the Changes group shows the worktrees of each project, and each repository has its own turn to merge;
-- the Cleanup page lists the worktrees in `<project>/.claude/worktrees` of a project whose shared install is named
-  (`TEAM_SHARED_INSTALL_WORKTREE`), and its Remove button works there too. The automatic removal takes the finished ones
-  of the machine's project only;
+- the Cleanup page lists the worktrees in `<project>/.claude/worktrees` of every project whose shared install is there under
+  the name the scripts use (the machine's `TEAM_SHARED_INSTALL_WORKTREE`), and says why when it is not. Its Remove button
+  works there too. The automatic removal takes the finished ones of the machine's project only;
 - the staging watch reads `TEAM_VERSION_URL`, `TEAM_STAGING_PAGE` and `TEAM_INTEGRATION_BRANCH` from the project's own file.
   A project without the first is not watched.
 

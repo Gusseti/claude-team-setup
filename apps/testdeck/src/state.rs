@@ -946,9 +946,12 @@ impl AppState {
         }
         // Read now, while the client waits for the answer: at the grant the pid may be another process's.
         req.pid_start = req.win_pid.and_then(|p| self.proc_ctl.start_of(p));
+        // Read from the disk before the lock is taken.
+        let new = !self.lock().projects.knows(&req.cwd);
+        let found = new.then(|| crate::projects::find(&req.cwd)).flatten();
         self.with_admit(|c, now| {
-            if !c.projects.knows(&req.cwd) {
-                Arc::make_mut(&mut c.projects).see(&req.cwd);
+            if let Some(found) = found {
+                Arc::make_mut(&mut c.projects).store(&req.cwd, found);
             }
             c.prepare(&mut req);
             let gate_first = c.config.gate_first;

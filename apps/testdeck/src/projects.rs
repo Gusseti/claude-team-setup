@@ -3,7 +3,7 @@
 use crate::lanes::{setup_value, windows_path};
 use crate::state::AppState;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 /// A project's own settings, below its main checkout.
@@ -47,6 +47,16 @@ pub struct Projects {
     found: BTreeMap<String, Project>,
     /// The key of the project of every job folder that lies in one.
     of_cwd: HashMap<String, String>,
+    /// The key of the temp folder: a checkout in there is a throwaway, not a project of its own.
+    temp: Option<String>,
+}
+
+/// The checkout a job folder lies in, as read from the disk. Read it outside the app's lock: a drive that does not
+/// answer must not hold the queue.
+pub struct Found {
+    root: PathBuf,
+    /// The text of its settings file, when it has one.
+    settings: Option<String>,
 }
 
 /// One folder, however it is written: `/d/a`, `D:\a\` and `d:/a` are the same.
@@ -75,12 +85,41 @@ fn main_checkout(from: &Path) -> Option<PathBuf> {
     // "gitdir: <main>/.git/worktrees/<name>"
     let text = std::fs::read_to_string(&dot).ok()?;
     let git = folder(text.trim().strip_prefix("gitdir:")?.trim());
-    let git = below.join(git);
+    let git = plain(&below.join(git));
     let common = git.parent()?.parent()?;
     if common.file_name()? != ".git" {
         return None;
     }
     common.parent().map(Path::to_path_buf)
+}
+
+/// `path` without its `..` and `.`: a submodule and a relative worktree name their git folder with them.
+fn plain(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            _ => out.push(part),
+        }
+    }
+    out
+}
+
+/// The checkout `cwd` lies in, if any.
+pub fn find(cwd: &str) -> Option<Found> {
+    let from = folder(cwd);
+    if !from.is_absolute() {
+        return None;
+    }
+    let root = main_checkout(&from)?;
+    let file = root.join(FILE);
+    let settings = file
+        .is_file()
+        .then(|| std::fs::read_to_string(file).unwrap_or_default());
+    Some(Found { root, settings })
 }
 
 impl Projects {
@@ -96,8 +135,23 @@ impl Projects {
         let github = setup_value(&own, "TEAM_GH_REPO")
             .or_else(|| setup_value(text, "TEAM_GH_REPO"))
             .unwrap_or_default();
-        self.found
-            .insert(key(&root), Project::new(root, github, true));
+        let k = key(&root);
+        // Another checkout of its repository that was seen before is this project.
+        if !github.is_empty() {
+            self.found
+                .retain(|_, p| !p.github.eq_ignore_ascii_case(&github));
+        }
+        self.found.insert(k, Project::new(root, github, true));
+        self.of_cwd.retain(|_, k| self.found.contains_key(k));
+    }
+
+    /// Where throwaway checkouts are made.
+    pub fn ignore(&mut self, temp: &Path) {
+        // Its long name, as the jobs' folders are written.
+        let long = std::fs::canonicalize(temp).unwrap_or_else(|_| temp.to_path_buf());
+        let long = long.to_string_lossy();
+        let long = long.strip_prefix(r"\\?\").unwrap_or(&long);
+        self.temp = Some(key(Path::new(long)));
     }
 
     /// Whether `see` has nothing to learn from this folder.
@@ -110,25 +164,42 @@ impl Projects {
         if self.knows(cwd) {
             return;
         }
-        let from = folder(cwd);
-        if !from.is_absolute() {
-            return;
+        if let Some(found) = find(cwd) {
+            self.store(cwd, found);
         }
-        let Some(root) = main_checkout(&from) else {
-            return;
-        };
-        let k = key(&root);
+    }
+
+    /// What `find` read for `cwd`.
+    pub fn store(&mut self, cwd: &str, found: Found) {
+        let Found { root, settings } = found;
+        let mut k = key(&root);
         if !self.found.contains_key(&k) {
-            let file = root.join(FILE);
-            if !file.is_file() {
+            let Some(text) = settings else {
                 return;
-            }
-            let text = std::fs::read_to_string(file).unwrap_or_default();
+            };
             let github = setup_value(&text, "TEAM_GH_REPO").unwrap_or_default();
-            self.found
-                .insert(k.clone(), Project::new(root, github, false));
+            // A second checkout of a known repository is that project.
+            if let Some(known) = self.by_github(&github) {
+                k = key(&known.root);
+            } else if self.temporary(&k) {
+                return;
+            } else {
+                self.found
+                    .insert(k.clone(), Project::new(root, github, false));
+            }
         }
         self.of_cwd.insert(cwd.to_string(), k);
+    }
+
+    fn temporary(&self, key: &str) -> bool {
+        let below = |t: &String| key.strip_prefix(t.as_str());
+        let below = self.temp.as_ref().and_then(below);
+        below.is_some_and(|rest| rest.starts_with('\\'))
+    }
+
+    /// Whether finished worktrees of the project at `main` go by themselves when that is on: the machine's only.
+    pub fn by_itself(&self, main: &Path) -> bool {
+        self.at(main).is_none_or(|p| p.machine)
     }
 
     /// The machine's first, then the others by their path.
@@ -207,6 +278,46 @@ mod tests {
 
     fn text(p: &Path) -> String {
         p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_throwaway_checkout_is_no_project_of_its_own() {
+        let (dir, _scratch) = scratch("projects-clones");
+        let repo = Some("TEAM_GH_REPO=o/one\n");
+        let (one, _) = checkout(&dir.join("z"), repo);
+        let (clone, _) = checkout(&dir.join("a"), repo);
+        let (temp, _) = checkout(&dir.join("temp/t"), Some("TEAM_GH_REPO=o/other\n"));
+        let mut p = Projects::default();
+        p.ignore(&dir.join("temp"));
+        // Seen before the machine's settings were read: it is taken back.
+        p.see(&text(&clone));
+        p.machine(&format!(
+            "TEAM_REPO=\"{}\"\n",
+            text(&one).replace('\\', "/")
+        ));
+        assert!(!p.several());
+        p.see(&text(&clone));
+        p.see(&text(&temp));
+        assert!(!p.several(), "one project, as before");
+        assert_eq!(
+            p.of(&text(&clone)).map(|p| p.root.clone()),
+            Some(one.clone())
+        );
+        assert_eq!(p.by_github("o/one").map(|p| p.root.clone()), Some(one));
+        assert!(p.of(&text(&temp)).is_none());
+    }
+
+    #[test]
+    fn a_relative_gitdir_names_the_same_checkout() {
+        let (dir, _scratch) = scratch("projects-relative");
+        let (main, _) = checkout(&dir, Some(""));
+        let sub = main.join("vendor/sub");
+        file(&sub.join(".git"), "gitdir: ../../.git/modules/sub\n");
+        let of = |p: &Path| find(&text(p)).map(|f| key(&f.root));
+        assert_eq!(of(&sub), Some(key(&main)), "its superproject's");
+        let tree = main.join(".claude/worktrees/w2");
+        file(&tree.join(".git"), "gitdir: ../../../.git/worktrees/w2\n");
+        assert_eq!(of(&tree), Some(key(&main)));
     }
 
     #[test]

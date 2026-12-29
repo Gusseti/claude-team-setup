@@ -418,7 +418,7 @@ pub async fn post(State(s): State<Shared>, Json(b): Json<Body>) -> Json<Value> {
     let mut c = s.lock();
     let was = c.landings.list().into_iter().find(|l| l.is(b.pr, &b.repo));
     if let (Said::Done, Some(l)) = (b.step, was) {
-        c.changes.landed(&l.folder, now_unix);
+        c.changes.landed(&l.folder, &l.repo, now_unix);
     }
     c.landings
         .report(b, now, &|p| ctl.start_of(p), &|p| ctl.is_alive(p));

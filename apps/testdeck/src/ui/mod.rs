@@ -262,9 +262,10 @@ fn name_projects(
     }
     for change in changes {
         let seen = change.project.as_deref();
-        let project = projects
-            .by_github(&change.repo)
-            .or_else(|| projects.at(seen?));
+        // Its worktree says it best.
+        let project = seen
+            .and_then(|root| projects.at(root))
+            .or_else(|| projects.by_github(&change.repo));
         let named = projects.named(project, &change.team);
         name(&mut change.team, named);
         // As its jobs are labelled, so that its check finds them.

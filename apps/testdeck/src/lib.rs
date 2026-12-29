@@ -164,6 +164,7 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     let shared = AppState::new(config, Some(path), deps);
     // The projects: the machine's own, and where jobs ran lately.
     let mut projects = (*projects::current(&shared)).clone();
+    projects.ignore(&std::env::temp_dir());
     for cwd in history.cwds_since(shared.to_unix(0.0) - projects::REMEMBERED_SECS) {
         projects.see(&cwd);
     }

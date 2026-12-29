@@ -38,12 +38,14 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
     if due && st.ask.is_none() {
         clean::start(shared, |_| None);
     }
-    let (rows, error, busy, scanned, note, stopped, projects) = {
+    let (rows, error, busy, scanned, note, unlisted, stopped, projects) = {
         let c = shared.lock();
         let l = &c.look;
         let (rows, error, note) = (l.trees.clone(), l.error.clone(), l.note.clone());
         let stopped = c.removals.stopped.clone();
-        (rows, error, l.busy, l.at, note, stopped, c.projects.clone())
+        let unlisted = l.unlisted.clone();
+        let projects = c.projects.clone();
+        (rows, error, l.busy, l.at, note, unlisted, stopped, projects)
     };
     super::wake_for_scan(ui, busy, scanned, FRESH);
     let mut yes = false;
@@ -55,7 +57,7 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
         }
         for t in rows.iter() {
             // The automatic removal takes the machine's project only.
-            let auto = auto && projects.at(&t.main).is_none_or(|p| p.machine);
+            let auto = auto && projects.by_itself(&t.main);
             row(ui, t, busy, auto, &mut st.ask, &mut yes);
         }
         let total: u64 = rows.iter().map(|t| t.size).sum();
@@ -69,7 +71,8 @@ pub(crate) fn show(ui: &mut egui::Ui, st: &mut State, shared: &Shared, auto: boo
             ),
         };
         let looking = if busy { "Looking now." } else { "" };
-        let help = [&note, error.as_deref().unwrap_or_default(), looking].join(" ");
+        let error = error.as_deref().unwrap_or_default();
+        let help = [&note, error, &unlisted, looking].join(" ");
         theme::row(ui, &found, help.trim(), 112.0, |ui, _| {
             let again = Button::new("Look again").enabled(!busy);
             if again.clicked(ui, "worktree-scan") {
