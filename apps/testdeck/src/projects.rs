@@ -186,7 +186,8 @@ impl Projects {
         found.gone = self
             .by_github(&github)
             .filter(|p| !p.machine && key(&p.root) != key(&found.root))
-            .filter(|p| !p.root.join(FILE).is_file())
+            // Not the settings file: a branch without it is still checked out there.
+            .filter(|p| !p.root.join(".git").exists())
             .map(|p| key(&p.root));
         Some(found)
     }
@@ -203,8 +204,10 @@ impl Projects {
         if let Some(old) = gone.filter(|_| !self.temporary(&k)) {
             // The insert below adds the new one, as `by_github` does not find the old one any more.
             if self.found.remove(&old).is_some() {
-                for of in self.of_cwd.values_mut().filter(|of| **of == old) {
+                for (at, of) in self.of_cwd.iter_mut().filter(|(_, of)| **of == old) {
                     of.clone_from(&k);
+                    // Read again from now on: the checkout may be moved back.
+                    self.second.insert(at.clone());
                 }
             }
         }
@@ -384,8 +387,10 @@ mod tests {
             text(&one).replace('\\', "/")
         ));
         p.see(&text(&old));
-        // Cloned anew while the old one still stands: the one seen first stays the project.
+        // Cloned anew while the old one still stands: the one seen first stays the project, also on a branch without
+        // its settings file.
         let (new, _) = checkout(&dir.join("new"), repo);
+        std::fs::remove_file(old.join(FILE)).unwrap();
         p.see(&text(&new));
         assert_eq!(
             p.by_github("o/two").map(|p| p.root.clone()),
@@ -406,6 +411,11 @@ mod tests {
         let moved = dir.join("moved/main");
         p.see(&text(&moved));
         assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(moved));
+        assert_eq!(p.list().len(), 2);
+        // And back to where a job ran before.
+        std::fs::rename(dir.join("moved"), dir.join("new")).unwrap();
+        p.see(&text(&new));
+        assert_eq!(p.by_github("o/two").map(|p| p.root.clone()), Some(new));
         assert_eq!(p.list().len(), 2);
     }
 
