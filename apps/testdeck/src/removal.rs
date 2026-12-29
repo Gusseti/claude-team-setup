@@ -263,6 +263,13 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
         return unlink(path);
     }
     if !md.is_dir() {
+        // Refused while somebody has the file open: what a program writes after the delete would be lost.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut alone = std::fs::OpenOptions::new();
+            alone.read(true).share_mode(0).open(path)?;
+        }
         return std::fs::remove_file(path);
     }
     if path.to_string_lossy().ends_with(REMOVED) {
@@ -421,6 +428,16 @@ pub(crate) mod tests {
         }
         remove(&dir).unwrap();
         assert!(!dir.exists() && !removed_name(&dir).exists());
+
+        let single = t.join("task.output");
+        file(&single, "x");
+        {
+            let _open = std::fs::File::open(&single).unwrap();
+            assert!(remove(&single).is_err(), "somebody has it open");
+            assert!(single.exists());
+        }
+        remove(&single).unwrap();
+        assert!(!single.exists());
     }
 
     #[test]

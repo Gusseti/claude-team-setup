@@ -339,6 +339,18 @@ mod tests {
         assert!(!finished.exists() && others.exists(), "as it said");
     }
 
+    #[tokio::test]
+    async fn a_temp_folder_nobody_named_is_said() {
+        let yard = Yard::new("clean-notemp");
+        let deps = Deps {
+            lanes: Arc::new(yard.pc()),
+            ..Deps::fake()
+        };
+        let s = state(deps, Path::new(""));
+        let (_, said) = answer(s, Duration::from_secs(60)).await;
+        assert!(said.contains(crate::removal::NO_TEMP), "{said}");
+    }
+
     #[test]
     fn a_project_that_cannot_be_listed_says_why() {
         let (mine, other) = (Yard::new("clean-why"), Yard::new("clean-why-other"));
