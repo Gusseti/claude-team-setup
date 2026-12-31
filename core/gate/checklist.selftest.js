@@ -49,7 +49,7 @@ try {
     ['web types', true, 'cd web && npx --no-install tsc --noEmit', ['^web/']],
   ]);
   assert.match(made.out, /wrote \.claude\/team\/checks\.json/);
-  assert.match(made.out, /left out: web lint rewrites files/);
+  assert.match(made.out, /left out: web lint: rewrites files/);
   assert.match(made.out, /PR body: Checks: new \.claude\/team\/checks\.json \(lint, types, tests, build, web types\)/);
   assert.doesNotMatch(made.out, /git add -f/);
 
@@ -107,8 +107,9 @@ try {
     ['lint', true, 'pnpm run lint'],
     ['pk/one build', false, 'cd pk/one && pnpm run build'],
   ]);
-  assert.match(spaces.out, /left out: pk\/one tests watch for changes and never end/);
+  assert.match(spaces.out, /left out: pk\/one tests: watches for changes and never ends/);
   assert.match(spaces.out, /left out: pk\/two types/);
+  assert.deepStrictEqual(shape('spaces').map((c) => c[3]), [undefined, undefined]);
 
   repo('own', {
     'package.json': { scripts: { test: 'x' } },
@@ -133,6 +134,127 @@ try {
   assert.match(broken.err, /package\.json/);
   assert.ok(!fs.existsSync(listFile('broken')));
   assert.strictEqual(run('bare', ['now']).rc, 2);
+
+  const planFor = (name, file, text) => {
+    write(`${name}/${file}`, text);
+    git(name, 'add', '-A'); git(name, 'commit', '-q', '-m', file);
+    write('typed', '');
+    return execFileSync('node', [path.join(__dirname, 'checks.mjs'), 'plan', 'HEAD~1', fwd('typed')], { cwd: fwd(name), encoding: 'utf8', env })
+      .split('\n').filter(Boolean).map((l) => l.split('\t')[2]).sort();
+  };
+
+  write('node/.claude/team/checks.json', JSON.stringify({ checks: [{ name: 'web', quick: true, when: ['^web/'], cmd: 'web-check' }] }));
+  git('node', 'add', '-A'); git('node', 'commit', '-q', '-m', 'one folder check');
+  assert.deepStrictEqual(planFor('node', 'web/bl\u00e5.ts', 'export const b = 2;\n'), ['web-check']);
+
+  repo('mono', {
+    'package.json': { workspaces: ['pk/*'] },
+    'package-lock.json': '{}\n',
+    'pk/lib/package.json': { scripts: { typecheck: 'tsc --noEmit' } },
+    'pk/web/package.json': { scripts: { typecheck: 'tsc --noEmit', test: 'vitest run' }, dependencies: { lib: '*' } },
+  });
+  assert.strictEqual(run('mono').rc, 0);
+  git('mono', 'add', '-A'); git('mono', 'commit', '-q', '-m', 'the list');
+  const all = ['cd pk/lib && npm run typecheck', 'cd pk/web && npm run test', 'cd pk/web && npm run typecheck'];
+  assert.deepStrictEqual(planFor('mono', 'pk/lib/index.ts', 'export const a = 1;\n'), all);
+  assert.deepStrictEqual(planFor('mono', 'package-lock.json', '{"a":1}\n'), all);
+
+  repo('linked', {
+    'lib/package.json': { scripts: { lint: 'eslint .' } },
+    'web/package.json': { scripts: { lint: 'eslint .' }, dependencies: { lib: 'file:../lib' } },
+  });
+  assert.strictEqual(run('linked').rc, 0);
+  assert.deepStrictEqual(shape('linked').map((c) => [c[0], c[3]]), [['lib lint', ['^lib/']], ['web lint', undefined]]);
+
+  repo('mixed', {
+    'package.json': { workspaces: ['web'] },
+    'Cargo.toml': '[package]\nname = "a"\n',
+    'web/package.json': { scripts: { lint: 'eslint .', typecheck: 'tsc --noEmit', test: 'vitest run' } },
+  });
+  assert.strictEqual(run('mixed').rc, 0);
+  assert.deepStrictEqual(shape('mixed').map((c) => c[0]), ['types', 'tests', 'web lint', 'web types', 'web tests']);
+
+  for (const [name, lock, command] of [['pnpm', 'pnpm-lock.yaml', 'pnpm exec tsc --noEmit'], ['yarn', 'yarn.lock', 'yarn run tsc --noEmit']]) {
+    repo(name, { 'package.json': { devDependencies: { typescript: '1' } }, 'tsconfig.json': '{}\n', [lock]: '' });
+    assert.strictEqual(run(name).rc, 0);
+    assert.deepStrictEqual(shape(name).map((c) => c[2]), [command]);
+  }
+
+  const DB = 'migrates, resets, seeds, pushes, deploys or publishes';
+  const REWRITES = 'rewrites files';
+  const ENDLESS = 'watches for changes and never ends';
+  const said = [
+    [DB, { build: 'prisma migrate deploy && next build' }],
+    [DB, { test: 'prisma migrate reset --force && vitest run' }],
+    [DB, { test: 'vitest run', pretest: 'node scripts/seed.js' }],
+    [DB, { build: 'next build', postbuild: 'npm publish' }],
+    [DB, { typecheck: 'npm run gen && tsc --noEmit', gen: 'drizzle-kit push' }],
+    [DB, { test: 'run-s db:* unit', 'db:up': 'knex migrate:latest', unit: 'vitest run' }],
+    [DB, { test: 'yarn prepare-db && jest', 'prepare-db': 'node scripts/db-reset.js' }],
+    [DB, { test: 'typeorm migration:run && jest' }],
+    [DB, { build: 'node build.js --deploy' }],
+    [REWRITES, { lint: 'npm run lint:fix', 'lint:fix': 'eslint . --fix' }],
+    [REWRITES, { lint: 'prettier -w .' }],
+    [REWRITES, { lint: 'biome check --apply .' }],
+    [REWRITES, { lint: 'ruff format .' }],
+    [REWRITES, { test: 'jest -u' }],
+    [ENDLESS, { typecheck: 'tsc -w --noEmit' }],
+    [ENDLESS, { build: 'tsc -b -w' }],
+    [ENDLESS, { test: 'vitest watch' }],
+    [ENDLESS, { test: 'ng test' }],
+    [ENDLESS, { build: 'vite' }],
+    [ENDLESS, { test: 'react-scripts test' }],
+    [ENDLESS, { test: 'pnpm unit', unit: 'jest --watchAll' }],
+    ['', { lint: 'prettier --check . && eslint . --max-warnings 0' }],
+    ['', { lint: 'ruff format --check . && cargo fmt --check' }],
+    ['', { test: 'jest -w 2 --resetMocks --seed=1' }],
+    ['', { test: 'ng test --watch=false' }],
+    ['', { test: 'react-scripts test --watchAll=false' }],
+    ['', { test: 'vitest run', unit: 'vitest watch' }],
+    ['', { build: 'vite build && tsc -p tsconfig.build.json' }],
+    ['', { test: 'npm run only -w pk', only: 'vitest run' }],
+  ];
+  const folder = (i) => `s${String(i).padStart(2, '0')}`;
+  repo('says', Object.fromEntries(said.map(([, scripts], i) => [`${folder(i)}/package.json`, { scripts }])));
+  const says = run('says');
+  assert.strictEqual(says.rc, 0, says.err);
+  const listed = new Set(shape('says').map((c) => c[0].split(' ')[0]));
+  said.forEach(([why, scripts], i) => {
+    const line = says.out.split('\n').find((l) => l.startsWith(`slipway checklist: left out: ${folder(i)} `)) ?? '';
+    assert.strictEqual(listed.has(folder(i)), !why, `${JSON.stringify(scripts)}: ${line}`);
+    assert.ok(why ? line.includes(`: ${why} (script "`) : !line, `${JSON.stringify(scripts)}: ${line}`);
+  });
+
+  repo('fanned', {
+    'package.json': { workspaces: ['pk/*'], scripts: { test: 'npm test --workspaces', lint: 'cd pk/a && npm run check', build: 'turbo run compile' } },
+    'pk/a/package.json': { scripts: { test: 'vitest run', check: 'eslint . --fix', compile: 'tsc' } },
+    'pk/b/package.json': { scripts: { test: 'prisma db push && vitest run', compile: 'tsc -w' } },
+  });
+  const fanned = run('fanned');
+  assert.match(fanned.out, /left out: tests: migrates/);
+  assert.match(fanned.out, /left out: lint: rewrites files/);
+  assert.match(fanned.out, /left out: build: watches/);
+  assert.match(fanned.out, /left out: pk\/b tests: migrates/);
+  assert.deepStrictEqual(shape('fanned').map((c) => c[0]), ['pk/a tests']);
+
+  repo('template', {
+    'package.json': { scripts: { lint: 'eslint .', test: 'vitest run' } },
+    'templates/app/package.json': '{ "name": {{name}} }',
+  });
+  const template = run('template');
+  assert.strictEqual(template.rc, 0, template.err);
+  assert.match(template.out, /left out: templates\/app: package\.json is not JSON/);
+  assert.deepStrictEqual(shape('template').map((c) => c[0]), ['lint', 'tests']);
+
+  const settingsRepo = (name, line) => {
+    repo(name, { 'package.json': { scripts: { lint: 'eslint .' } }, '.claude/team-setup.env': `${line}\n` });
+    return run(name);
+  };
+  assert.strictEqual(settingsRepo('raw', 'TEAM_TEST_CMD="bash $HOME/tools/t.sh ${USERPROFILE}/a $TEAM_REPO"').rc, 0);
+  assert.strictEqual(shape('raw')[1][2], 'bash $HOME/tools/t.sh ${USERPROFILE}/a $TEAM_REPO');
+  const spelled = settingsRepo('spelled', `TEAM_TEST_CMD="bash ${os.homedir().replace(/\\/g, '/')}/t.sh"`);
+  assert.match(spelled.out, /left out: tests: TEAM_TEST_CMD names a folder of this computer/);
+  assert.deepStrictEqual(shape('spelled').map((c) => c[0]), ['lint']);
 
   const help = spawnSync('bash', [path.join(__dirname, 'slipway.sh').replace(/\\/g, '/'), 'help'], { encoding: 'utf8', env }).stdout;
   assert.match(help, /slipway checklist +writes \.claude\/team\/checks\.json/);

@@ -119,6 +119,7 @@ export function teamConfig(cwd = process.cwd()) {
   team.other = other;
   // The machine file's own value, also where it does not apply (worktree-guard.js protects the machine's folders everywhere).
   team.own = own;
+  team.raw = k => raw(k) ?? '';
   team.layers = key => ({ project: project[key] ?? '', machine: machine[key] ?? '', env: process.env[key] ?? '' });
   return team;
 }

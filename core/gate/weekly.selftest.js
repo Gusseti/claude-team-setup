@@ -23,7 +23,9 @@ write('shim.js', `const cp = require('child_process'), fs = require('fs'); const
 cp.execFileSync = (file, args, o) => {
   if (file !== 'gh') return real(file, args, o);
   fs.appendFileSync(process.env.T + 'gh.log', JSON.stringify(args) + '\\n');
-  return fs.readFileSync(process.env.T + 'gh.json', 'utf8');
+  const [from, to] = args[args.indexOf('--search') + 1].replace('merged:', '').split('..');
+  const all = JSON.parse(fs.readFileSync(process.env.T + 'gh.json', 'utf8'));
+  return JSON.stringify(all.filter((p) => p.mergedAt.slice(0, 10) >= from && (!to || p.mergedAt.slice(0, 10) <= to)).slice(0, Number(args[args.indexOf('--limit') + 1])));
 };
 require('module').syncBuiltinESMExports();
 const Real = Date, at = Real.parse(process.env.NOW);
@@ -48,18 +50,32 @@ try {
     ['2026-W53', '2026-12-28', '2', '0', '0.00', '0'],
     ['2027-W01', '2027-01-04', '3', '3', '1.00', '2'],
   ]);
-  const asked = JSON.parse(fs.readFileSync(fwd('gh.log'), 'utf8').trim());
-  assert.deepStrictEqual(asked, ['pr', 'list', '-R', 'o/r', '--state', 'merged', '--base', 'dev', '--search', 'merged:>=2026-12-21', '--limit', '1000', '--json', 'mergedAt,body']);
+  const asked = fs.readFileSync(fwd('gh.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(asked, ['2026-12-21..2026-12-27', '2026-12-28..2027-01-03', '2027-01-04..2027-01-10']
+    .map((range) => ['pr', 'list', '-R', 'o/r', '--state', 'merged', '--base', 'dev', '--search', `merged:${range}`, '--limit', '1000', '--json', 'body']));
 
   const eight = rows(run().out);
   assert.strictEqual(eight.length, 8);
   assert.deepStrictEqual(eight[0], ['2026-W47', '2026-11-16', '0', '0', '-', '0']);
 
-  write('gh.json', JSON.stringify(Array.from({ length: 1000 }, () => pr('2027-01-05T00:00:00Z', ''))));
+  const many = (count, mergedAt) => Array.from({ length: count }, () => pr(mergedAt, ''));
+  write('gh.json', JSON.stringify([...many(600, '2026-12-29T00:00:00Z'), ...many(551, '2027-01-05T00:00:00Z')]));
+  const large = run('2');
+  assert.strictEqual(large.rc, 0, large.err);
+  assert.deepStrictEqual(rows(large.out).map((r) => r[2]), ['600', '551']);
+
+  write('gh.json', JSON.stringify(many(1000, '2027-01-05T00:00:00Z')));
   const full = run('2');
   assert.strictEqual(full.rc, 1);
   assert.strictEqual(full.out, '');
-  assert.match(full.err, /1000 .*ask for fewer weeks/);
+  assert.match(full.err, /1000 PRs for the week 2027-W01/);
+
+  write('gh.json', JSON.stringify([
+    pr('2027-01-05T00:00:00Z', '## Findings\n### Round 2\n- a -> check: tests/a.test.js\n#### more\n- b → one-off: no check sees it\n## Limits\n- c -> check: x\n'),
+    pr('2027-01-05T00:00:00Z', 'The guard skips `<!--` blocks.\n\n## Findings\n- an open `<!--` eats the rest -> check: tests/b.test.js\n<!--\n## Findings\n- d -> check: x\n-->\n'),
+    pr('2027-01-05T00:00:00Z', '### Findings\n- e -> one-off: a matter of taste\n### Next\n- f -> check: x\nFindings:\n## Other\n- g -> check: x\n'),
+  ]));
+  assert.deepStrictEqual(rows(run('1').out)[0].slice(2), ['3', '4', '1.33', '2']);
 
   fs.rmSync(fwd('gh.json'));
   const silent = run();

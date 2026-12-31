@@ -3,10 +3,14 @@
 //
 // /orchestrate runs it before the first change. A list that is already there stays as it is. It reads the package.json,
 // Cargo.toml and Python settings files up to two folders deep and runs none of what it finds. TEAM_TEST_CMD, where the
-// project names one, is the test check; where the check runs the related tests by itself (TEAM_RELATED_TESTS_CMD), the list
-// gets no test check. A command that rewrites files or never ends is left out and named.
+// project names one, is the test check, written as the settings say it; where the check runs the related tests by itself
+// (TEAM_RELATED_TESTS_CMD), the list gets no test check. A package.json script is left out and named when it, its pre or
+// post script or a script it calls changes a database or publishes (migrate, reset, seed, push, deploy, publish), rewrites
+// files or never ends. Only the script text is read, not what a file it starts does. In a workspace, and for a package with
+// a file: or link: dependency, the checks of a package run on every change.
 // Exit: 0 written, already there or nothing to run; 1 a file it has to read is broken, nothing written; 2 wrong use.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +21,32 @@ const KINDS = ['lint', 'types', 'tests', 'build'];
 const SKIPPED = /(^|\/)(vendor|third_party|node_modules|dist|build|generated|fixtures|__fixtures__|examples?|testdata)(\/|$)/;
 const MARKS = /^(package\.json|Cargo\.toml|pyproject\.toml|pytest\.ini|ruff\.toml|\.ruff\.toml|mypy\.ini)$/;
 const SCRIPTS = { lint: ['lint:check', 'lint:ci', 'lint'], types: ['typecheck', 'type-check', 'check-types', 'check:types', 'types:check', 'tsc'], tests: ['test:ci', 'test'], build: ['build'] };
+
+const DB = /(?<![a-zA-Z])(migrate|seeds?|reset|push|deploy|publish)(?![a-z])|migration:(run|revert|up|down)|migrations (apply|run|up)|(db|schema):(drop|sync)|(?<![\w-])dropdb(?![\w-])/;
+const OTHER_OPTION = /(?<=^|\s)--?(?!-|(?:migrate|reset|force-reset|push|deploy|publish)(?![\w-]))[\w.-]+(=\S*)?/g;
+const REWRITES = [
+  /(?<![\w-])--(fix|write|apply|apply-unsafe|updateSnapshot|update-snapshots)(?![\w-])/,
+  /(?<![\w-])(prettier|gofmt)(?![\w-]).*\s-w(\s|$)/,
+  /(?<![\w-])(jest|vitest|playwright)(?![\w-]).*\s(-u|--update)(?![\w-])/,
+  /(?<![\w-])(ruff format|cargo fmt|dprint fmt|go fmt|black)(?![\w-])(?!.*\s--(check|diff))/,
+];
+const NEVER_ENDS = [
+  /(?<![\w-])--watch(All)?(?![\w-])(?!(=|\s+)false)/,
+  /(?<![\w-])(tsc|vue-tsc|rollup|webpack|vite|mocha|sass|swc|babel|tailwindcss)(?![\w-]).*\s-w(\s|=|$)/,
+  /(?<![\w-])(vitest (watch|dev)|(next|nuxt|astro|vite|storybook|ng|webpack) (dev|start|serve|preview)|nodemon|tsc-watch|chokidar|http-server)(?![\w-])/,
+  /(?<![\w-])(vitest|playwright)(?![\w-]).*\s--ui(?![\w-])/,
+  /(?<![\w-])vite(\s+--?(?!version)[\w-]+(=\S+)?)*\s*$/,
+  /(?<![\w-])ng test(?![\w-])(?!.*(--watch(=|\s+)false|--no-watch))/,
+  /(?<![\w-])react-scripts (test|start)(?![\w-])(?!.*--watchAll(=|\s+)false)/,
+  /(?<![\w-])karma start(?!.*--single-run)/,
+];
+const FAULTS = [
+  ['migrates, resets, seeds, pushes, deploys or publishes', (part) => DB.test(part.replace(OTHER_OPTION, ' '))],
+  ['rewrites files', (part) => REWRITES.some((r) => r.test(part))],
+  ['watches for changes and never ends', (part) => NEVER_ENDS.some((r) => r.test(part))],
+];
+const RUNNER = /(?<![\w.-])(npm|pnpm|yarn|bun|run-s|run-p|npm-run-all2?|concurrently|turbo|nx|lerna)(?![\w.-])/;
+const ELSEWHERE = /(?<![\w-])(--workspaces?|-ws|--ws|-r|--recursive|--filter|-F|-w|--prefix|-C|--cwd|--dir|turbo|nx|lerna|workspaces?)(?![\w-])/;
 
 const stop = (code, message) => { console.error(`slipway checklist: ${message}`); process.exit(code); };
 const args = process.argv.slice(2);
@@ -39,27 +69,56 @@ const has = (dir, name) => files.has(at(dir, name));
 const read = (dir, name) => (has(dir, name) ? fs.readFileSync(path.join(top, dir, name), 'utf8') : '');
 const up = (dir) => { const all = []; while (dir) { dir = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : ''; all.push(dir); } return all; };
 const manifest = (dir) => {
-  try { return JSON.parse(read(dir, 'package.json').replace(/^\uFEFF/, '')); } catch (e) { return stop(1, `${at(dir, 'package.json')} is not JSON (${e.message}); nothing written`); }
+  try { return JSON.parse(read(dir, 'package.json').replace(/^\uFEFF/, '')) ?? {}; } catch (e) {
+    return dir ? null : stop(1, `package.json is not JSON (${e.message}); nothing written`);
+  }
 };
+const folderOf = (f) => f.slice(0, Math.max(f.lastIndexOf('/'), 0));
+const packages = new Map([...files].filter((f) => f.split('/').pop() === 'package.json' && !SKIPPED.test(folderOf(f)))
+  .map((f) => [folderOf(f), manifest(folderOf(f))]));
+
+function runs(dir, name, seen = new Set()) {
+  const out = [];
+  for (const own of [`pre${name}`, name, `post${name}`]) {
+    const script = packages.get(dir)?.scripts?.[own];
+    if (typeof script !== 'string' || seen.has(`${dir}:${own}`)) continue;
+    seen.add(`${dir}:${own}`);
+    const moved = /(^|[\s;&|(])cd\s/.test(script);
+    for (const part of script.split(/&&|\|\||[;|&\n]/)) {
+      out.push(part);
+      if (!RUNNER.test(part)) continue;
+      const where = moved || ELSEWHERE.test(part) ? [...packages.keys()] : [dir];
+      for (const word of part.split(/\s+/).map((w) => w.replace(/^["']|["']$/g, '').replace(/^npm:/, ''))) {
+        const like = new RegExp(`^${(word === 't' ? 'test' : word).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+        for (const d of where) for (const called of Object.keys(packages.get(d)?.scripts ?? {})) if (like.test(called)) out.push(...runs(d, called, seen));
+      }
+    }
+  }
+  return out;
+}
 
 const found = [], left = [];
-const add = (dir, kind, command) => found.push({ dir, kind, command });
+const add = (dir, kind, command, always = false) => found.push({ dir, kind, command, always });
 const label = (dir, kind) => (dir ? `${dir} ${kind}` : kind);
 
-function node(dir, rootHas) {
-  const pkg = manifest(dir);
+function node(dir, rootHas, workspaces) {
+  const pkg = packages.get(dir);
+  if (!pkg) return left.push(`${dir}: package.json is not JSON, so nothing of it is listed`);
   const scripts = pkg.scripts ?? {};
+  const always = workspaces || Object.values({ ...pkg.dependencies, ...pkg.devDependencies }).some((v) => /^(file|link|portal):/.test(v));
   const locked = (name) => [dir, ...up(dir)].some((d) => has(d, name));
   const pm = locked('pnpm-lock.yaml') ? 'pnpm' : locked('yarn.lock') ? 'yarn' : locked('bun.lock') || locked('bun.lockb') ? 'bun' : 'npm';
   for (const kind of KINDS) {
     if (dir && rootHas.has(kind)) continue;
     const name = SCRIPTS[kind].find((n) => typeof scripts[n] === 'string' && !/no test specified/.test(scripts[n]));
-    if (name && /(^|\s)--(fix|write)(\s|=|$)/.test(scripts[name])) left.push(`${label(dir, kind)} rewrites files (script "${name}")`);
-    else if (name && /(^|\s)--watch(All)?(=true)?(\s|$)/.test(scripts[name])) left.push(`${label(dir, kind)} watch for changes and never end (script "${name}")`);
-    else if (name) add(dir, kind, `${pm} run ${name}`);
-    else if (kind === 'types' && has(dir, 'tsconfig.json') && (pkg.dependencies?.typescript || pkg.devDependencies?.typescript)) {
+    if (name) {
+      const parts = runs(dir, name);
+      const fault = FAULTS.find(([, is]) => parts.some(is));
+      if (fault) left.push(`${label(dir, kind)}: ${fault[0]} (script "${name}")`);
+      else add(dir, kind, `${pm} run ${name}`, always);
+    } else if (kind === 'types' && has(dir, 'tsconfig.json') && (pkg.dependencies?.typescript || pkg.devDependencies?.typescript)) {
       if (/"references"\s*:/.test(read(dir, 'tsconfig.json'))) left.push(`${label(dir, kind)}: tsconfig.json only points at others, so no command is sure to check them`);
-      else add(dir, kind, pm === 'npm' ? 'npx --no-install tsc --noEmit' : `${pm} run tsc --noEmit`);
+      else add(dir, kind, { npm: 'npx --no-install tsc --noEmit', pnpm: 'pnpm exec tsc --noEmit' }[pm] ?? `${pm} run tsc --noEmit`, always);
     }
   }
 }
@@ -79,22 +138,25 @@ function python(dir) {
   if (has(dir, 'pytest.ini') || /^\s*\[tool\.pytest[\].]/m.test(project) || (project && below('conftest.py'))) add(dir, 'tests', 'python -m pytest');
 }
 
-const folders = [...new Set([...files].filter((f) => MARKS.test(f.split('/').pop())).map((f) => f.slice(0, Math.max(f.lastIndexOf('/'), 0))))]
+const folders = [...new Set([...files].filter((f) => MARKS.test(f.split('/').pop())).map(folderOf))]
   .filter((d) => !SKIPPED.test(d) && d.split('/').length <= 2).sort();
-const workspaces = has('', 'pnpm-workspace.yaml') || (has('', 'package.json') && !!manifest('').workspaces);
+const workspaces = has('', 'pnpm-workspace.yaml') || !!packages.get('')?.workspaces;
 let rootHas = new Set();
 for (const dir of folders) {
-  if (has(dir, 'package.json')) node(dir, rootHas);
+  if (has(dir, 'package.json')) node(dir, rootHas, workspaces);
+  if (!dir && workspaces) rootHas = new Set(found.map((c) => c.kind));
   if (has(dir, 'Cargo.toml')) cargo(dir);
   python(dir);
-  if (!dir && workspaces) rootHas = new Set(found.map((c) => c.kind));
 }
 
 const cfg = teamConfig(top);
-const own = cfg('TEAM_TEST_CMD');
+const own = cfg.raw('TEAM_TEST_CMD');
+const slashed = (s) => s.replace(/\\/g, '/').replace(/(?<![\w:.])\/([a-z])\//gi, '$1:/').toLowerCase();
+const home = [process.env.HOME, process.env.USERPROFILE, os.homedir()].filter((h) => h && h.length > 1).map(slashed);
 if (cfg('TEAM_RELATED_TESTS_CMD') || own) {
   for (let i = found.length - 1; i >= 0; i--) if (found[i].kind === 'tests') found.splice(i, 1);
   if (cfg('TEAM_RELATED_TESTS_CMD')) left.push('tests are not in the list: the check runs the related tests by itself');
+  else if (home.some((h) => slashed(own).includes(h))) left.push('tests: TEAM_TEST_CMD names a folder of this computer; write it with $HOME');
   else add('', 'tests', own);
 }
 found.sort((a, b) => (a.dir === b.dir ? KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) : a.dir < b.dir ? -1 : 1));
@@ -105,10 +167,10 @@ if (!found.length) {
   process.exit(0);
 }
 const quoted = (dir) => (/^[\w./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`);
-const checks = found.map(({ dir, kind, command }) => ({
+const checks = found.map(({ dir, kind, command, always }) => ({
   name: label(dir, kind),
   quick: kind === 'lint' || kind === 'types',
-  ...(dir && { when: [`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`] }),
+  ...(dir && !always && { when: [`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`] }),
   cmd: dir ? `cd ${quoted(dir)} && ${command}` : command,
 }));
 fs.mkdirSync(path.join(top, path.dirname(LIST)), { recursive: true });
