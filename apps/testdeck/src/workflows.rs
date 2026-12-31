@@ -1,4 +1,6 @@
 use crate::leftovers::claude_homes;
+use crate::state::ProcCtl;
+use crate::winproc::WinProc;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -43,8 +45,17 @@ struct Entry {
     kind: String,
     #[serde(rename = "agentId")]
     agent: Option<String>,
+    key: Option<String>,
     label: Option<String>,
     phase: Option<String>,
+}
+
+struct Started {
+    id: String,
+    key: Option<String>,
+    label: Option<String>,
+    phase: Option<String>,
+    at: usize,
 }
 
 #[derive(Default, Deserialize)]
@@ -83,6 +94,20 @@ struct Usage {
 struct Session {
     #[serde(rename = "sessionId")]
     id: String,
+    pid: Option<u32>,
+    #[serde(rename = "procStart")]
+    start: Option<String>,
+}
+
+impl Session {
+    fn lives(&self) -> bool {
+        let Some(pid) = self.pid else {
+            return true;
+        };
+        let born = self.start.as_deref().and_then(|s| s.parse::<u64>().ok());
+        let now = WinProc.start_of(pid);
+        WinProc.is_alive(pid) && born.zip(now).is_none_or(|(born, now)| born == now)
+    }
 }
 
 #[derive(Default)]
@@ -200,7 +225,10 @@ fn open_sessions(home: &Path) -> Option<HashSet<String>> {
     for file in files {
         let file = file?;
         if file.extension().is_some_and(|e| e == "json") {
-            open.insert(json::<Session>(&file)?.id);
+            let session = json::<Session>(&file)?;
+            if session.lives() {
+                open.insert(session.id);
+            }
         }
     }
     Some(open)
@@ -306,10 +334,11 @@ impl Look<'_> {
         let Ok(journal) = std::fs::read(folder.join("journal.jsonl")) else {
             return (None, None);
         };
-        let mut started = Vec::new();
+        let mut started: Vec<Started> = Vec::new();
+        let mut rows = HashMap::new();
         let mut done = HashSet::new();
         let (mut lines, mut known) = (false, false);
-        for line in journal.split_inclusive(|b| *b == b'\n') {
+        for (at, line) in journal.split_inclusive(|b| *b == b'\n').enumerate() {
             if !line.ends_with(b"\n") {
                 continue;
             }
@@ -319,7 +348,20 @@ impl Look<'_> {
             };
             match (entry.kind.as_str(), entry.agent) {
                 ("launched", _) => {}
-                ("started", Some(id)) => started.push((id, entry.label, entry.phase)),
+                ("started", Some(id)) => {
+                    let row = *rows.entry(id.clone()).or_insert(started.len());
+                    let new = Started {
+                        id,
+                        key: entry.key,
+                        label: entry.label,
+                        phase: entry.phase,
+                        at,
+                    };
+                    match started.get_mut(row) {
+                        Some(old) => *old = new,
+                        None => started.push(new),
+                    }
+                }
                 ("result", Some(id)) => {
                     done.insert(id);
                 }
@@ -338,13 +380,33 @@ impl Look<'_> {
         let now = self.now.duration_since(UNIX_EPOCH).unwrap_or_default();
         let mut cwd = None;
         let mut agents = Vec::new();
-        for (id, label, phase) in started {
+        let logs: Vec<(PathBuf, Log)> = started
+            .iter()
+            .map(|s| {
+                let path = folder.join(format!("agent-{}.jsonl", s.id));
+                let mut log = self.before.remove(&path).unwrap_or_default();
+                log.read_on(&path);
+                (path, log)
+            })
+            .collect();
+        let replaced: Vec<bool> = started
+            .iter()
+            .zip(&logs)
+            .map(|(old, (_, log))| {
+                started.iter().zip(&logs).any(|(new, (_, next))| {
+                    new.at > old.at
+                        && old.key.is_some()
+                        && new.key == old.key
+                        && next
+                            .first
+                            .is_some_and(|from| log.last.is_none_or(|last| last <= from))
+                })
+            })
+            .collect();
+        for ((s, (path, log)), replaced) in started.into_iter().zip(logs).zip(replaced) {
             let meta: Meta =
-                json(&folder.join(format!("agent-{id}.meta.json"))).unwrap_or_default();
-            let path = folder.join(format!("agent-{id}.jsonl"));
-            let mut log = self.before.remove(&path).unwrap_or_default();
-            log.read_on(&path);
-            let is = match (done.contains(&id), ended) {
+                json(&folder.join(format!("agent-{}.meta.json", s.id))).unwrap_or_default();
+            let is = match (done.contains(&s.id), ended || replaced) {
                 (true, _) => Is::Finished,
                 (false, true) => Is::Stopped,
                 (false, false) => Is::Running,
@@ -355,8 +417,8 @@ impl Look<'_> {
             };
             let secs = log.first.zip(until).map(|(from, to)| (to - from).max(0.0));
             agents.push(Agent {
-                name: meta.description.or(label).unwrap_or_else(|| "-".into()),
-                phase: meta.phase.or(phase).unwrap_or_default(),
+                name: meta.description.or(s.label).unwrap_or_else(|| "-".into()),
+                phase: meta.phase.or(s.phase).unwrap_or_default(),
                 model: meta.model.or(log.model.clone()).unwrap_or_default(),
                 is,
                 secs,
@@ -419,6 +481,8 @@ impl Reader {
 pub(crate) mod tests {
     use super::*;
     use crate::removal::tests::scratch;
+    use crate::state::ProcCtl;
+    use crate::winproc::WinProc;
     use serde_json::{json, Value};
     use std::path::Path;
     use std::time::UNIX_EPOCH;
@@ -572,6 +636,121 @@ pub(crate) mod tests {
         let before = now() - Duration::from_secs(600);
         ended(&home, "D--work-alpha-shop", "s1", "wf_1", before);
         assert!(read(&mut Reader::default(), &home)[0].running);
+    }
+
+    fn step(id: &str, key: &str) -> Value {
+        json!({"type": "started", "agentId": id, "key": key, "label": id, "phase": "Build"})
+    }
+
+    fn states(run: &Run) -> Vec<(&str, Is)> {
+        agents(run)
+            .iter()
+            .map(|a| (a.name.as_str(), a.is))
+            .collect()
+    }
+
+    fn worked(run: &Path, id: &str, from: &str, to: &str) {
+        let log = [asked(from, "/work/a"), said(to, [1, 0, 0, 1])];
+        agent(run, id, json!({}), &log, now());
+    }
+
+    #[test]
+    fn a_repeated_started_line_is_one_agent_and_is_not_read_again() {
+        let (home, _d) = scratch("wf-repeat");
+        let run = run_of(&home, "D--work-alpha-shop", "s1", "wf_1");
+        let again = step("a1", "k1");
+        let journal = [again.clone(), again.clone(), again];
+        put(&run.join("journal.jsonl"), &lines(&journal), now());
+        worked(
+            &run,
+            "a1",
+            "2026-12-31T11:58:00.000Z",
+            "2026-12-31T11:59:00.000Z",
+        );
+        let mut reader = Reader::default();
+        let runs = read(&mut reader, &home);
+        assert_eq!(states(&runs[0]), [("a1", Is::Running)]);
+        assert_eq!(agents(&runs[0])[0].tokens, Some(2));
+        worked(
+            &run,
+            "a1",
+            "2026-12-31T11:58:00.000Z",
+            "2026-12-31T11:59:09.000Z",
+        );
+        let log = run.join("agent-a1.jsonl");
+        let text = std::fs::read_to_string(&log).unwrap();
+        let other = text.replace("\"output_tokens\":1", "\"output_tokens\":7");
+        assert_ne!(text, other);
+        put(&log, &other, now());
+        let runs = read(&mut reader, &home);
+        assert_eq!(states(&runs[0]), [("a1", Is::Running)]);
+        assert_eq!(agents(&runs[0])[0].tokens, Some(2));
+    }
+
+    #[test]
+    fn an_agent_whose_step_started_again_under_another_id_is_stopped() {
+        let (home, _d) = scratch("wf-replaced");
+        let run = run_of(&home, "D--work-alpha-shop", "s1", "wf_1");
+        let journal = [step("a1", "k1"), step("a2", "k1"), result("a2")];
+        put(&run.join("journal.jsonl"), &lines(&journal), now());
+        worked(
+            &run,
+            "a1",
+            "2026-12-31T08:00:00.000Z",
+            "2026-12-31T08:01:00.000Z",
+        );
+        worked(
+            &run,
+            "a2",
+            "2026-12-31T08:01:45.000Z",
+            "2026-12-31T08:03:00.000Z",
+        );
+        let runs = read(&mut Reader::default(), &home);
+        assert!(runs[0].running);
+        assert_eq!(
+            states(&runs[0]),
+            [("a1", Is::Stopped), ("a2", Is::Finished)]
+        );
+        assert_eq!(agents(&runs[0])[0].secs, Some(60.0));
+    }
+
+    #[test]
+    fn agents_of_one_step_that_write_at_the_same_time_all_run() {
+        let (home, _d) = scratch("wf-twins");
+        let run = run_of(&home, "D--work-alpha-shop", "s1", "wf_1");
+        let journal = [step("a1", "k1"), step("a2", "k1")];
+        put(&run.join("journal.jsonl"), &lines(&journal), now());
+        worked(
+            &run,
+            "a1",
+            "2026-12-31T11:58:00.000Z",
+            "2026-12-31T11:59:00.000Z",
+        );
+        worked(
+            &run,
+            "a2",
+            "2026-12-31T11:58:01.000Z",
+            "2026-12-31T11:59:01.000Z",
+        );
+        let runs = read(&mut Reader::default(), &home);
+        assert_eq!(states(&runs[0]), [("a1", Is::Running), ("a2", Is::Running)]);
+    }
+
+    #[test]
+    fn a_session_file_left_by_a_process_that_is_gone_does_not_keep_a_run_running() {
+        let (home, _d) = scratch("wf-left");
+        saved(&home, now());
+        let own = std::process::id();
+        let born = ProcCtl::start_of(&WinProc, own).unwrap();
+        let running = |pid: u32, start: u64| {
+            let file = home.join("sessions").join("7.json");
+            let text = json!({"sessionId": "s1", "pid": pid, "procStart": start.to_string()});
+            put(&file, &text.to_string(), now());
+            read(&mut Reader::default(), &home)[0].running
+        };
+        assert!(running(own, born));
+        assert!(!running(999_999_999, born));
+        assert!(!running(own, born - 1));
     }
 
     #[test]

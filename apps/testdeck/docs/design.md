@@ -52,7 +52,7 @@ at its right end: "I am using the PC" and "Pause queue". Each page starts with o
   for the owner. The memory bar has the same colours. The names below are the key and the filter.
 - Workflows (`workflows.rs`, `ui/workflows.rs`): one group per run, named after the workflow, with the project and
   "running" or "finished". One row per agent: a mark, its name, its phase and model, the time it used, its tokens and
-  "running", "finished" or "stopped" (the run ended without its answer). Running runs first, then the runs that cannot
+  "running", "finished" or "stopped" (the run ended without its answer, or its step started again as another agent). Running runs first, then the runs that cannot
   be read ("Cannot read this run"), then the finished ones. Nothing an agent wrote is shown.
 - Databases: one row per database, then Last 30 minutes.
 - Cleanup: a row per thing to clean with what it holds and its button; the lists open in place.
