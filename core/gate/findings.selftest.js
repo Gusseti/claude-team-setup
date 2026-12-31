@@ -30,9 +30,19 @@ const { pathToFileURL } = require('url');
   for (const done of ['- the lock: fixed', '- the lock - fixed in 1234567.', '- the lock — resolved (see the test)', '- fixed: the lock', '- the lock is now fixed', '- the lock: still open']) {
     assert.strictEqual(F.blockingCount([first, verdict(done)]), 2, done);
   }
+  for (const done of [
+    'The finding on 1111111 is fixed.', 'The finding on 1111111 is solved.', 'The lock: closed', 'The lock: done', 'the lock: fixed by 1234567', 'the lock: fixed, the test is red without it', 'The lock FIXED',
+    'The finding on 1111111 is closed.', 'Finding 2 is done', 'the lock: **solved** in commit 1234567', 'CLOSED: the lock', 'The lock FIXED in `1234567`.',
+  ]) assert.strictEqual(F.blockingCount([first, verdict(`- ${done}\n- Blocking: a date passes`)]), 3, done);
+  for (const open of [
+    'the lock: fixed, but it now deadlocks', 'the lock: fixed, it now deadlocks', 'the lock: fixed, the test is red without it but it deadlocks', 'the save runs after the file is closed', 'the sum is wrong when the count is done',
+    'a cancelled order stays DONE', 'a refund leaves the status: closed', 'the lock is NOT FIXED', 'closed orders can be edited', 'the lock: done twice',
+  ]) assert.strictEqual(F.blockingCount([first, verdict(`- ${open}\n- Blocking: a date passes`)]), 4, open);
   assert.strictEqual(F.blockingCount([first, verdict('- the lock: fixed, but it now deadlocks')]), 3, 'a fix that broke something counts');
   assert.strictEqual(F.blockingCount([first, verdict('- `d.js`: the date check is still missing')]), 3);
   assert.strictEqual(F.blockingCount([verdict('1. the port is fixed\n2. the save is never marked done')]), 2, 'a first verdict has nothing fixed yet');
+  assert.strictEqual(F.blockingCount([first, verdict('Blocking: a date passes.')]), 3, 'one marked line in a later verdict is a new finding');
+  assert.strictEqual(F.blockingCount([verdict('BLOCKING a.js one\nBLOCKING b.js two'), verdict('BLOCKING a.js one: fixed\nBLOCKING b.js two\nBLOCKING c.js three')]), 3, 'marked lines of a later verdict');
   assert.strictEqual(F.blockingCount(['', first]), 2, 'the button without a text adds none beside the verdict');
   assert.strictEqual(F.blockingCount(['']), 1, 'the button alone is one');
   for (const [body, want, what] of [
@@ -45,6 +55,23 @@ const { pathToFileURL } = require('url');
     [verdict('1. one\n\nWhat I ran:\n1. the tests\n2. a probe'), 1, 'nothing of a list that starts again is counted'],
     [verdict('### 1. the lock\n1. open two tabs\n2. save in both\n\n### 2. the limit\ntext'), 2, 'the steps under a heading are not findings'],
     [verdict('- a\n- b\n\nWhat I ran:\n1. x\n2. y'), 2, 'numbered steps after bullets and a paragraph'],
+    [verdict('- one\n\nIt breaks when two save.\n\n- two'), 2, 'a paragraph between two bullets'],
+    [verdict('- one\n\nIt breaks when two save.\n- two'), 2, 'the same without a blank line after it'],
+    [verdict('- one\n\nIt breaks when two save.\n\n1. open two tabs\n2. save'), 1, 'numbered steps after a bullet and a paragraph'],
+    [verdict('- one\n\nI ran the suite.\n\n- the tests pass'), 1, 'what was run is no finding'],
+    [verdict('- one\n- two\n\nBoth are fixed.\n- the first fix'), 2, 'nor is what was fixed'],
+    [verdict('- one\n\nWhat I ran:\n\n- the tests'), 1, 'nor a list under another title'],
+    [verdict('- one\n\nWhat I ran:\n\nBoth lanes.\n\n- the tests'), 1, 'a paragraph does not open the list again'],
+    [verdict('**1. one**\n**2. two**'), 2, 'findings as bold lines'],
+    [verdict('**1. one**\nTwo saves race.\n\n- a detail\n\n**2.** two\nIt is off by one.'), 2, 'bold lines with details'],
+    [verdict('- one\n\n**1. How I ran it**\n- the tests'), 1, 'a bold title after bullets'],
+    [verdict('BLOCKING a.js - one\nBLOCKING b.js - two'), 2, 'lines that start with BLOCKING and a file'],
+    [verdict('BLOCKING `src/a.js:3`: one\n- a detail\n\nBLOCKING `src/b.js`: two\n- a detail\n\nNOT BLOCKING c.js - three'), 2, 'the same with details and a note'],
+    [verdict('BLOCKING: one is missing\n\nBLOCKING: two is off'), 2, 'the same without a file'],
+    [verdict('* BLOCKING a.js one\n* BLOCKING b.js two'), 2, 'the same behind a star'],
+    [verdict('- BLOCKING a.js one\n- NOT BLOCKING b.js a name\n- BLOCKING c.js two'), 2, 'a note between two findings'],
+    [verdict('BLOCKING a.js:\n- one\n- two\nBLOCKING b.js:\n- three'), 3, 'a list under each file'],
+    [verdict('Blocking findings: see below.\nBlocking: none beside the lock.'), 1, 'a title and "none" are no findings'],
     [verdict('The fix of #12 blocking: nothing was added.'), 1, 'an issue number is no count'],
     ['Review: Opus, reviewed head 1111111. Verdict: REQUEST CHANGES (3 blocking: the lock, the limit, the date).', 3, 'the stated number'],
     ['Review: Opus, reviewed head 1111111. Verdict: REQUEST CHANGES.\n\n2 blocking (both in a.js).', 2, 'the stated number on its own line'],
@@ -136,10 +163,11 @@ const { pathToFileURL } = require('url');
   ]) assert.deepStrictEqual(bad(body), ids, body);
   for (const run of [
     './gradlew test', './gradlew', 'uv run pytest', 'bats a.bats', 'grep -c foo a.css', 'poetry run pytest -q', 'mix test', 'phpunit', 'sbt test', 'playwright test', 'ctest', 'zig build test',
+    '(cd app && npm test)', '.\\gradlew.bat test', '! grep foo a', '"$BIN" --check', 'C:/x/run.sh a', '"C:/Program Files/x/run.exe" a', '"${BIN}/x" a', '.\\gradlew.bat',
     'terraform validate', 'curl -sf localhost:3000/health', '~/.claude/gate/x.sh', './run-tests', 'CI=1 make check', 'Rscript a.R', 'Invoke-Pester -CI',
   ]) assert.deepStrictEqual(bad(`E1: \`${run}\` passes`), [], run);
   for (const file of ['spec/models/user_spec.rb', 'test/a_test.exs', 'src/FooTest.php', 'a.bats', 'parser::tests::empty']) assert.deepStrictEqual(bad(`E1: ${file}`), [], file);
-  for (const named of ['src/server.js', './src/server.js', 'scripts/deploy.sh', 'core/gate/x.mjs', 'server.js:12', 'git', 'node', '/api/version', 'Server::start', 'No-review (head x)']) {
+  for (const named of ['src/server.js', './src/server.js', 'scripts/deploy.sh', 'core/gate/x.mjs', 'server.js:12', 'git', 'node', '/api/version', 'Server::start', 'No-review (head x)', '"Saved" toast', '"saved" toast', '\\d+ foo', '!important rule', 'C:/x/data.json', '"$BIN"', '(git)']) {
     assert.deepStrictEqual(bad(`E1: it works, in \`${named}\``), ['E1'], named);
   }
   for (const [body, ids] of [

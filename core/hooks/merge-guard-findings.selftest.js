@@ -89,6 +89,11 @@ require('module').syncBuiltinESMExports();
   passes({ comments: [`No-review (head ${fixed}): text only`], body: 'Review path: S (text)\nReuse: nothing\n' }, 'a PR without verdicts, E lines and findings');
 
   passes({ findings: [CHECK.replace('check:', '**check:**')], comments: [no(faulty), 'The verdict REQUEST CHANGES is answered in 2222222:\n- lock added\n- test added', yes(fixed, 'The first review:\n1. the lock: fixed\n**Red then green:** `tests/lock.test.js`')] }, 'the answer of the lead and the fixed points add no finding, and bold forms are read');
+  const TWO = [CHECK, CHECK.replace('two saves at once', 'a date passes')];
+  for (const done of ['The finding on 1111111 is fixed.', 'The finding on 1111111 is solved.', 'The lock: closed', 'The lock: done', 'the lock: fixed by 1234567', 'the lock: fixed, the test is red without it', 'The lock FIXED']) {
+    passes({ findings: TWO, comments: [no(faulty), `Review: Opus, reviewed head ${faulty}. Verdict: REQUEST CHANGES.\n\n- ${done}\n- Blocking: a date passes`, yes(fixed, SEEN)] }, done);
+  }
+  refused({ findings: [CHECK], comments: [`Review: Opus, reviewed head ${faulty}. Verdict: REQUEST CHANGES.\n\nBLOCKING a.js one\nBLOCKING b.js two`, yes(fixed, SEEN)] }, /2 blocking finding\(s\) in the review and 1 line/);
   refused({ findings: [] }, /REFUSE #5 findings: .*1 blocking finding\(s\) in the review and 0 line\(s\)/);
   refused({ findings: [CHECK.replace('tests/lock.test.js', 'rules.md')] }, /rules\.md is a document: a rule file is no check/);
   refused({ findings: [CHECK.replace('lock.test', 'old.test')] }, /tests\/old\.test\.js is not a file this PR adds or changes/);
@@ -115,6 +120,8 @@ require('module').syncBuiltinESMExports();
     refused({ body: `Review path: S (text)\nReuse: nothing\n\n${line}\n`, comments: [yes(fixed)] }, /REFUSE #5 proof: E1/, line);
   }
   passes({ body: 'Review path: S (text)\nReuse: nothing\n\n<!--\nE9: <test file>\n-->\nE1: `./gradlew test` passes\nE2: `grep -c two a.js` prints 1\n', comments: [yes(fixed)] }, 'any command is a proof');
+
+  passes({ body: 'Review path: S (text)\nReuse: nothing\n\nE1: `(cd app && npm test)`\nE2: `.\\gradlew.bat test`\n', comments: [yes(fixed)] }, 'a subshell and a Windows path');
 
   const bad = { findings: [], body:'Review path: S (text)\nReuse: nothing\n\nE1: it works\n' };
   assert.doesNotMatch(passes(bad, 'both keys off', { MERGE_GUARD_FINDINGS: 'off', MERGE_GUARD_PROOF: 'off' }), / (findings|proof): /);

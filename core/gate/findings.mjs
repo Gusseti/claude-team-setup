@@ -8,10 +8,12 @@
 //   - [<kind>] <finding> -> check: <file of the check>
 //   - [<kind>] <finding> -> one-off: <why no check can see it>
 // A blocking finding is one item of a list after the verdict, or after "Blocking": numbered or with bullets, or numbered
-// headings. A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, and a bullet list at a new
-// paragraph or a list that starts again. Every verdict adds its items; the same item in a later one (line numbers aside) counts once, and a later one
-// also leaves out what it lists as fixed or still open, or under "The first review". A first verdict holds at least one, and
-// at least the number it states ("2 blocking"); a later one without a list adds none.
+// headings or bold lines; or a line that starts with "BLOCKING <file>" or "Blocking: <text>", when there are more of those.
+// A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, or at a list that starts again; a bullet list
+// also at a title or a paragraph about what was run or fixed. Every verdict adds its items; the same item in a later one
+// (line numbers aside) counts once, and a later one also leaves out what it lists as fixed or still open, or under "The
+// first review". A first verdict holds at least one, and at least the number it states ("2 blocking"); a later one without
+// a list or such a line adds none.
 // check: a file the PR adds or changes and no document; an approving verdict comment after the request says
 // "Red then green: <file>" at the start of a line or of a sentence, and the file did not change after the commit it names.
 // one-off: at least three words, and refused for a kind that stands on a second line of the PR or in an earlier merged PR.
@@ -19,7 +21,8 @@
 // E lines: each "E<n>:" line, table row, heading or bold E<n> of the body names a test file, a test path (tests::name,
 // file::test_name), a `name` selftest or a command in backticks, or says "manual: <why>" with at least three words.
 // A command is two words or more that start with a program name or a path, or one word that runs by itself (`pytest`,
-// `./gradlew`). Nobody runs it here: two words of prose in backticks that start with a small letter pass too.
+// `./gradlew`); `(`, `!` and quotes around the program are read past. Nobody runs it here: two words of
+// prose in backticks that start with a small letter pass too.
 // HTML comments and fenced blocks are not read.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,13 +38,29 @@ const unfenced = (body) => {
 };
 const words = (s) => String(s).replace(/[`*:\-–—()[\]<>]/g, ' ').split(/\s+/).filter(Boolean).length;
 
-const ITEM = /^ ?(?:[-*+]|(\d{1,3})[.)]|#{1,6}\s*\**(\d{1,3})[.)])\s+(.*)$/;
+const ITEM = /^ ?(?:[-*+]|(\d{1,3})[.)]|(?:#{1,6}\s*\**|\*\*)(\d{1,3})[.)]\**)\s+(.*)$/;
 const BLOCKING = /^\s*(?:#+\s*)?[*_>\s]*blocking\b/i;
 const OTHER = /^[#*_>\s-]*(?:small fix|follow[- ]?up|not[- ]blocking|non[- ]blocking|missing tests?|not proven|read deeply|nits?\b)/i;
 const OTHER_TITLE = /^[#*_>\s-]*(?:also|fixed)\b/i;
 const EARLIER = /^[#*_>\s-]*(?:(?:from |in )?(?:the )?(?:first|earlier|previous|last) (?:review|verdict|round|findings?)|answered|resolved)\b/i;
 const NEW = /^[#*_>\s-]*(?:new|still (?:open|blocking)|blocking)\b/i;
-const DONE = /(?:(?:[:;—–]|\s-|->|→)[\s*_]*(?:(?:now )?(?:fixed|resolved)|still (?:open|there)|not (?:yet )?fixed)|\bis(?: now)? (?:fixed|resolved))(?:\s+in\s+`?[0-9a-f]{7,40}`?)?[\s*_.]*(?:\([^)]*\))?[\s.]*$|^[\s*_]*(?:fixed|resolved|still open|not fixed)[\s*_]*(?::|—|–|-\s)|(?:[:;—–]|\s-)\s*still missing[\s*_.]*$/i;
+const COMMIT = '(?:[\\s*_]+(?:in|by|with)\\s+(?:commit\\s+)?`?[0-9a-f]{7,40}`?)?';
+const TAIL = `${COMMIT}(?:,\\s+the (?:new )?(?:test|check|case) (?:is|was) red (?:without|before) (?:it|the fix|the change))?(?:[\\s*_.]*\\([^)]*\\))?[\\s*_.]*$`;
+const POINT = '(?:the\\s+)?(?:\\w+\\s+)?(?:finding|point|fault|blocker|problem|issue)s?(?:\\s+#?\\d+)?(?:\\s+(?:on|from|of|in|at)\\s+\\S+)?';
+// "is closed" and "is done" need POINT, and FIXED alone goes without a separator: "when the order is closed" and "stays DONE" describe a fault.
+const DONE = [
+  new RegExp(`(?:[:;—–]|\\s-|->|→)[\\s*_]*(?:(?:now )?(?:fixed|resolved|solved)|(?<!\\b(?:status|state)[\\s*_]*[:;—–-][\\s*_]*)(?:now )?(?:closed|done)|still (?:open|there)|not (?:yet )?fixed)${TAIL}`, 'i'),
+  new RegExp(`\\bis(?: now)? (?:fixed|resolved|solved)${TAIL}`, 'i'),
+  new RegExp(`^[\\s*_]*${POINT}\\s+(?:is|are|was|were)(?: now)? (?:fixed|resolved|solved|closed|done)${TAIL}`, 'i'),
+  new RegExp(`(?<!\\b(?:not|NOT|never|NEVER|yet|YET)[\\s*_]*)\\bFIXED${TAIL}`),
+  /^[\s*_]*(?:(?:fixed|resolved|solved|still open|not fixed)[\s*_]*(?::|—|–|-\s)|(?:closed|done)[\s*_]*:)/i,
+  /(?:[:;—–]|\s-)\s*still missing[\s*_.]*$/i,
+];
+const isDone = (item) => DONE.some((re) => re.test(item));
+const FILE_FLAG = /^ ?[#*_>\s]*blocking[\s*_:—–-]+(`?[\w@.~/\\-]*\w\.[a-z]\w{0,9}\b.*)$/i;
+const TEXT_FLAG = /^ ?[*_>\s]*(?:BLOCKING\b|[Bb]locking[*_\s]*[:—–])[\s*_:—–-]*(?!(?:none|no|nothing|findings?|points?|issues?)\b)(\p{L}.*[^:*_\s])[*_\s]*$/u;
+const flagOf = (line) => (FILE_FLAG.exec(line) || TEXT_FLAG.exec(line) || [])[1];
+const REPORT = /^[*_>\s]*(?:(?:i|we)\s+(?:also\s+)?(?:ran|read|checked|tested|verified|tried)|(?:both|all|these|they)\b.*\b(?:fixed|repaired|pass|passed|green)|verified|verification|checked|tested|proof)\b/i;
 
 const itemsOf = (body, later) => {
   const lines = unfenced(body);
@@ -49,7 +68,7 @@ const itemsOf = (body, later) => {
   const depth = at >= 0 ? (/^\s*(#*)/.exec(lines[at]))[1].length : 0;
   const items = [];
   let on = true;
-  let broken = false;
+  let broken = '';
   let blank = false;
   let kind = null;
   let last = 0;
@@ -61,12 +80,15 @@ const itemsOf = (body, later) => {
     if (item) {
       const number = Number(item[1] || item[2] || 0);
       const own = item[2] ? 'heading' : item[1] ? 'number' : 'bullet';
+      const bold = own === 'heading' && !/^\s*#/.test(line);
+      if (bold && kind === 'bullet') broken = 'title';
+      if (FILE_FLAG.test(item[3])) on = true;
       if (/^\**(?:not|non)[- ]blocking/i.test(item[3]) || (broken && own === 'number' && kind === 'number' && number <= last)) on = false;
-      if (!on || (kind === 'heading' && own !== 'heading') || (kind === 'number' && own === 'bullet') || (broken && (kind === 'bullet' || number <= last))) continue;
+      if (!on || (kind === 'heading' && own !== 'heading') || (kind === 'number' && own === 'bullet') || (kind === 'bullet' && (broken === 'title' || (broken && own !== 'bullet'))) || (broken && kind !== 'bullet' && number <= last)) continue;
       kind = kind || own;
       last = number;
-      broken = false;
-      if (!(later && DONE.test(item[3]))) items.push(item[3]);
+      broken = '';
+      if (!(later && isDone(item[3]))) items.push(item[3]);
       continue;
     }
     if (/^\s{2,}/.test(line)) continue;
@@ -74,11 +96,12 @@ const itemsOf = (body, later) => {
     const title = !!heading || /:[*_\s]*$/.test(line) || /^\s*(\*\*|__).+\1\s*$/.test(line);
     const wraps = !paragraph && !title;
     if ((!wraps || !kind) && (OTHER.test(line) || (title && OTHER_TITLE.test(line)) || (later && EARLIER.test(line)))) on = false;
-    else if (title && NEW.test(line)) { on = true; broken = false; kind = null; last = 0; }
+    else if (title && NEW.test(line)) { on = true; broken = ''; kind = null; last = 0; }
     else if (heading && at >= 0 && (!depth || heading[1].length <= depth)) on = false;
-    else if (!wraps && kind) broken = true;
+    else if (!wraps && kind) broken = title || flagOf(line) || REPORT.test(line) ? 'title' : broken || 'text';
   }
-  return items;
+  const flags = lines.map(flagOf).filter((text) => text && !(later && isDone(text)));
+  return flags.length > items.length ? flags : items;
 };
 
 const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -90,7 +113,7 @@ const stated = (body) => Math.max(0, ...unfenced(body).filter((l) => HEADLINE.te
   return n ? Number(n) || NUMBERS.indexOf(n.toLowerCase()) + 1 : 0;
 }));
 
-const sameAs = (item) => item.replace(/(:\d+(-\d+)?)+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const sameAs = (item) => (flagOf(item) || item).replace(/\*\*/g, '').replace(/(:\d+(-\d+)?)+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function blockingCount(bodies) {
   if (!bodies.length) return 0;
@@ -201,10 +224,13 @@ const SEPARATED = /^\s*(?::|\||\(|\.\s|—|–|-\s|->|→)/;
 const BARE = /^[\s*_:—–>→-]*$|^\.(?:\*\*|__)[\s:]*$/;
 const TEST = /[\w-]\.(?:test|spec|pw|selftest)\.[cm]?[jt]sx?\b|[\w-]_(?:test|spec)\.(?:go|py|rs|rb|exs?|c|cc|cpp|dart)\b|\btest_\w+\.(?:py|gd|rb)\b|-selftest\.sh\b|[\w-]\.bats\b|\w+Tests?\.(?:java|kt|cs|swift|php|scala)\b|(?:^|[\s`("'/])(?:tests?|__tests__)\/[\w./-]+|\b(?:\w+::)*(?:tests?|test_\w+|\w+_tests?)::\w+|\b\w+::test_\w+|`[\w.-]+`\s+selftests?\b/;
 const RUNNER = /^(?:pytest|phpunit|ctest|rspec|jest|vitest|tox|nox|tsc|eslint|oxlint|phpstan|make)$/;
-const PROGRAM = /^(?:(?:~|\.{1,2}|\$\w+)?\/[\w.+@/-]+|\.?[a-z][\w.+/-]*|Rscript|(?:Invoke|Test)-\w+)$/;
+const PROGRAM = /^(?:\$\{?[A-Z_][A-Z0-9_]*\}?|(?:~|\.{1,2}|\$\w+|\$\{\w+\}|[A-Za-z]:)?\/[\w.+@/-]+|\.?[a-z][\w.+/-]*|Rscript|(?:Invoke|Test)-\w+)$/;
 const SCRIPT = /^(?:\.|~|\$\w+)\/(?:[\w.-]+\/)*(?:[\w-]+|[\w.-]+\.(?:sh|ps1|cmd|bat))$/;
 const runs = (span) => {
-  const [program, ...rest] = span.trim().replace(/^(?:[A-Z_][A-Z0-9_]*=\S* +)+/, '').split(/\s+/);
+  const bare = span.trim().replace(/^(?:!\s+|\(\s*)+/, '').replace(/^(?:[A-Z_][A-Z0-9_]*=\S* +)+/, '')
+    .replace(/^(["'])((?:[$~./\\]|[A-Za-z]:)[^"']*)\1(?=\s|$)/, (m, quote, file) => file.replace(/\s+/g, '-'));
+  const [first, ...rest] = bare.split(/\s+/);
+  const program = first.replace(/(?<=.)\\/g, '/');
   return rest.length ? PROGRAM.test(program) : RUNNER.test(program) || SCRIPT.test(program);
 };
 const commanded = (text) => (text.match(/`[^`\n]+`/g) || []).some((span) => runs(span.slice(1, -1)));
