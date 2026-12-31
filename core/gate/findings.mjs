@@ -12,8 +12,9 @@
 // A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, or at a list that starts again; a bullet list
 // also at a title or a paragraph about what was run or fixed. Every verdict adds its items; the same item in a later one
 // (line numbers aside) counts once, and a later one also leaves out what it lists as fixed or still open, or under "The
-// first review"; "when the order is closed" and "stays DONE" describe a fault, "<point>: closed" and "finding 2 is done" do not. A first verdict holds at least one, and at least the number it states ("2 blocking"); a later one without
-// a list or such a line adds none.
+// first review"; "when the order is closed" and "stays DONE" describe a fault, "<point>: closed" and "finding 2 is done" do not.
+// A first verdict holds at least one, and at least the number it states ("2 blocking"); a later one without a list or such
+// a line adds none.
 // check: a file the PR adds or changes and no document; an approving verdict comment after the request says
 // "Red then green: <file>" at the start of a line or of a sentence, and the file did not change after the commit it names.
 // one-off: at least three words, and refused for a kind that stands on a second line of the PR or in an earlier merged PR.
