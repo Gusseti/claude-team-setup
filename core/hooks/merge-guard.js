@@ -475,11 +475,76 @@ function nonTextIn(cwd, pr) {
   };
 }
 
-/**
- * The answers that have a warn mode, for a PR: [{ ok, mode, reason, what }] with `what` 'check' (the check receipt) and
- * 'reviewers' (the latest verdict per reviewer, only with a reviewer list), 'body' (the PR body lines), 'stale' and 'owner' (the owner's approval of risky files, always block). Each is logged as one line; `ok` false with
- * mode `block` refuses the merge.
- */
+const VERDICT_LINE = /^[\s>#*_-]*(?:review\b[^\n]*?\bverdict[*_]*\s*:|verdict\b[*_]*\s*:?)[*_\s]*REQUEST(?:S|ED)?\s+CHANGES\b/im;
+
+function blockingVerdicts(pr) {
+  const said = [
+    ...(pr.comments || []).map((c) => ({ at: String(c.createdAt || ''), body: String(c.body || '') })),
+    ...(pr.reviews || []).filter((r) => r.state !== 'DISMISSED').map((r) => ({ at: String(r.submittedAt || ''), body: String(r.body || ''), state: r.state })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const asked = [];
+  const approvals = [];
+  for (const { body, state } of said) {
+    const v = parseVerdict(body);
+    const no = state === 'CHANGES_REQUESTED' || (v && v.verdict === 'changes')
+      || (VERDICT_LINE.test(body.slice(0, 800)) && !/^(?:Delta c|C)heck: /.test(body));
+    if (no) asked.push(body);
+    else if (asked.length && v) approvals.push({ sha: v.sha, body });
+  }
+  return { asked, approvals };
+}
+
+async function findingModes(cwd, base) {
+  let team = () => '';
+  let project = {};
+  try {
+    const config = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
+    team = config.teamConfig(cwd || process.cwd());
+    project = config.parseText(execFileSync('git', ['show', `origin/${base}:.claude/team-setup.env`], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch {
+    project = {};
+  }
+  const mode = (key) => {
+    const v = process.env[key.slice('TEAM_'.length)] || project[key] || team(key);
+    return v === 'warn' || v === 'off' ? v : 'block';
+  };
+  return { findings: mode('TEAM_MERGE_GUARD_FINDINGS'), proof: mode('TEAM_MERGE_GUARD_PROOF') };
+}
+
+function changedFiles(cwd, baseRef, head) {
+  try {
+    return execFileSync('git', ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', `${baseRef}...${head}`], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+async function findingsIn(cwd, pr, add) {
+  const modes = await findingModes(cwd, pr.baseRefName);
+  const { asked, approvals } = blockingVerdicts(pr);
+  let F;
+  try {
+    F = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'findings.mjs')).href);
+  } catch {
+    if (asked.length && modes.findings !== 'off') add('findings', modes.findings, { ok: false, reason: 'gate/findings.mjs cannot be loaded, so the blocking findings cannot be judged: run bash install.sh --apply' });
+    return;
+  }
+  if (modes.findings !== 'off') {
+    const fetched = asked.length > 0 && fetchPr(cwd, pr);
+    const base = `origin/${pr.baseRefName}`;
+    add('findings', modes.findings, F.judgeFindings({
+      asked, approvals, body: pr.body, number: pr.number,
+      changed: fetched ? changedFiles(cwd, base, pr.headRefOid) : null,
+      unchanged: (sha, file) => {
+        const differ = fetched ? nonTextSince(cwd, base, sha, pr.headRefOid, (f) => f === file) : null;
+        return !!differ && !differ.length;
+      },
+      history: () => F.mergedWithFindings(repoOfUrl(pr.url), cwd),
+    }));
+  }
+  if (modes.proof !== 'off') add('proof', modes.proof, F.judgeProof(pr.body));
+}
+
 async function checkIn(cwd, pr) {
   const { mode, log, rmode, bmode, names } = await checkSetup(cwd);
   const same = sameChangeIn(cwd, pr);
@@ -499,6 +564,7 @@ async function checkIn(cwd, pr) {
   const fetched = (mode !== 'off' || bmode !== 'off') && fetchPr(cwd, pr);
   if (bmode !== 'off') add('body', bmode, judgeBody(pr.body, fetched ? addedFiles(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null));
   if (mode !== 'off') add('stale', mode, judgeStale(fetched ? upstreamOverlap(cwd, `origin/${pr.baseRefName}`, pr.headRefOid) : null, pr.baseRefName, pr.headRefOid));
+  await findingsIn(cwd, pr, add);
   const owner = ownerIn(cwd, pr, await roleSetup(cwd));
   if (owner) add('owner', 'block', owner);
   return out;
@@ -623,4 +689,4 @@ async function judgeTarget(target, input, cwd, GUARDED) {
 }
 
 if (require.main === module) main();
-module.exports = { codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, fetchPr, mergeTargets, ownerIn, guardedRepos, hook };
+module.exports = { blockingVerdicts, codeOwners, judgeOwner, releaseRefusal, parseVerdict, parseWaiver, parseCheck, judge, judgeCheck, judgeReviewers, judgeBody, addedFiles, checkSetup, sameOwnChange, nonTextSince, upstreamOverlap, judgeStale, fetchPr, mergeTargets, ownerIn, guardedRepos, hook };
