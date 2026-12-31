@@ -11,6 +11,9 @@ const { fwd, write, git, branch, start, done, proof, end } = project({
   'tests/package.json': '{ "name": "t", "devDependencies": { "app": "file:.." } }\n',
   'tests/support/fmt.js': 'module.exports = (n) => String(n);\n',
   'lib/a.js': 'module.exports = 1;\n',
+  'tests/support/mk.js': 'exports.id = () => 1;\n',
+  'tests/golden/g.json': '{ "one": 2 }\n',
+  'src/dbl.js': 'module.exports = (n) => 2 * n;\n',
 });
 const says = (r, rc, ...lines) => {
   assert.strictEqual(r.rc, rc, r.out);
@@ -85,6 +88,20 @@ const cases = {
     says(await proof(), 0, /^red-proof: PASS: 1 new test\(s\) red/m);
     branch('helpergreen', { ...helper, 'tests/new.test.js': green });
     says(await proof(), 0, /^UNPROVEN tests\/new\.test\.js > proves nothing: .*tests\/support\/fmt\.js/m, /^red-proof: NOT PROVEN: /m);
+  },
+  'a new function in a helper proves nothing where product code changes': async () => {
+    branch('helperadds', { 'src/sum.js': '// a comment\nmodule.exports = (a, b) => a - b;\n', 'tests/support/mk.js': "exports.id = () => 1;\nexports.user = () => 'u';\n",
+      'tests/new.test.js': "const mk = require('./support/mk');\ntest('makes a user', () => { if (mk.user() !== 'u') throw new Error('no'); });\n" });
+    says(await proof(), 0, /^UNPROVEN tests\/new\.test\.js > makes a user: .*tests\/support\/mk\.js/m, /^red-proof: NOT PROVEN: 0 new test\(s\) red/m);
+  },
+  'a new key in a golden file proves nothing': async () => {
+    const golden = { 'tests/golden/g.json': '{ "one": 2, "two": 4 }\n',
+      'tests/new.test.js': "const dbl = require('../src/dbl');\nconst g = require('./golden/g.json');\ntest('two', () => { if (dbl(2) !== g.two) throw new Error('no'); });\n" };
+    // Alone, and beside a change of other product code.
+    for (const [name, more] of [['golden', {}], ['goldenfix', fix]]) {
+      branch(name, { ...golden, ...more });
+      says(await proof(), 0, /^UNPROVEN tests\/new\.test\.js > two: .*tests\/golden\/g\.json/m, /^red-proof: NOT PROVEN: 0 new test\(s\) red/m);
+    }
   },
   'test files of other languages are not proven, not nothing': async () => {
     branch('languages', { 'src/test/java/FooTest.java': 'x\n', 'spec/foo_spec.rb': 'x\n', 'tests/run.sh': 'x\n', 'Foo.Tests/FooTests.cs': 'x\n' });

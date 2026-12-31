@@ -10,9 +10,10 @@
 // files is not linked at all.
 // A test that is new (its file had no test of its name before, and none moved in from a file that lost it) and green there
 // fails. One that is red there counts only when it is green with the PR's code in the same copy: else the copy, not the
-// change, may be why it is red. A green one is run once more with the helpers the PR changes as they were: red there and
-// green with the PR's code is proven. It is "not proven", not a failure, when such a helper or the installed packages (a
-// dependency list or lock file the PR changes) may be why it is green.
+// change, may be why it is red. Where the PR changes no product code (only test files, what they use, documents and
+// pictures), a green one is run once more with the helper code the PR changes as it was: red there and green with the PR's
+// code is proven. It is "not proven", not a failure, when a helper or data file the PR changes, or the installed packages (a
+// dependency list or lock file it changes), may be why it is green.
 // The PR body's "Test changes" section: "no behaviour change" on a line that names no test file skips the whole run; a line
 // that names a test file (its whole path, or its bare name when only one has it) and says "regression guard" or "no behaviour
 // change" lets that file's green tests through.
@@ -42,6 +43,9 @@ const DATA = /(^|\/)(fixtures|__fixtures__|__mocks__|golden|testdata|node_module
 const HELPER = /(^|\/)(support|helpers?)\/|(^|\/)(jest|vitest)[.-](config|setup|env)[^/]*$/;
 // What goes on top of the old code: the tests and what only they use.
 const TEST_SIDE = /(^|\/)(tests?|__tests__|__mocks__|__snapshots__|__fixtures__|fixtures|golden|testdata)\/|\.(test|spec|pw)\.[cm]?[jt]sx?$|\.snap$|(^|\/)(jest|vitest)[.-](config|setup|env)[^/]*$/;
+// What no test runs: a change of one is no change of the product code.
+const PROSE = /\.(md|markdown|rst|adoc|png|jpe?g|gif|webp|ico|pdf)$|(^|\/)(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig)$/;
+const SOURCE = new RegExp('\\.(' + CODE + '|[cm]?[jt]sx?)$');
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/;
 const DEPENDENCIES = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions', 'pnpm'];
 // What runners and build tools write in node_modules.
@@ -332,15 +336,22 @@ function judge(top, dir, head, base, list, tests, groups) {
       else green.push({ kind: 'green', file, name });
     }
   }
-  if (green.length && helpers.length) {
-    take(dir, base, undone(helpers), () => true);
+  // A helper is what the PR changes only where no product code changes: a new function or key is missing from the old file
+  // whatever the change does. Old data is no proof at all, so only helper code is put back.
+  const product = list.flatMap((c) => [c.file, c.old ?? c.file]).some((f) => !TEST_SIDE.test(f) && !RUNNABLE.test(f) && !PROSE.test(f));
+  const code = product ? [] : helpers.filter((c) => SOURCE.test(c.old ?? c.file));
+  if (green.length && code.length) {
+    take(dir, base, undone(code), () => true);
     const old = run(dir, [...new Set(green.map((g) => g.file))], groups, [], said);
-    const why = 'green on the code before the PR, and red not with ' + (helpers[0].old ?? helpers[0].file) + ' as it was either, so that file may be why';
     green = green.filter((g) => {
       if (old.get(g.file)?.tests.get(g.name) !== 'failed') return true;
       red(g.file, g.name);
       return false;
-    }).map((g) => ({ ...g, why }));
+    });
+  }
+  if (helpers.length) {
+    const why = 'green on the code before the PR, and ' + (helpers[0].old ?? helpers[0].file) + ' changes too, so that file may be why';
+    green = green.map((g) => ({ ...g, why }));
   }
   const doubt = (g) => g.why ?? (deps ? 'green on the code before the PR, but the installed packages are those of the PR (' + deps + ' changes)'
     : unread.has(g.file) ? 'green, and the old file does not load, so it may not be new' : undefined);
