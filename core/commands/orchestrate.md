@@ -14,7 +14,7 @@ Without a word it is `use workflow` (owner). The owner may name another in the t
 | Word | How |
 |---|---|
 | `use only threads` | every job goes to a batch thread of its own (skill `master-dispatch`), a small one too. A launched thread gets no word and works by this page |
-| `use workflow` | this chat leads, the Workflow tool does the pieces (the word is the permission; load `workflow-authoring` first): a worktree per piece, then build, review by another agent, one fix round. You open and land the PRs, one at a time. A run resumes only in the session that started it: change no account or chat while one runs |
+| `use workflow` | this chat leads, the Workflow tool does the pieces (the word is the permission; load `workflow-authoring` first): a worktree per piece, then build, review by another agent, one fix round. One workflow per issue, `issue-<n>-…` in its name, the steps in `meta.phases`, no `workflow()` inside (a hook refuses; owner). You open and land the PRs, one at a time. A run resumes only in the session that started it: change no account or chat while one runs |
 | `use agents` | plain subagents of this chat: no threads, no Workflow; one builder per part, at most about 800 changed lines, separate file lists |
 | `do it yourself` | no builders |
 
