@@ -12,7 +12,7 @@
 // A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, or at a list that starts again; a bullet list
 // also at a title or a paragraph about what was run or fixed. Every verdict adds its items; the same item in a later one
 // (line numbers aside) counts once, and a later one also leaves out what it lists as fixed or still open, or under "The
-// first review". A first verdict holds at least one, and at least the number it states ("2 blocking"); a later one without
+// first review"; "when the order is closed" and "stays DONE" describe a fault, "<point>: closed" and "finding 2 is done" do not. A first verdict holds at least one, and at least the number it states ("2 blocking"); a later one without
 // a list or such a line adds none.
 // check: a file the PR adds or changes and no document; an approving verdict comment after the request says
 // "Red then green: <file>" at the start of a line or of a sentence, and the file did not change after the commit it names.
@@ -47,7 +47,6 @@ const NEW = /^[#*_>\s-]*(?:new|still (?:open|blocking)|blocking)\b/i;
 const COMMIT = '(?:[\\s*_]+(?:in|by|with)\\s+(?:commit\\s+)?`?[0-9a-f]{7,40}`?)?';
 const TAIL = `${COMMIT}(?:,\\s+the (?:new )?(?:test|check|case) (?:is|was) red (?:without|before) (?:it|the fix|the change))?(?:[\\s*_.]*\\([^)]*\\))?[\\s*_.]*$`;
 const POINT = '(?:the\\s+)?(?:\\w+\\s+)?(?:finding|point|fault|blocker|problem|issue)s?(?:\\s+#?\\d+)?(?:\\s+(?:on|from|of|in|at)\\s+\\S+)?';
-// "is closed" and "is done" need POINT, and FIXED alone goes without a separator: "when the order is closed" and "stays DONE" describe a fault.
 const DONE = [
   new RegExp(`(?:[:;—–]|\\s-|->|→)[\\s*_]*(?:(?:now )?(?:fixed|resolved|solved)|(?<!\\b(?:status|state)[\\s*_]*[:;—–-][\\s*_]*)(?:now )?(?:closed|done)|still (?:open|there)|not (?:yet )?fixed)${TAIL}`, 'i'),
   new RegExp(`\\bis(?: now)? (?:fixed|resolved|solved)${TAIL}`, 'i'),
