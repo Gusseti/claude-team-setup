@@ -10,7 +10,7 @@ ok() { n=$((n+1)); [ "$2" = 0 ] || { bad=1; echo "FAIL: $1 (steps: $(steps))"; [
 steps() { grep -oE '^receipt --[a-z]+|^gh api -X|"done":true|"pid|pid":[0-9]+(,"wait":true)?\}|^railway' "$LOG" | sed -E 's/^receipt --//; s/^gh api -X/merge/; s/.*done.*/back/; s/^pid.*wait.*/wait/; s/^pid.*/turn/' | uniq | tr '\n' ' '; } 2>/dev/null
 mkdir -p "$T/bin" "$T/gate" "$T/hooks" "$T/repo" "$T/origin"
 cp "$R"/core/hooks/{merge-guard.js,role-guard.js} "$T/hooks/"
-cp "$R"/core/gate/{land.sh,slipway-land.sh,testdeck-client.sh,config.mjs,config.sh,nap.sh,freeze.sh,railway-read.sh,sentry-read.sh,mask-secrets.sh} "$T/gate/"
+cp "$R"/core/gate/{land.sh,slipway-land.sh,testdeck-client.sh,config.mjs,config.sh,nap.sh,freeze.sh,railway-read.sh,sentry-read.sh,mask-secrets.sh,findings.mjs} "$T/gate/"
 export GIT_CONFIG_GLOBAL="$T/gc" GIT_CONFIG_NOSYSTEM=1; printf '[user]\n name = t\n email = t@t\n' > "$T/gc"
 git -C "$T/origin" init -q -b staging; seq 1 30 > "$T/origin/a.txt"; seq 1 30 > "$T/origin/b.txt"; git -C "$T/origin" add .; git -C "$T/origin" commit -q -m base
 git -C "$T/origin" commit -q --allow-empty -m before; before="$(git -C "$T/origin" rev-parse HEAD)"

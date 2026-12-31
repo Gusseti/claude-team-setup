@@ -43,6 +43,14 @@ has 'reviewed head <sha>. Verdict:' core/orchestrate/review.md "the merge guard 
 has '## CRITICAL (review deeply)' core/orchestrate/review.md "the list of critical areas"
 has 'OWNER-OK' core/orchestrate/log-reads.md "production reads"
 has 'under `Shortcuts` in the PR body' core/orchestrate/builder-rules.md "the diff guard refuses a new shortcut that only a comment explains"
+has '-> check:' $O "the merge guard reads this line of a PR body"
+has 'Red then green: <file>' core/orchestrate/review.md "the merge guard reads this line of a verdict"
+gone() { ! grep -qF -- "$1" "$2" || fail "$2 holds '$1' again, and $3 enforces that"; }
+gone 'A comment says only why' core/orchestrate/builder-rules.md "the diff guard"
+has 'In Python, Rust, GDScript and shell no guard sees' core/orchestrate/builder-rules.md "the diff guard reads JavaScript and TypeScript tests only"
+gone 'A test must be able to fail' core/orchestrate/builder-rules.md "the diff guard"
+gone 'skip or delete an assertion' core/orchestrate/builder-rules.md "the diff guard"
+gone 'A line without either blocks' core/orchestrate/review.md "the merge guard"
 [ ! -d core/agents ] || fail "core/agents/ is back: there are no predefined agents (owner)"
 # Every page a rule names exists, and no removed file is named.
 for f in $(cat $RULES | grep -oE '~/\.claude/(orchestrate|commands|gate|playbooks|skills/master-dispatch)/[A-Za-z0-9_./-]+\.(md|sh|mjs|js)' | sort -u); do
