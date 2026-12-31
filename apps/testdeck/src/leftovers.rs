@@ -339,7 +339,7 @@ fn known(s: &AppState, jobs: &[JobPath]) -> Result<HashSet<String>, String> {
 }
 
 /// The homes of Claude: the one the gate folder lies in, and those of the accounts in `TEAM_SECOND_HOMES`.
-fn claude_homes(config: Option<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn claude_homes(config: Option<PathBuf>) -> Vec<PathBuf> {
     let Some(file) = config else {
         return Vec::new();
     };

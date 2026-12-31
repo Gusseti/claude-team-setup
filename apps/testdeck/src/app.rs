@@ -1,5 +1,3 @@
-//! What is in the window: a bar with the four pages and the test load, and the page itself. A failed start (a taken port)
-//! is explained there with a Try again button.
 use crate::tray;
 use crate::{ui, Core, Options, PAGES};
 use egui::{vec2, Align2, Id, Role, Sense, Ui, WidgetInfo};
@@ -62,7 +60,7 @@ impl App {
             let size = vec2(word.size().x + 16.0, theme::PRESS);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             theme::put(ui, rect.left_center(), Align2::LEFT_CENTER, word);
-            self.nav(ui, 13.0, if narrow { 12.0 } else { 16.0 });
+            self.nav(ui, 13.0, if narrow { 10.0 } else { 16.0 });
             if !narrow {
                 self.controls(ui);
             }
@@ -154,6 +152,41 @@ impl App {
         if retry {
             self.start();
             ui.ctx().request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_name_fits_the_narrowest_window() {
+        let ctx = egui::Context::default();
+        crate::style::apply(&ctx);
+        let size = vec2(400.0, 480.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Default::default(), size)),
+            ..Default::default()
+        };
+        let room = size.x - 20.0;
+        for (page, name) in PAGES.iter().enumerate() {
+            let mut app = App {
+                opts: Options::default(),
+                core: None,
+                error: None,
+                pages: None,
+                page,
+            };
+            let mut width = 0.0;
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(input.clone(), |ui| {
+                    ui.set_max_width(room);
+                    width = ui.scope(|ui| app.bar(ui)).response.rect.width();
+                });
+                output.textures_delta.clear();
+            }
+            assert!(width <= room, "{name}: {width} of {room}");
         }
     }
 }

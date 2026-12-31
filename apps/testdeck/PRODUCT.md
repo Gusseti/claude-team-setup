@@ -27,7 +27,7 @@ It schedules by the real load of one PC across many agents' worktrees, and it kn
 
 ## Capabilities and Constraints
 
-- Four pages: Jobs, Databases, Cleanup (leftovers, orphans, git worktrees, jest folders), Settings (with AI setup). History and Agents were not used and are gone.
+- Five pages: Jobs, Workflows (the running workflows of Claude Code and their agents, read-only), Databases, Cleanup (leftovers, orphans, git worktrees, jest folders), Settings (with AI setup). The old History and Agents pages were not used and are gone.
 - The scripts agents run belong to the claude-team-setup repository. Slipway writes nothing under `~/.claude`.
 - Keep a thin ribbon of recently finished jobs; drop the slot timeline.
 - Leftover processes after a job: shown, killed only on request; automatic kill is an opt-in setting.

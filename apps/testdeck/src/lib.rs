@@ -42,6 +42,7 @@ pub mod tray;
 pub mod ui;
 pub mod window;
 pub mod winproc;
+pub mod workflows;
 pub mod worktrees;
 
 use config::Config;
@@ -51,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The pages, in the order of the bar.
-pub const PAGES: [&str; 4] = ["Jobs", "Databases", "Cleanup", "Settings"];
+pub const PAGES: [&str; 5] = ["Jobs", "Workflows", "Databases", "Cleanup", "Settings"];
 /// The port the scripts use when `TESTDECK_PORT` is not set.
 pub const DEFAULT_PORT: u16 = 47123;
 
