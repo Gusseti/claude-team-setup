@@ -128,13 +128,15 @@ const cases = {
   },
   'the switch is read at the merge base': async () => {
     const check = () => { write('body', ''); return done(start({}, ['bash', fwd('gate/check-receipt.sh'), '--dry-run', '--quick', '5'], [])); };
-    branch('switches', { '.claude/team-setup.env': 'TEAM_RED_PROOF="off"\n', 'tests/new.test.js': green });
+    // With an assert, so that only the red proof can stop it: the diff guards run first.
+    const holds = "const sum = require('../src/sum');\ntest('holds without the change', () => { if (sum(0, 0) !== 0) throw new Error('no'); });\n";
+    branch('switches', { '.claude/team-setup.env': 'TEAM_RED_PROOF="off"\n', 'tests/new.test.js': holds });
     says(await check(), 1, /^- FAIL \(exit 1\): red proof: /m);
     git('checkout', '-q', '-f', 'staging');
     write('repo/.claude/team-setup.env', 'TEAM_RED_PROOF="off"\n');
     git('add', '-A'); git('commit', '-q', '-m', 'off'); git('update-ref', 'refs/remotes/origin/staging', 'HEAD');
     try {
-      branch('after', { 'tests/new.test.js': green });
+      branch('after', { 'tests/new.test.js': holds });
       const r = await check();
       says(r, 0, /^- INFO: red proof: off \(project file\)/m);
       assert.deepStrictEqual(r.ran, []);

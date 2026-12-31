@@ -117,7 +117,8 @@ const { fwd, write, env, git, branch, start, done, proof, copies, end } = projec
     git('checkout', '-q', '-f', 'staging');
     write('repo/.claude/team-setup.env', mode ? `TEAM_RED_PROOF="${mode}"\n` : '# none\n');
     git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', `mode ${mode}`); git('update-ref', 'refs/remotes/origin/staging', 'HEAD');
-    branch('receipt', { 'tests/new.test.js': "test('proves nothing', () => {});\n" });
+    // With an assert, so that only the red proof can stop it: the diff guards run first.
+    branch('receipt', { 'tests/new.test.js': "const sum = require('../src/sum');\ntest('proves nothing', () => { if (sum(0, 0) !== 0) throw new Error('no'); });\n" });
     write('body', '');
     return done(start({}, ['bash', fwd('gate/check-receipt.sh'), '--dry-run'], args));
   };
