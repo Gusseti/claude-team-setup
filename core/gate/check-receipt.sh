@@ -293,7 +293,9 @@ if [ -z "$delta" ]; then
   done < "$run/plan"
   quick_n=${#pq[@]}; cmds=("${pq[@]}" "${pf[@]}" "${cmds[@]}")
   if [ -n "$TEAM_OTHER_PROJECT" ] && [ -z "$quick" ] && [ -n "${TEAM_TEST_CMD:-}" ]; then
-    printf '%s\n' "${cmds[@]}" | grep -qxF -- "$TEAM_TEST_CMD" || cmds+=("$TEAM_TEST_CMD")
+    planned="$(printf '%s\n' "${cmds[@]}")"
+    for v in HOME USERPROFILE TEAM_REPO; do val="${!v:-$HOME}"; planned="${planned//\$\{$v\}/$val}"; planned="${planned//\$$v/$val}"; done
+    printf '%s\n' "$planned" | grep -qxF -- "$TEAM_TEST_CMD" || cmds+=("$TEAM_TEST_CMD")
   fi
   if [ -n "$quick" ] && [ "$quick_n" = 0 ]; then
     echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"

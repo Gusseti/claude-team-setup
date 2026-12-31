@@ -203,6 +203,16 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
   // With nobody to give it one, bash names the file and the variable.
   assert.match(strict({}), /early\.env: line 1: TEAM_REPO: unbound variable/);
 
+  const spelled = `echo $HOME \${USERPROFILE} $TEAM_REPO >> '${fwd('tests.log')}'`;
+  fresh(settings().replace(/^TEAM_TEST_CMD=.*$/m, () => `TEAM_TEST_CMD="${spelled}"`));
+  write('tree/.claude/team/checks.json', JSON.stringify({ checks: [{ name: 'tests', quick: false, cmd: spelled }] }));
+  git('tree', 'add', '-f', '.claude/team/checks.json'); git('tree', 'commit', '-q', '-m', 'list');
+  git('tree', 'push', '-q', '-f', 'origin', 'pr');
+  fs.rmSync(fwd('tests.log'), { force: true });
+  r = bash('tree', [fwd('setup/gate/check-receipt.sh')], ['--dry-run', '5']);
+  assert.strictEqual(r.rc, 0, r.out);
+  assert.strictEqual(read('tests.log').trim().split('\n').length, 1, r.out);
+
   // A missing setting is said before anything runs: the branch, then any check at all.
   fresh('TEAM_GH_REPO="o/other"\n');
   r = land();
