@@ -5,7 +5,7 @@ const base = { 'a.test.js': 'const a = 1;\n' };
 const change = { 'a.js': '// a note\nconst b = 1;\ntry { b(); } catch {}\n', 'a.test.js': 'const a = 1;\nit(\'works\', () => { run(); });\n' };
 const guards = { TEAM_COMMENT_GUARD: 'COMMENT', TEAM_SHORTCUT_GUARD: 'SHORTCUT', TEAM_ASSERT_GUARD: 'ASSERT-NONE' };
 
-run('diff-guard-modes.selftest', base, ({ pr, red, green, git, commit, env }) => {
+run('diff-guard-modes.selftest', base, ({ pr, red, green, git, commit }) => {
   pr(change);
   red(Object.values(guards).map((kind) => new RegExp(`^${kind} `, 'm')));
   for (const [key, kind] of Object.entries(guards)) {
@@ -28,5 +28,4 @@ run('diff-guard-modes.selftest', base, ({ pr, red, green, git, commit, env }) =>
   pr(change);
   green();
   green({ more: all('block') });
-  assert.ok(env);
 });

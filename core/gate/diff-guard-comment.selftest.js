@@ -49,4 +49,27 @@ run('diff-guard-comment.selftest', { 'src/a.ts': 'export const a = 1;\n' }, ({ p
     'src/b.tsx': 'export const B = () => <div>\n  <a href="http://x">http://x</a>\n  <br />\n</div>;\n',
   });
   assert.doesNotMatch(green(), /^COMMENT/m);
+
+  const lines = (...l) => `${l.join('\n')}\n`;
+  pr({
+    'next-env.d.ts': lines('/// <reference types="vite/client" />', '/// <reference path="./.next/types/routes.d.ts" />'),
+    'tool.py': lines('#!/usr/bin/env python3', '# /// script', '# requires-python = ">=3.11"', '# dependencies = [', '#   "rich",', '# ]', '#', '# [tool.uv]', '# exclude-newer = "2024-01-01T00:00:00Z"', '# ///', 'import rich'),
+    'src/a.mjs': lines(
+      '/** @param {Row} row */', 'export const a = (row) => row;',
+      '/** @typedef {{ id: number }} Row */',
+      '/**', ' * @type {{', ' *   id: number,', ' *   name: string,', ' * }}', ' */', 'export let b;',
+      '/**', ' * @template T', ' * @param {T[]} [items=[]]', ' * @returns {T}', ' */', 'export const c = (items) => items[0];',
+    ),
+    'src/lib.rs': lines('fn f(p: *const u8) -> u8 {', '    // SAFETY: the pointer comes from a live slice', '    unsafe { *p }', '}'),
+  });
+  assert.doesNotMatch(green(), /^COMMENT/m);
+
+  pr({
+    'tool.py': lines('# /// script', '# this loops over the rows', '# ///', 'x = 1'),
+    'open.py': lines('# /// script', '# dependencies = []', 'x = 1'),
+    'src/a.mjs': lines('/** @param {Row} row the row that we loop over */', 'export const a = (row) => row;'),
+    'src/a.ts': lines('export const a = 1;', '/** @param {Row} row */', 'export const b = 2;'),
+    'src/b.js': lines('// <reference types="x" />', 'export const b = 1;'),
+  });
+  red([/^COMMENT tool\.py:1: 3 added comment lines/m, /^COMMENT open\.py:1: 2 added comment lines/m, /^COMMENT src\/a\.mjs:1:/m, /^COMMENT src\/a\.ts:2:/m, /^COMMENT src\/b\.js:1:/m]);
 });

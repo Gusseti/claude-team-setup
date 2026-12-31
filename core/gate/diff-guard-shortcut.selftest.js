@@ -11,6 +11,17 @@ const old = [
 ].join('\n');
 
 run('diff-guard-shortcut.selftest', { 'src/a.ts': old, 'src/b.ts': 'export const b = 1;\n' }, ({ pr, red, green }) => {
+  const cast = 'export const c = 1 as unknown as string;\n';
+  const found = (p) => new RegExp(`^SHORTCUT ${p.replace(/[.[\]]/g, '\\$&')}:\\d+:`, 'm');
+  pr({ 'src/a.ts': old + cast, 'src/data.ts': cast, 'src/one/index.ts': cast, 'src/two/index.ts': cast, 'web/[id]/page.tsx': cast });
+  const some = red([found('src/a.ts'), found('src/two/index.ts')], { body: 'Shortcuts:\n- src/data.ts: the types come with the next release\n- `src/one/index.ts`: the types come with the next release\n- web/[id]/page.tsx: the types come with the next release\n' });
+  for (const p of ['src/data.ts', 'src/one/index.ts', 'web/[id]/page.tsx']) assert.match(some, new RegExp(`^NAMED SHORTCUT ${p.replace(/[.[\]]/g, '\\$&')}:`, 'm'), p);
+  red([found('src/one/index.ts'), found('src/two/index.ts')], { body: 'Shortcuts:\n- index.ts: the types come with the next release\n' });
+  red([found('src/data.ts')], { body: 'Shortcuts:\n- data.ts like lib/data.ts: the types come with the next release\n' });
+  red([found('src/a.ts')], { body: 'Shortcuts:\n- src/a.tsx: the types come with the next release\n' });
+  const bare = green({ body: 'Shortcuts:\n- a.ts: the types come with the next release\n- data.ts: the types come with the next release\n- ./src/one/index.ts: the types come with the next release\n- src/two/index.ts: the types come with the next release.\n- page.tsx: the types come with the next release\n' });
+  assert.strictEqual(bare.match(/^NAMED SHORTCUT/gm).length, 5, bare);
+
   const fresh = 'export const b = 1;\n// shortcut: the types come later\nconst c = b as unknown as string;\n';
   pr({ 'src/b.ts': fresh });
   red([/^SHORTCUT src\/b\.ts:3: `as unknown as`; a new shortcut passes only when the PR body names the file/m]);

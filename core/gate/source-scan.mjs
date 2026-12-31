@@ -30,9 +30,17 @@ function regexEnd(s, i) {
   return -1;
 }
 
+const URL_SCHEME = /\b(https?|wss?|ftp|file):$/;
 const BEFORE_REGEX = /(^|[^\w$.])(return|typeof|case|do|else|in|of|new|delete|void|throw|instanceof|yield|await)$/;
 
+const jsxText = (s, i) => {
+  const before = s.slice(s.lastIndexOf('\n', i) + 1, i), after = s.slice(i, i + 400);
+  return (/<[A-Za-z][^<>]*>[^<>{}]*$/.test(before) && /^[^\n]*<\//.test(after)) || /^[^\n]*\n\s*<\//.test(after);
+};
+
 function lexJs(s, comment, fill, html) {
+  const scripts = html ? [...s.matchAll(/<script\b[^>]*>[\s\S]*?(<\/script>|$)/gi)].map((m) => [m.index, m.index + m[0].length]) : null;
+  const isText = (i) => (scripts ? !scripts.some(([a, b]) => i >= a && i < b) : jsxText(s, i));
   const stack = [];
   let last = -1;
   const template = (from) => {
@@ -47,7 +55,7 @@ function lexJs(s, comment, fill, html) {
   for (let i = 0; i < s.length; i++) {
     const c = s[i], d = s[i + 1];
     if (/\s/.test(c)) continue;
-    if (c === '/' && d === '/' && s[i - 1] !== ':') {
+    if (c === '/' && d === '/' && !URL_SCHEME.test(s.slice(Math.max(0, i - 8), i)) && !isText(i)) {
       let j = s.indexOf('\n', i); if (j < 0) j = s.length;
       comment(i, j); i = j; continue;
     }
@@ -103,6 +111,23 @@ function lexRust(s, comment, fill) {
   }
 }
 
+const F_PREFIX = /(^|[^\w])(f|rf|fr|t|rt|tr)$/i;
+function pyString(s, i) {
+  const q = s.startsWith(s[i].repeat(3), i) ? s[i].repeat(3) : s[i];
+  const format = F_PREFIX.test(s.slice(Math.max(0, i - 3), i));
+  for (let j = i + q.length, depth = 0; j < s.length; j++) {
+    if (depth) {
+      if (s[j] === '{') depth++;
+      else if (s[j] === '}') depth--;
+      else if (s[j] === '\'' || s[j] === '"') { j = pyString(s, j); if (j < 0) return -1; }
+    } else if (s[j] === '\\') j++;
+    else if (s.startsWith(q, j)) return j + q.length - 1;
+    else if (s[j] === '\n' && q.length === 1) return -1;
+    else if (format && s[j] === '{') { if (s[j + 1] === '{') j++; else depth = 1; }
+  }
+  return -1;
+}
+
 function lexHash(s, comment, fill) {
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -110,18 +135,19 @@ function lexHash(s, comment, fill) {
       let j = s.indexOf('\n', i); if (j < 0) j = s.length;
       comment(i, j); i = j;
     } else if (c === '\'' || c === '"') {
-      const three = c.repeat(3);
-      if (s.startsWith(three, i)) {
-        let j = i + 3;
-        while (j < s.length && !s.startsWith(three, j)) j += s[j] === '\\' ? 2 : 1;
-        fill(i + 3, j); i = j + 2;
-      } else {
-        const j = quoted(s, i, c);
-        if (j >= 0) { fill(i + 1, j); i = j; }
-      }
+      const width = s.startsWith(c.repeat(3), i) ? 3 : 1;
+      const end = pyString(s, i);
+      if (end >= 0) { fill(i + width, end - width + 1); i = end; }
+      else if (width === 3) { fill(i + 3, s.length); i = s.length; }
     }
   }
 }
+
+const startsCommand = (s, i) => {
+  let k = i - 1;
+  while (s[k] === ' ' || s[k] === '\t') k--;
+  return k < 0 || '\n;&|({)'.includes(s[k]) || /(^|[^\w$-])(then|do|else)$/.test(s.slice(Math.max(0, k - 4), k + 1));
+};
 
 function lexShell(s, comment, fill) {
   const stack = [{ type: 'code', depth: 0 }];
@@ -160,13 +186,17 @@ function lexShell(s, comment, fill) {
       continue;
     }
     if (top.type === 'param') { if (c === '}') stack.pop(); continue; }
+    if (top.type !== 'arith' && (c === 'c' || c === 'e') && /^(case|esac)(?![\w-])/.test(s.slice(i, i + 5)) && startsCommand(s, i)) {
+      top.cases = c === 'c' ? (top.cases || 0) + 1 : Math.max(0, (top.cases || 0) - 1);
+      i += 3; continue;
+    }
     if (c === '(') {
       if (s[i + 1] === '(' && top.type !== 'arith') { push('arith'); i++; continue; }
       top.depth++; continue;
     }
     if (c === ')') {
       if (top.depth) top.depth--;
-      else if (top.type === 'sub') stack.pop();
+      else if (top.type === 'sub' && !top.cases) stack.pop();
       else if (top.type === 'arith' && s[i + 1] === ')') { stack.pop(); i++; }
       continue;
     }
@@ -177,8 +207,8 @@ function lexShell(s, comment, fill) {
     }
     if (c === '<' && s[i + 1] === '<') {
       if (s[i + 2] === '<') { i += 2; continue; }
-      const m = /^<<(-?)[ \t]*\\?(['"]?)([A-Za-z_][\w.-]*)\2/.exec(s.slice(i, i + 80));
-      if (m) { docs.push({ word: m[3], tabs: !!m[1] }); i += m[0].length - 1; }
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_!][\w.!-]*))/.exec(s.slice(i, i + 200));
+      if (m) { docs.push({ word: m[2] ?? m[3] ?? m[4], tabs: !!m[1] }); i += m[0].length - 1; }
     }
   }
 }

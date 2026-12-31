@@ -42,6 +42,7 @@ has 'No-review (head' $O "the merge guard reads this comment"
 has 'reviewed head <sha>. Verdict:' core/orchestrate/review.md "the merge guard reads this comment"
 has '## CRITICAL (review deeply)' core/orchestrate/review.md "the list of critical areas"
 has 'OWNER-OK' core/orchestrate/log-reads.md "production reads"
+has 'under `Shortcuts` in the PR body' core/orchestrate/builder-rules.md "the diff guard refuses a new shortcut that only a comment explains"
 [ ! -d core/agents ] || fail "core/agents/ is back: there are no predefined agents (owner)"
 # Every page a rule names exists, and no removed file is named.
 for f in $(cat $RULES | grep -oE '~/\.claude/(orchestrate|commands|gate|playbooks|skills/master-dispatch)/[A-Za-z0-9_./-]+\.(md|sh|mjs|js)' | sort -u); do

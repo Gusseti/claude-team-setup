@@ -8,8 +8,9 @@ exports.run = (name, base, scenario) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
   const fwd = (...p) => path.join(dir, ...p).replace(/\\/g, '/');
   const write = (file, text) => { fs.mkdirSync(path.dirname(fwd('repo', file)), { recursive: true }); fs.writeFileSync(fwd('repo', file), text); };
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0' };
-  for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith('TEAM_') || k.startsWith('GIT_')) delete env[k];
+  Object.assign(env, { GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0' });
   Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TEAM_GH_REPO: 'o/r', TEAM_INTEGRATION_BRANCH: 'main' });
   const git = (...a) => execFileSync('git', a, { cwd: fwd('repo'), encoding: 'utf8', env }).trim();
   const commit = (files) => {
