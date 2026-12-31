@@ -109,10 +109,14 @@ function asserts(src, mask) {
 
 const PROOF = /\b(expect|assert)\w*\s*(<[^<>()]*>)?\s*[.(]|\.\s*(expect|should)\w*\b|\.\s*verify(AndRestore)?\s*\(\s*\)|\btd\s*\.\s*verify\b|\b(getBy|getAllBy|findBy|findAllBy)[A-Z]\w*|\bwaitFor\w*\s*\(|\bt\s*\.\s*(is|ok|equal|deepEqual|true|false|throws|rejects)\b|\bthrow\b|(?<![\w$.])fail\s*\(/;
 
+// A definition read through an import: it may be the code under test, where a throw or a find is no assert.
+const IMPORTED_PROOF = /\b(expect|assert)\s*(<[^<>()]*>)?\s*[.(]|\.\s*expect\s*\(|\.\s*should\b|\.\s*verify(AndRestore)?\s*\(\s*\)|\btd\s*\.\s*verify\b|\b(screen|within\s*\([^()]*\))\s*\.\s*(get|getAll|find|findAll)By[A-Z]\w*|(?<![\w$.])(get|getAll|find|findAll)By(Role|LabelText|PlaceholderText|Text|DisplayValue|AltText|Title|TestId)\b|\bwaitForElementToBeRemoved\s*\(|\bpage\s*\.\s*waitFor\w*\s*\(|\.\s*waitFor\s*\(|\bt\s*\.\s*(is|ok|equal|deepEqual|true|false|throws|rejects)\b/;
+
 const withoutHollow = (body) => body
   .replace(/(?<![\w$.])expect(\s*\.\s*(soft|poll))?\s*(<[^<>()]*>)?\s*\(/g, (call, soft, kind, type, at) => {
     const end = closing(body, at + call.length - 1);
-    return end < 0 || /^\s*\??\./.test(body.slice(end + 1, end + 100)) ? call : ' '.repeat(call.length);
+    const kept = /(?<![=!<>])=\s*$/.test(body.slice(Math.max(0, at - 40), at));
+    return end < 0 || kept || /^\s*\??\./.test(body.slice(end + 1, end + 100)) ? call : ' '.repeat(call.length);
   })
   .replace(/(?<![\w$.])expect\s*\.\s*assertions\s*\(\s*0\s*\)/g, ' ');
 
@@ -140,7 +144,9 @@ function bodyEnd(mask, i) {
   return -1;
 }
 
-export function provers(src, mask, known = []) {
+export const importedProvers = (src, mask, known) => provers(src, mask, known, IMPORTED_PROOF);
+
+export function provers(src, mask, known = [], proof = PROOF) {
   const defs = [];
   for (const { rx, back, member, method, name } of DEFS) {
     for (const m of mask.matchAll(rx)) {
@@ -154,17 +160,17 @@ export function provers(src, mask, known = []) {
     }
   }
   const names = new Set(known);
-  const asserted = [...assertImports(src).keys()];
+  const asserted = [...assertImports(src).keys(), ...(proof === IMPORTED_PROOF ? libraryAsserts(src) : [])];
   for (let grew = true; grew;) {
     grew = false;
-    for (const d of defs) if (!names.has(d.name) && proofIn(d.body, names, asserted)) { names.add(d.name); grew = true; }
+    for (const d of defs) if (!names.has(d.name) && proofIn(d.body, names, asserted, proof)) { names.add(d.name); grew = true; }
   }
   return names;
 }
 
 const calls = (body, list) => list.length > 0 && new RegExp(String.raw`(?<![\w$.])(${list.map((n) => n.replace(/\$/g, '\\$')).join('|')})(\s*\??\.\s*[\w$]+)*\s*(\?\.)?\s*(<[^<>()]*>)?\s*\(`).test(body);
 
-const proofIn = (body, names, asserted) => PROOF.test(withoutHollow(body))
+const proofIn = (body, names, asserted, proof = PROOF) => proof.test(withoutHollow(body))
   || calls(body, asserted)
   || (body.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || []).some((word) => names.has(word))
   || [...body.matchAll(/\.\s*([\w$]+)\s*(?:<[^<>()]*>)?\s*\(/g)].some((m) => names.has(`.${m[1]}`));
@@ -180,6 +186,11 @@ export function bound(clause) {
   const whole = /^\s*(?:\*\s*as\s+)?([\w$]+)/.exec(clause.replace(/\{[^}]*\}/, ''))?.[1];
   return { named, whole };
 }
+
+const libraryAsserts = (src) => importsOf(src)
+  .filter(({ spec }) => !/^\.{1,2}\//.test(spec))
+  .flatMap(({ clause }) => { const { named, whole } = bound(clause); return [...named.map(([, as]) => as), whole]; })
+  .filter((name) => /^(assert|expect)/.test(name || ''));
 
 const BUILT_IN = /^(page|request|context|browser|browserName|playwright|expect|assert|t)$/;
 

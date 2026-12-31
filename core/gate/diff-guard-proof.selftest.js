@@ -167,6 +167,45 @@ run('diff-guard-proof.selftest', { 'tests/a.test.ts': old }, ({ pr, red, green }
   const excused = green({ body: 'Test changes:\n- tests/e.test.ts: these only prove that nothing throws\n' });
   assert.strictEqual(excused.match(/^NAMED ASSERT-NONE/gm).length, 4, excused);
 
+  const checked = [
+    'it(\'creates\', async () => { await createOrder(1); });',
+    'it(\'a\', () => { verifyToken(\'a\'); });',
+    'it(\'a\', () => { guarded(1); });',
+    'it(\'a\', () => { const s = new Set(); s.add(1); });',
+    'it(\'a\', () => { lookup(repo); });',
+    'it(\'a\', () => { totals(order); });',
+  ];
+  pr({
+    'src/order.ts': lines(
+      'export async function createOrder(x) { if (!x) throw new Error(\'no order\'); return x; }',
+      'export function verifyToken(t) { if (!t) throw new Error(\'bad token\'); }',
+      'function assertOwner(x) { if (!x) throw new Error(\'not yours\'); }',
+      'export function guarded(x) { assertOwner(x); return x; }',
+      'export class Cart { add(x) { if (!x) throw new Error(\'nothing\'); } }',
+      'export const lookup = (repo) => repo.findById(1);',
+      'export const totals = (order) => order.expected.reduce(sum, order.shouldCount());',
+    ),
+    'tests/o.test.ts': lines('import { createOrder, verifyToken, guarded, Cart, lookup, totals } from \'../src/order\';', ...checked),
+  });
+  const unproven = red([]);
+  checked.forEach((c, i) => assert.match(unproven, at('ASSERT-NONE', 'tests/o.test.ts', i + 2), c));
+
+  pr({
+    'tests/support/rules.ts': lines(
+      'import { assertSucceeds } from \'@firebase/rules-unit-testing\';',
+      'export const canRead = (doc) => assertSucceeds(doc.get());',
+    ),
+    'tests/l.test.ts': lines(
+      'import { canRead } from \'./support/rules\';',
+      'const must = (a) => { if (!a) throw new Error(\'missing\'); };',
+      'it(\'a\', async () => { await canRead(doc()); });',
+      'it(\'a\', () => { must(load()); });',
+      'it(\'a\', () => { const e = expect(load()); e.toBe(1); });',
+      'it(\'a\', () => { let soft; soft = expect.soft(load()); soft.toBe(1); });',
+    ),
+  });
+  assert.doesNotMatch(green(), /^ASSERT-/m);
+
   const constant = [
     'expect(5).toBeGreaterThan(3);',
     'expect(\'abc\').toContain(\'a\');',

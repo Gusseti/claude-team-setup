@@ -64,6 +64,24 @@ run('diff-guard-comment.selftest', { 'src/a.ts': 'export const a = 1;\n' }, ({ p
   });
   assert.doesNotMatch(green(), /^COMMENT/m);
 
+  const orders = [
+    { 'src/env.test.js': lines('/**', ' * @jest-environment <rootDir>/support/env.js', ' * @jest-environment-options {"url": "http://localhost/"}', ' */', 'export const a = 1;') },
+    { 'src/p.jsx': lines('// prettier-ignore-attribute (mouseover|click)', 'export const p = 1;') },
+    { 'src/e.js': lines('// eslint-enable -- the block above needs the console', '/* eslint-enable no-console, no-alert -- the block above needs both */', 'export const e = 1;') },
+    { 'fmt.py': lines('x = [1,2]  # fmt: skip  # noqa', 'y = [3,4]  # fmt: skip  # noqa: E231, E501  # type: ignore[misc]') },
+  ];
+  for (const files of orders) {
+    pr(files);
+    assert.doesNotMatch(green(), /^COMMENT/m);
+  }
+  pr({
+    'src/env.test.js': lines('// @jest-environment jsdom and then we loop over the rows', 'export const a = 1;'),
+    'src/p.jsx': lines('// prettier-ignore-attribute (this loops over the rows)', 'export const p = 1;'),
+    'src/e.js': lines('// eslint-enable -- off for now', 'export const e = 1;'),
+    'fmt.py': lines('x = [1,2]  # fmt: skip  # this loops over the rows'),
+  });
+  red([/^COMMENT src\/env\.test\.js:1:/m, /^COMMENT src\/p\.jsx:1:/m, /^COMMENT src\/e\.js:1:/m, /^COMMENT fmt\.py:1:/m]);
+
   pr({
     'tool.py': lines('# /// script', '# this loops over the rows', '# ///', 'x = 1'),
     'open.py': lines('# /// script', '# dependencies = []', 'x = 1'),

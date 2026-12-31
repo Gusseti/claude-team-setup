@@ -23,8 +23,9 @@
 //   ASSERT-CONSTANT  an assert that is true whatever the code does: only literals and operators, or a value against
 //                    itself. An equality or truth check of two literals that always fails is not reported.
 //   ASSERT-NONE      a test without any assert. An expect without a matcher is none, and a helper counts only when its
-//                    definition (local or through a relative import) asserts; a call that cannot be followed (a path
-//                    alias, import(), a table of functions, an instance of an unknown class, a test fixture) passes.
+//                    definition (local or through a relative import) asserts; a throw counts only in the test file
+//                    itself. A call that cannot be followed (a path alias, import(), a table of functions, an instance
+//                    of an unknown class, a test fixture) passes.
 //                    Named in "Test changes" it prints as NAMED and does not fail.
 //
 // Comments (key TEAM_COMMENT_GUARD), on added lines of code files (JavaScript, TypeScript, Vue, Svelte, Rust, Python,
@@ -59,7 +60,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { team, parseText } from './config.mjs';
 import { langOf, scan } from './source-scan.mjs';
-import { weakProofs, provers, importsOf, bound, skips } from './test-proof.mjs';
+import { weakProofs, importedProvers, importsOf, bound, skips } from './test-proof.mjs';
 
 const die = (m) => { console.error(`diff-guard: ${m}`); process.exit(2); };
 const o = {};
@@ -239,11 +240,11 @@ const takeOld = (c) => {
 };
 
 const BARE = {
-  js: /^(prettier-ignore(-start|-end|-attribute(\s+[\w:@.-]+)?)?|eslint-enable(\s+[\w@/-]+(\s*,\s*[\w@/-]+)*)?,?|noinspection\s+\w+(\s*,\s*\w+)*|cspell:\s*((disable|enable)(-next-line|-line)?|(words?|ignore|ignore-?words|locale|language|dictionar(y|ies)|ignoreRegExp|includeRegExp|enableCompoundWords|disableCompoundWords|allowCompoundWords)\b.*)|@ts-(nocheck|check)|@(type|satisfies)\s*\{.*\}|[#@]__[A-Z_]+__|@jsx\w*\s+[\w$.@/-]+|@(jest|vitest)-environment\s+[\w@./-]+|# source(Mapping)?URL=\S+)$/,
-  py: /^(fmt|isort):\s*(off|on|skip|skip_file|split)$/,
+  js: /^(prettier-ignore(-start|-end|-attribute(\s+([\w:@.-]+|\([\w:@.[\]-]+(\s*[|,]\s*[\w:@.[\]-]+)*\)))?)?|eslint-enable(\s+[\w@/-]+(\s*,\s*[\w@/-]+)*)?,?|noinspection\s+\w+(\s*,\s*\w+)*|cspell:\s*((disable|enable)(-next-line|-line)?|(words?|ignore|ignore-?words|locale|language|dictionar(y|ies)|ignoreRegExp|includeRegExp|enableCompoundWords|disableCompoundWords|allowCompoundWords)\b.*)|@ts-(nocheck|check)|@(type|satisfies)\s*\{.*\}|[#@]__[A-Z_]+__|@jsx\w*\s+[\w$.@/-]+|@(jest|vitest)-environment\s+\S+|@(jest|vitest)-environment-options\s*\{.*\}|# source(Mapping)?URL=\S+)$/,
+  py: /^(fmt|isort):\s*(off|on|skip|skip_file|split)(\s*#\s*(noqa(:\s*[A-Z]+\d+([,\s]+[A-Z]+\d+)*)?|type:\s*ignore(\[[\w,\s-]*\])?|(fmt|isort):\s*(off|on|skip)|pylint:\s*[\w-]+=[\w-]+(\s*,\s*[\w-]+)*|pragma:\s*no ?(cover|branch)))*$/,
 };
 const DIRECTIVE = {
-  js: /^(eslint-disable(-next-line|-line)?(\s|$)|eslint-env\s|eslint\s+[\w@/-]+\s*:|oxlint-|biome-ignore|deno-lint-ignore|@ts-(ignore|expect-error)\b|(istanbul|c8|v8) ignore|webpack[A-Z]\w+\s*:|turbopack[A-Z]\w+\s*:|@vite-ignore|stylelint-)/,
+  js: /^(eslint-disable(-next-line|-line)?(\s|$)|eslint-enable(\s+[\w@/-]+(\s*,\s*[\w@/-]+)*)?\s+--(\s|$)|eslint-env\s|eslint\s+[\w@/-]+\s*:|oxlint-|biome-ignore|deno-lint-ignore|@ts-(ignore|expect-error)\b|(istanbul|c8|v8) ignore|webpack[A-Z]\w+\s*:|turbopack[A-Z]\w+\s*:|@vite-ignore|stylelint-)/,
   sh: /^shellcheck\s+(disable|enable|source|shell)=/,
   py: /^(noqa\b|type:\s*(ignore\b|[\w.]+(\[.*\])?$)|pylint:|pyright:|mypy:|ruff:|flake8:|pragma:\s*no ?(cover|branch)|nosec\b|-\*-|coding[:=])/,
   rs: /^(cbindgen:|grcov-excl|tarpaulin:|SAFETY:\s*\S)/,
@@ -425,7 +426,7 @@ const provedBy = (file, spec) => {
       else for (const [name, as] of bound(`{${list}}`).named) if (inner.has(name) || inner.has(`.${name}`) || (name === 'default' && inner.size)) names.add(as);
       for (const n of inner) if (n.startsWith('.')) names.add(n);
     }
-    for (const n of provers(text, scan(text, 'js', target).mask, imported(target, text).names)) names.add(n);
+    for (const n of importedProvers(text, scan(text, 'js', target).mask, imported(target, text).names)) names.add(n);
     return names;
   }
   return null;
