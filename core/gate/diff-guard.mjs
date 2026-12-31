@@ -237,13 +237,22 @@ const allowed = (x, c, help) => (c.line === 1 && c.raw.startsWith('#!'))
   || (x.lang === 'gd' && /^#(end)?region\b/.test(c.raw))
   || LICENCE.test(c.text);
 
-const PATTERNS = (lines) => lines.flatMap((t, i) => {
-  const split = /\bcatch\s*(\([^)]*\))?\s*\{\s*$/.test(t) && /^\s*\}/.test(lines[i + 1] || '');
-  const kind = /\bas\s+unknown\s+as\b/.test(t) ? '`as unknown as`'
-    : /eslint-disable/.test(t) ? 'an eslint-disable comment'
-    : split || /\bcatch\s*(\([^)]*\))?\s*\{\s*\}/.test(t) || /\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)/.test(t) ? 'an empty catch' : null;
-  return kind ? [{ kind, line: i + 1, last: i + 1, key: `${kind} ${t.trim()}` }] : [];
-});
+const PATTERNS = (src, { mask, comments }) => {
+  const code = mask.split('\n'), text = src.split('\n');
+  const off = new Set(comments.filter((c) => /eslint-disable/.test(c.text)).map((c) => c.line));
+  return code.flatMap((t, i) => {
+    let close = 0;
+    if (/\bcatch\s*(\([^)]*\))?\s*\{\s*$|\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*$/.test(t)) {
+      let j = i + 1;
+      while (j < code.length && !code[j].trim()) j++;
+      if (/^\s*\}/.test(code[j] || '')) close = j + 1;
+    }
+    const kind = /\bas\s+unknown\s+as\b/.test(t) ? '`as unknown as`'
+      : off.has(i + 1) ? 'an eslint-disable comment'
+      : close || /\bcatch\s*(\([^)]*\))?\s*\{\s*\}/.test(t) || /\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)/.test(t) ? 'an empty catch' : null;
+    return kind ? [{ kind, line: i + 1, last: kind === 'an empty catch' && close ? close : i + 1, key: `${kind} ${text[i].trim()}` }] : [];
+  });
+};
 
 const newOnes = (find) => {
   const found = code.map((x) => {
@@ -272,9 +281,9 @@ for (const x of code) {
   const fresh = x.newScan.comments.filter((c) => x.added.has(c.line) && !takeOld(c));
   const help = helpLines(x);
   const bad = [], empty = [], good = new Set();
-  let lastWhy = 0;
+  let lastWhy = -9;
   for (const c of fresh) {
-    if (shortcut && /\bshortcut:\s*\S/.test(c.text)) { markers.set(`${x.path}:${c.line}`, x); good.add(c.id); continue; }
+    if (shortcut && /(?<!["'`])\bshortcut:\s*[^\s"'`]/.test(c.text)) { markers.set(`${x.path}:${c.line}`, x); good.add(c.id); continue; }
     if (allowed(x, c, help)) { good.add(c.id); continue; }
     if (!c.text) { empty.push(c); continue; }
     const why = /^why:\s*(.*)$/i.exec(c.text);
@@ -294,7 +303,7 @@ for (const x of code) {
   bad.push(...empty.filter((c) => !good.has(c.id) || failing.has(c.id)));
   const lines = [...new Map(bad.sort((a, b) => a.line - b.line).map((c) => [c.line, c])).values()];
   for (let i = 0, j; i < lines.length; i = j) {
-    for (j = i + 1; j < lines.length && lines[j].line === lines[j - 1].line + 1; j++);
+    for (j = i + 1; j < lines.length && lines[j].line === lines[j - 1].line + 1 && (lines[j].id === lines[j - 1].id || (lines[j].own && lines[j - 1].own)); j++);
     const first = lines.slice(i, j).find((c) => c.text);
     add('COMMENT', x.path, lines[i].line, `${j - i > 1 ? `${j - i} added comment lines` : 'an added comment'}${first ? ` ("${first.text.slice(0, 50)}")` : ''}; remove it, or one line "why: <reason outside the code>"`, { warn: COMMENTS === 'warn' });
   }
@@ -303,7 +312,7 @@ if (whys.length > 5 && COMMENTS !== 'off') add('COMMENT-LIMIT', whys[5].x.path, 
 
 if (SHORTCUTS !== 'off') {
   const shortcut = (path, line, what) => add('SHORTCUT', path, line, `${what}; a new shortcut passes only when the PR body names the file and the reason under "Shortcuts"`, { named: isNamed(shortcuts, path), warn: SHORTCUTS === 'warn' });
-  const patterns = newOnes((x, side) => (CODE_RE.test(x.path) && !(IGNORE_RE && IGNORE_RE.test(x.path)) ? PATTERNS(x[side].split('\n')) : []));
+  const patterns = newOnes((x, side) => (CODE_RE.test(x.path) && !(IGNORE_RE && IGNORE_RE.test(x.path)) ? PATTERNS(x[side], side === 'now' ? x.newScan : x.oldScan) : []));
   for (const hit of patterns) {
     markers.delete(`${hit.x.path}:${hit.line}`);
     markers.delete(`${hit.x.path}:${hit.line - 1}`);

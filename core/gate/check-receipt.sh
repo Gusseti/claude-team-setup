@@ -146,8 +146,9 @@ if [ "$dmode" != off ]; then
   dsum="$(printf '%s\n' "$dout" | grep -v '^[[:space:]]*$' | tail -1)"
   dfail=""
   if [ "$drc" = 0 ]; then dres="PASS"; elif [ "$dmode" = warn ]; then dres="WARN (exit $drc)"; else dres="FAIL (exit $drc)"; dfail=1; fi
-  dgline="- $dres: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
-  [ "$drc" = 0 ] || dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
+  dgline="- $dres: diff guards (test weakening, empty tests, comments, shortcuts): ${dsum:0:200}"$'\n'
+  dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|ASSERT-|COMMENT|SHORTCUT |WARN )' | head -10 | sed 's/^/  - /')"
+  [ -z "$dgextra" ] || dgextra+=$'\n'
   if [ -n "$dfail" ] && [ -z "$quick" ]; then
     printf 'Check: FAIL (head %s), nothing posted (the diff guard failed before any command ran)\n%s%s' "$head" "$dgline" "$dgextra"; exit 1
   fi
