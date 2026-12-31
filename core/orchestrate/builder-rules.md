@@ -40,7 +40,7 @@ Map every line of the brief: `E1: <test file> > <test name>`, or `E1: manual: <s
 - **Texts.** Comments and docs you made false are fixed. Before you write "only", "all", "never" or a count, grep it. A value a record stored earlier: the release note says what happens to old records.
 - **Speed.** A changed list query is timed on about 10,000 rows, before and after.
 - **Scripts that change files or data:** dry run by default, counts printed, a second run changes nothing, what is unclear is listed and not touched. The dry-run diff of a script that changes many files is reviewed before it is applied. Try a guard or parser on every form it must catch and on one it must not.
-- No new `any`, empty catch or lint-disable without `shortcut: <reason>` beside it.
+- No new `any`. A new empty catch, `as unknown as`, `eslint-disable` or `shortcut:` comment fails the diff guard unless a line under `Shortcuts` in the PR body names the file and the reason; a comment beside it does not help. Put that line in your report.
 
 ## Report
 

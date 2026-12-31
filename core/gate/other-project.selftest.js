@@ -64,7 +64,7 @@ case "$*" in *'"done":true'*/landing|*/landing/step) echo '{"status":"ok"}' ;; *
     TEAM_REPO: fwd('mine'), TEAM_GH_REPO: 'o/mine', TEAM_INTEGRATION_BRANCH: 'staging', TEAM_ROLE: 'owner',
     TEAM_WORKTREES_DIR: fwd('mine/trees'), TEAM_RELATED_TESTS_CMD: 'echo mine; exit 9', TEAM_TEST_CMD: 'exit 9',
     TEAM_VERSION_URL: 'https://mine.invalid/version', TEAM_LAND_RAILWAY: 'p staging api', TEAM_LAND_HOLD_RE: '.',
-    TEAM_CORE_PATHS_CMD: 'exit 9', TEAM_UNTESTED_CHANGES_CMD: 'exit 9', TEAM_DIFF_GUARDS: 'off', TEAM_SYMBOL_TESTS_MODE: 'off',
+    TEAM_CORE_PATHS_CMD: 'exit 9', TEAM_UNTESTED_CHANGES_CMD: 'exit 9', TEAM_DIFF_GUARDS: 'off', TEAM_RED_PROOF: 'off', TEAM_SYMBOL_TESTS_MODE: 'off',
     TEAM_RED_FIRST_MODE: 'off', TEAM_MERGE_GUARD_BODY: 'off', TEAM_TMP_DIR: fwd('tmp'),
   };
   write('machine.env', Object.entries(machine).map(([k, v]) => `${k}="${v}"\n`).join(''));

@@ -8,8 +8,8 @@
 # The project's own checks (owner 2026-12-22): .claude/team/checks.json of the worktree lists the checks every PR gets, with the paths
 # they are for (checks.mjs). A call without --delta adds the ones this diff needs; a typed command that is one of them runs once.
 # The quick ones among them (guards, types, lint) run first, all at once, and a red one ends the call before anything long
-# starts, with every fault and how to repair it. --quick runs only those and the diff guard, and posts nothing: run it before the
-# review and the full check. Its passes are kept for the full check of the same head.
+# starts, with every fault and how to repair it. --quick runs only those, the diff guard and the red proof, and posts nothing:
+# run it before the review and the full check. Its passes are kept for the full check of the same head.
 # A test list too long for one command line goes into a file: 'cd tests && bash ~/.claude/gate/jt.sh --files-from <file>'.
 # Each command is one bash command line, run from the top of the worktree.
 # All at once (owner 2026-12-15, replaces the lanes of 2026-11-26): every command of a phase starts at once and the test
@@ -57,6 +57,11 @@
 # Diff guards (owner decisions 2026-11-29; since owner 2026-12-06 they run BEFORE any command, learn B562-1: a finding in block mode ends the call with no command run): diff-guard.mjs reads the diff of HEAD against
 # origin/<TEAM_INTEGRATION_BRANCH> and the PR body (test weakening and shortcuts on added lines; see its head) and adds
 # one line. Machine key TEAM_DIFF_GUARDS: block (the default: a finding fails the receipt), warn (a WARN line) or off.
+# Red proof (issue #23): after the commands passed (not on a delta check), red-proof.mjs runs the test files the PR adds or
+# changes against the code as it was before the PR, in a copy outside the worktree, and adds one line: a new test that is
+# green there too fails the check. Machine or project key TEAM_RED_PROOF: block (the default), warn (a WARN line) or off. The
+# project file is read as it is at the merge base, so a switch counts once it is merged; a call that does not run it says so.
+# A line that says NOT PROVEN, DECLARED or INFO fails nothing and is no pass; its head says what each means.
 # Related tests, which the check runs by itself: the machine key TEAM_RELATED_TESTS_CMD names the project's
 # command that lists the tests of the changed files. A full check calls it with `--list --split <folder>`; it writes the
 # tests that need the real database to rdb.txt and the others to plain.txt, relative to TEAM_RELATED_RUN_DIR (default the
@@ -91,6 +96,7 @@
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+renv="${TEAM_RED_PROOF:-}"   # as the environment had it: config.sh puts the branch's project file over it
 . "$gate/config.sh"
 gh() { timeout -k 10 120 gh "$@"; }   # a call that hangs would keep the turn of a landing for ever
 dry=""; delta=""; serial=""; fresh=""; all=""; quick=""
@@ -146,8 +152,9 @@ if [ "$dmode" != off ]; then
   dsum="$(printf '%s\n' "$dout" | grep -v '^[[:space:]]*$' | tail -1)"
   dfail=""
   if [ "$drc" = 0 ]; then dres="PASS"; elif [ "$dmode" = warn ]; then dres="WARN (exit $drc)"; else dres="FAIL (exit $drc)"; dfail=1; fi
-  dgline="- $dres: diff guards (test weakening, shortcuts): ${dsum:0:200}"$'\n'
-  [ "$drc" = 0 ] || dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|SHORTCUT )' | head -10 | sed 's/^/  - /')"$'\n'
+  dgline="- $dres: diff guards (test weakening, empty tests, comments, shortcuts): ${dsum:0:200}"$'\n'
+  dgextra="$(printf '%s\n' "$dout" | grep -E '^(TEST-|ASSERT-|COMMENT|SHORTCUT |WARN )' | head -10 | sed 's/^/  - /')"
+  [ -z "$dgextra" ] || dgextra+=$'\n'
   if [ -n "$dfail" ] && [ -z "$quick" ]; then
     printf 'Check: FAIL (head %s), nothing posted (the diff guard failed before any command ran)\n%s%s' "$head" "$dgline" "$dgextra"; exit 1
   fi
@@ -163,6 +170,11 @@ kill_trees() { local p; for p in $(cat "$run/pids" 2>/dev/null); do [ -e "/proc/
 trap 'kill_trees; kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
 trap 'exit 130' INT TERM HUP
 ( while kill -0 $$ 2>/dev/null; do team_nap 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
+# The red proof switch: the project file counts as it is at the merge base, so a PR cannot turn off its own check.
+rbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"; renvf="$TEAM_PROJECT_ENV"
+case "$renvf" in "$top"/*) git show "${rbase:-no-merge-base}:${renvf#"$top"/}" > "$run/base.env" 2>/dev/null; renvf="$run/base.env" ;; esac
+rmode="$(export TEAM_PROJECT_ENV="$renvf"; unset TEAM_RED_PROOF; [ -z "$renv" ] || export TEAM_RED_PROOF="$renv"; . "$gate/config.sh" > /dev/null 2>&1; printf '%s' "${TEAM_RED_PROOF:-block}")"
+rsrc="this computer's settings"; ! grep -qE "^[[:space:]]*(export[[:space:]]+)?TEAM_RED_PROOF=[\"']?off" "$renvf" 2>/dev/null || rsrc="project file"
 # jest_run <command>: a run of jt.sh, typed as itself or as slipway test.
 jest_run() { [[ $1 =~ jt\.sh|slipway(\.sh)?\ +test|slipway-test\.sh ]]; }
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
@@ -283,7 +295,10 @@ if [ -z "$delta" ]; then
   if [ -n "$TEAM_OTHER_PROJECT" ] && [ -z "$quick" ] && [ -n "${TEAM_TEST_CMD:-}" ]; then
     printf '%s\n' "${cmds[@]}" | grep -qxF -- "$TEAM_TEST_CMD" || cmds+=("$TEAM_TEST_CMD")
   fi
-  [ -z "$quick" ] || [ "$quick_n" -gt 0 ] || { echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"; [ -z "${dfail:-}" ]; exit $?; }
+  if [ -n "$quick" ] && [ "$quick_n" = 0 ]; then
+    echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"
+    [ "$rmode" != off ] || { echo "- INFO: red proof: off ($rsrc)"; [ -z "${dfail:-}" ]; exit $?; }
+  fi
 fi
 # show_faults <index>: every fault of a failed command, and how to repair it.
 show_faults() { echo "== ${cmds[$1]}"; node "$checks" faults "$(native "$run/$1.out")"; }
@@ -336,7 +351,7 @@ if [ -z "$quick$delta" ] && [ -n "${TEAM_RELATED_TESTS_CMD:-}" ]; then
   [ ! -s "$wl/plain.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --files-from \"$wl/plain.txt\"")
   [ ! -s "$wl/rdb.txt" ] || cmds+=("cd \"$wdir\" && bash \"$gate/jt.sh\" --rdb --files-from \"$wl/rdb.txt\"")
 fi
-if [ "${#cmds[@]}" = 0 ]; then
+if [ "${#cmds[@]}" = 0 ] && [ -z "$quick" ]; then
   echo "check-receipt: refused: this diff needs no check of the project and has no related test, so there is nothing to run. Type a test command, or post \"No-check (head ${head:0:9}): <reason>\" on the PR" >&2; exit 2
 fi
 # Two phases (owner 2026-11-27): first every cheap command (type checks, lint, guards and every jt.sh run without
@@ -474,9 +489,29 @@ if [ "$resume" != 0 ]; then
     sort -u "$run/$kh.ran" > "$st/$kh/ran"; printf '%s' "${stext[$kh]}" > "$st/$kh/cmd"
   done
 fi
+# Red proof (see the head of this file). It writes nothing in the worktree and takes its own places in the queue.
+rpline=""
+if [ "$rmode" = off ]; then rpline="- INFO: red proof: off ($rsrc)"$'\n'
+elif [ -n "$delta" ]; then rpline="- INFO: red proof: not run (a delta check)"$'\n'
+elif [ -n "$failed" ]; then rpline="- INFO: red proof: not run (a command failed)"$'\n'
+else
+  echo "check-receipt: red proof: the PR's new tests run against the code as it was before" >&2
+  if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$run/body" 2>/dev/null; then
+    rp=(node "$(native "$gate/red-proof.mjs")" --body-file "$(native "$run/body")")
+    [ "$resume" = 0 ] || ! mkdir -p "$st" || rp+=(--cache "$(native "$st")")
+    rout="$("${rp[@]}")"; rrc=$?
+  else rout="red-proof: could not read the body of PR #$pr"; rrc=2; fi
+  printf '%s\n' "$rout" >&2
+  rsum="$(printf '%s\n' "$rout" | grep -v '^[[:space:]]*$' | tail -1)"; rsum="${rsum#red-proof: }"
+  if [ "$rrc" != 0 ] && [ "$rmode" = warn ]; then rres="WARN (exit $rrc)"
+  elif [ "$rrc" != 0 ]; then rres="FAIL (exit $rrc)"; failed=1
+  else case "$rsum" in "PASS:"*) rres=PASS ;; "DECLARED:"*) rres=DECLARED ;; "NOTHING:"*) rres=INFO ;; *) rres="NOT PROVEN" ;; esac; fi
+  rpline="- $rres: red proof: ${rsum#*: }"$'\n'"$(printf '%s\n' "$rout" | grep -E '^(RED-PROOF|NAMED RED-PROOF|UNPROVEN) ' | head -10 | sed 's/^/  - /')"
+  rpline="${rpline%$'\n'}"$'\n'
+fi
 if [ -n "$quick" ]; then
   [ -z "${dfail:-}" ] || { failed=1; echo "The diff guard found:"; printf '%s' "$dgextra"; }
-  printf 'Quick checks: %s (head %s), nothing posted\n%s%s' "$([ -n "$failed" ] && echo FAIL || echo PASS)" "$head" "$lines" "$dgline"
+  printf 'Quick checks: %s (head %s), nothing posted\n%s%s%s' "$([ -n "$failed" ] && echo FAIL || echo PASS)" "$head" "$lines" "$dgline" "$rpline"
   [ -z "$failed" ] || exit 1
   # The review comes next: tell the Slipway app, for its Jobs page only. Short time limits, and every failure is ignored.
   if . "$gate/testdeck-client.sh" 2>/dev/null; then
@@ -485,7 +520,9 @@ if [ -n "$quick" ]; then
   fi
   exit 0
 fi
-if [ -n "$dgline" ] && [ -z "$failed" ]; then lines="$lines$dgline$dgextra"; fi
+# A red proof that failed still gets the diff guard's line: every command before it passed.
+if [ -n "$dgline" ] && { [ -z "$failed" ] || [ -n "$rpline" ]; }; then lines="$lines$dgline$dgextra"; fi
+lines="$lines$rpline"
 [ -z "$failed" ] && lines="$lines${relinfo:-}"
 # Red-first line (owner 2026-12-06, learn B653-1; learn R182): `jt-runlog.mjs check` over the test files the branch adds or
 # changes. A file with no failing run logged before the source change of its commit (NO-RED) is reported; the written

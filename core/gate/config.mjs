@@ -22,19 +22,22 @@ const VALID = {
   TEAM_SHARED_INSTALL_WORKTREE: wtName,
   TEAM_RDB_LANES: v => /^[0-9: ]*$/.test(v),
   TEAM_RDB_DB_NAME: v => /^[A-Za-z0-9_]*$/.test(v),
+  TEAM_RED_PROOF: v => /^(block|warn|off)$/.test(v),
 };
 const validProject = (k, v) => !VALID[k] || VALID[k](v);
 
-function parse(file, accept = () => true) {
+export function parseText(text, accept = () => true) {
   const vals = {};
-  try {
-    for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-      const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
-      const v = m ? m[2] ?? m[3] ?? m[4] ?? '' : '';
-      if (m && accept(m[1], v)) vals[m[1]] = v;
-    }
-  } catch { /* no file: the next layer answers */ }
+  for (const l of text.split(/\r?\n/)) {
+    const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
+    const v = m ? m[2] ?? m[3] ?? m[4] ?? '' : '';
+    if (m && accept(m[1], v)) vals[m[1]] = v;
+  }
   return vals;
+}
+
+function parse(file, accept = () => true) {
+  try { return parseText(fs.readFileSync(file, 'utf8'), accept); } catch { return {}; }
 }
 
 function gitDirs(cwd) {
@@ -76,7 +79,7 @@ function sameFolder(a, b) {
   return !!a && !!b && real(a) !== '' && real(a) === real(b);
 }
 
-const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD']);
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD', 'TEAM_RED_PROOF']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
 export function teamConfig(cwd = process.cwd()) {
