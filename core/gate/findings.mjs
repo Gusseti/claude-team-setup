@@ -9,7 +9,7 @@
 //   - [<kind>] <finding> -> one-off: <why no check can see it>
 // A blocking finding is one item of a list after the verdict, or after "Blocking": numbered or with bullets, or numbered
 // headings. A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, and a bullet list at a new
-// paragraph. Every verdict adds its items; the same item in a later one (line numbers aside) counts once, and a later one
+// paragraph or a list that starts again. Every verdict adds its items; the same item in a later one (line numbers aside) counts once, and a later one
 // also leaves out what it lists as fixed or still open, or under "The first review". A first verdict holds at least one, and
 // at least the number it states ("2 blocking"); a later one without a list adds none.
 // check: a file the PR adds or changes and no document; an approving verdict comment after the request says
@@ -51,7 +51,7 @@ const itemsOf = (body, later) => {
   let on = true;
   let broken = false;
   let blank = false;
-  let numbered = null;
+  let kind = null;
   let last = 0;
   for (const line of lines.slice(at + 1)) {
     if (!line.trim()) { blank = true; continue; }
@@ -60,9 +60,10 @@ const itemsOf = (body, later) => {
     const item = ITEM.exec(line);
     if (item) {
       const number = Number(item[1] || item[2] || 0);
-      if (/^\**(?:not|non)[- ]blocking/i.test(item[3])) on = false;
-      if (!on || (numbered && !number) || (broken && !(numbered && number > last))) continue;
-      numbered = numbered ?? number > 0;
+      const own = item[2] ? 'heading' : item[1] ? 'number' : 'bullet';
+      if (/^\**(?:not|non)[- ]blocking/i.test(item[3]) || (broken && own === 'number' && kind === 'number' && number <= last)) on = false;
+      if (!on || (kind === 'heading' && own !== 'heading') || (kind === 'number' && own === 'bullet') || (broken && (kind === 'bullet' || number <= last))) continue;
+      kind = kind || own;
       last = number;
       broken = false;
       if (!(later && DONE.test(item[3]))) items.push(item[3]);
@@ -72,17 +73,17 @@ const itemsOf = (body, later) => {
     const heading = /^\s*(#+)/.exec(line);
     const title = !!heading || /:[*_\s]*$/.test(line) || /^\s*(\*\*|__).+\1\s*$/.test(line);
     const wraps = !paragraph && !title;
-    if ((!wraps || numbered === null) && (OTHER.test(line) || (title && OTHER_TITLE.test(line)) || (later && EARLIER.test(line)))) on = false;
-    else if (title && NEW.test(line)) { on = true; broken = false; numbered = null; last = 0; }
+    if ((!wraps || !kind) && (OTHER.test(line) || (title && OTHER_TITLE.test(line)) || (later && EARLIER.test(line)))) on = false;
+    else if (title && NEW.test(line)) { on = true; broken = false; kind = null; last = 0; }
     else if (heading && at >= 0 && (!depth || heading[1].length <= depth)) on = false;
-    else if (!wraps && numbered !== null) broken = true;
+    else if (!wraps && kind) broken = true;
   }
   return items;
 };
 
 const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const NUMBER = `(\\d{1,2}|${NUMBERS.join('|')})\\s+(?:new\\s+)?blocking`;
-const STATED = new RegExp(`\\b${NUMBER}(?=\\s+(?:findings?|faults?|points?|issues?|problems?|bugs?|items?)\\b|\\s*(?:[:(),.;—–]|\\s-|$))`, 'i');
+const STATED = new RegExp(`(?<![#.])\\b${NUMBER}(?=\\s+(?:findings?|faults?|points?|issues?|problems?|bugs?|items?)\\b|\\s*(?:[:(),.;—–]|\\s-|$))`, 'i');
 const HEADLINE = new RegExp(`REQUEST(?:S|ED)?\\s+CHANGES|\\bverdict\\b|^[#*_>\\s-]*${NUMBER}`, 'i');
 const stated = (body) => Math.max(0, ...unfenced(body).filter((l) => HEADLINE.test(l)).map((l) => {
   const n = (STATED.exec(l) || [])[1];
