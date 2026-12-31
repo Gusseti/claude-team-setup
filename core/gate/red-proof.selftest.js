@@ -70,6 +70,8 @@ const { fwd, write, env, git, branch, start, done, proof, copies, end } = projec
   assert.strictEqual(r.rc, 1, r.out, 'the hint of a template says nothing');
   r = await proof('Test changes:\n- tests/new.test.js: regression guard, the total stays\n');
   assert.strictEqual(r.rc, 0, r.out); assert.match(r.out, /^NAMED RED-PROOF tests\/new\.test\.js > pins it:/m); assert.match(r.out, /^red-proof: DECLARED: 1 green test\(s\) named under Test changes/m);
+  r = await proof('Test changes are listed below.\n\n## Test changes\n- tests/new.test.js: regression guard, the total stays\n');
+  assert.strictEqual(r.rc, 0, r.out, 'a sentence that starts with the words is not the section, as diff-guard.mjs reads it');
   r = await proof('Test changes:\n- tests/new.test.js: covers the total\n');
   assert.strictEqual(r.rc, 1, r.out, 'naming a file without saying why it may be green is not enough');
 

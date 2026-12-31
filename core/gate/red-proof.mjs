@@ -93,7 +93,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 /** The lines of the "Test changes" section, as diff-guard.mjs reads it, without the comments of a template. */
 function testChanges(body) {
   const lines = body.replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '').split('\n');
-  const head = /^\s*(#+\s*)?\**test changes\**\s*:?/i;
+  const head = /^\s*(#+\s*)?\**test changes\**\s*(:|$)|^\s*#+\s*\**test changes\b/i;
   const at = lines.findIndex((l) => head.test(l));
   if (at < 0) return [];
   const out = [lines[at].replace(head, '')];
