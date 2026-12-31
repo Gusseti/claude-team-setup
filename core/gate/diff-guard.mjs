@@ -209,7 +209,7 @@ const takeOld = (c) => {
 const DIRECTIVE = {
   js: /^(\/\s*<reference\s|eslint-(disable|enable)(-next-line|-line)?(\s|$)|eslint-env\s|eslint\s+[\w@/-]+\s*:|oxlint-|biome-ignore|prettier-ignore|deno-lint-ignore|@ts-(ignore|expect-error|nocheck|check)\b|(istanbul|c8|v8) ignore|webpack[A-Z]\w+\s*:|turbopack[A-Z]\w+\s*:|@vite-ignore|[#@]__[A-Z_]+__$|@(jest|vitest)-environment\s|@jsx\w*\s|# source(Mapping)?URL=|@(type|satisfies)\s*\{.*\}$|cspell:|noinspection\s|stylelint-)/,
   sh: /^shellcheck\s+(disable|enable|source|shell)=/,
-  py: /^(noqa\b|type:\s*\S|pylint:|pyright:|mypy:|ruff:|flake8:|fmt:\s*(off|on|skip)|isort:|pragma:\s|nosec\b|-\*-|coding[:=])/,
+  py: /^(noqa\b|type:\s*(ignore\b|[\w.]+(\[.*\])?$)|pylint:|pyright:|mypy:|ruff:|flake8:|fmt:\s*(off|on|skip)|isort:|pragma:\s*no ?(cover|branch)|nosec\b|-\*-|coding[:=])/,
   rs: /^(cbindgen:|grcov-excl|tarpaulin:)/,
   gd: /^(gdlint|gdformat)\b.*:/,
 };
