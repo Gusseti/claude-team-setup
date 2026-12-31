@@ -6,7 +6,8 @@
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH
 #     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD (a command, but only `slipway test` and, in another project,
-#     the check run it, and both run the branch's own code anyway) TEAM_RED_PROOF (block, warn or off);
+#     the check run it, and both run the branch's own code anyway) TEAM_RED_PROOF (block, warn or off; check-receipt.sh reads it as it
+#     is at the merge base);
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
 #     worktree, the shared install or the test-database lanes): TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES.
 # Paths, other commands, TEAM_SETUP_ENV and TEAM_PROJECT_ENV come from the machine file or the environment only.

@@ -59,7 +59,8 @@
 # one line. Machine key TEAM_DIFF_GUARDS: block (the default: a finding fails the receipt), warn (a WARN line) or off.
 # Red proof (issue #23): after the commands passed (not on a delta check), red-proof.mjs runs the test files the PR adds or
 # changes against the code as it was before the PR, in a copy outside the worktree, and adds one line: a new test that is
-# green there too fails the check. Machine or project key TEAM_RED_PROOF: block (the default), warn (a WARN line) or off.
+# green there too fails the check. Machine or project key TEAM_RED_PROOF: block (the default), warn (a WARN line) or off. The
+# project file is read as it is at the merge base, so a switch counts once it is merged; a call that does not run it says so.
 # A line that says NOT PROVEN, DECLARED or INFO fails nothing and is no pass; its head says what each means.
 # Related tests, which the check runs by itself: the machine key TEAM_RELATED_TESTS_CMD names the project's
 # command that lists the tests of the changed files. A full check calls it with `--list --split <folder>`; it writes the
@@ -95,6 +96,7 @@
 # --dry-run prints the comment instead of posting it. Exit: 0 pass, 1 a command failed, 2 refused or could not post.
 set -u
 gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+renv="${TEAM_RED_PROOF:-}"   # as the environment had it: config.sh puts the branch's project file over it
 . "$gate/config.sh"
 gh() { timeout -k 10 120 gh "$@"; }   # a call that hangs would keep the turn of a landing for ever
 dry=""; delta=""; serial=""; fresh=""; all=""; quick=""
@@ -167,6 +169,11 @@ kill_trees() { local p; for p in $(cat "$run/pids" 2>/dev/null); do [ -e "/proc/
 trap 'kill_trees; kill $(jobs -p) 2>/dev/null; rm -rf "$run"' EXIT
 trap 'exit 130' INT TERM HUP
 ( while kill -0 $$ 2>/dev/null; do team_nap 3; done; kill_trees; rm -rf "$run" ) >/dev/null 2>&1 </dev/null &
+# The red proof switch: the project file counts as it is at the merge base, so a PR cannot turn off its own check.
+rbase="$(git merge-base "origin/$TEAM_INTEGRATION_BRANCH" HEAD 2>/dev/null)"; renvf="$TEAM_PROJECT_ENV"
+case "$renvf" in "$top"/*) git show "${rbase:-no-merge-base}:${renvf#"$top"/}" > "$run/base.env" 2>/dev/null; renvf="$run/base.env" ;; esac
+rmode="$(export TEAM_PROJECT_ENV="$renvf"; unset TEAM_RED_PROOF; [ -z "$renv" ] || export TEAM_RED_PROOF="$renv"; . "$gate/config.sh" > /dev/null 2>&1; printf '%s' "${TEAM_RED_PROOF:-block}")"
+rsrc="this computer's settings"; ! grep -qE "^[[:space:]]*(export[[:space:]]+)?TEAM_RED_PROOF=[\"']?off" "$renvf" 2>/dev/null || rsrc="project file"
 # jest_run <command>: a run of jt.sh, typed as itself or as slipway test.
 jest_run() { [[ $1 =~ jt\.sh|slipway(\.sh)?\ +test|slipway-test\.sh ]]; }
 # no_totals <output file>: a jt.sh run that printed no jest "Tests:" line with at least 1 test (learn R169).
@@ -289,7 +296,7 @@ if [ -z "$delta" ]; then
   fi
   if [ -n "$quick" ] && [ "$quick_n" = 0 ]; then
     echo "check-receipt: --quick: the project lists no quick check for this diff (.claude/team/checks.json)"
-    [ "${TEAM_RED_PROOF:-block}" != off ] || { [ -z "${dfail:-}" ]; exit $?; }
+    [ "$rmode" != off ] || { echo "- INFO: red proof: off ($rsrc)"; [ -z "${dfail:-}" ]; exit $?; }
   fi
 fi
 # show_faults <index>: every fault of a failed command, and how to repair it.
@@ -482,8 +489,11 @@ if [ "$resume" != 0 ]; then
   done
 fi
 # Red proof (see the head of this file). It writes nothing in the worktree and takes its own places in the queue.
-rmode="${TEAM_RED_PROOF:-block}"; rpline=""
-if [ "$rmode" != off ] && [ -z "$failed" ] && [ -z "$delta" ]; then
+rpline=""
+if [ "$rmode" = off ]; then rpline="- INFO: red proof: off ($rsrc)"$'\n'
+elif [ -n "$delta" ]; then rpline="- INFO: red proof: not run (a delta check)"$'\n'
+elif [ -n "$failed" ]; then rpline="- INFO: red proof: not run (a command failed)"$'\n'
+else
   echo "check-receipt: red proof: the PR's new tests run against the code as it was before" >&2
   if gh pr view "$pr" -R "$TEAM_GH_REPO" --json body -q .body > "$run/body" 2>/dev/null; then
     rp=(node "$(native "$gate/red-proof.mjs")" --body-file "$(native "$run/body")")
