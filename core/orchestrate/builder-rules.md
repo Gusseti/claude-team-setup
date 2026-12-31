@@ -18,15 +18,14 @@ Read this before your first edit. The project's rules for your kind of work are 
 
 Map every line of the brief: `E1: <test file> > <test name>`, or `E1: manual: <step> -> <what you saw>`, or `not run (<why>)`.
 
-- In a critical area (`review.md`) every E line has a test that was red before your change and covers every place the line names.
-- Elsewhere one such test for the main behaviour is enough; the other lines are `manual:`.
+- Every E line has an automatic proof that covers every place it names: a test that runs the code and was red without your change, or a command with a pass or fail (owner). `manual:` only when nothing can check it, with why.
 - `(regression guard)` marks a behaviour that stays; its test is green before and after.
 - A line that is not true, or only in part, makes the report `STATUS: PARTIAL`. Never drop one. A line about a build, a started server or a real database is proven on that thing, not on a mock.
 
 ## Tests
 
 - Copy the harness of the nearest tests. Test behaviour and the ways it fails: empty, limit, wrong role, other company, a dependency that breaks. Do not test what a mock was told to say, and do not read source code as text.
-- A test must be able to fail. Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion.
+- A test must be able to fail: never an assert that is true whatever the code does. Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion.
 - Race: hold the first call, prove the second one waits, then release it. Two calls in `Promise.all` prove nothing.
 - No real clock, network, randomness or fixed sleep. Wait for the effect itself.
 - Never weaken, skip or delete an assertion to get green. A recorded file is made again only when its diff is exactly your change.
