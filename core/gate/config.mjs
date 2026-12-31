@@ -25,16 +25,18 @@ const VALID = {
 };
 const validProject = (k, v) => !VALID[k] || VALID[k](v);
 
-function parse(file, accept = () => true) {
+export function parseText(text, accept = () => true) {
   const vals = {};
-  try {
-    for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-      const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
-      const v = m ? m[2] ?? m[3] ?? m[4] ?? '' : '';
-      if (m && accept(m[1], v)) vals[m[1]] = v;
-    }
-  } catch { /* no file: the next layer answers */ }
+  for (const l of text.split(/\r?\n/)) {
+    const m = l.match(/^\s*(?:export\s+)?(TEAM_[A-Z0-9_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))/);
+    const v = m ? m[2] ?? m[3] ?? m[4] ?? '' : '';
+    if (m && accept(m[1], v)) vals[m[1]] = v;
+  }
   return vals;
+}
+
+function parse(file, accept = () => true) {
+  try { return parseText(fs.readFileSync(file, 'utf8'), accept); } catch { return {}; }
 }
 
 function gitDirs(cwd) {
