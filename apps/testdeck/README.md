@@ -81,6 +81,12 @@ By hand: `cd apps/testdeck && cargo build --release`, the exe is `target/release
   waits, what just finished, and the details of the job you click), Databases (the local database lanes that
   real-database jest runs use), Cleanup (leftover processes, orphans, git worktrees, jest
   folders) and Settings.
+- **Workflows** (`workflows.rs`): every workflow run of Claude Code on this PC, from every project and every account:
+  each `.claude*` folder in the user folder, the one of the gate folder and those of `TEAM_SECOND_HOMES`. Each agent
+  has its name, phase, model, whether it runs, the time it used and its tokens (the size of its last request and answer).
+  The files are read every 5 seconds while the page is open, and only those fields of them are kept. A run stays until
+  a day after its last write. A run whose files have a layout Slipway does not know says "Cannot read this run". The
+  layout belongs to Claude Code and can change with a new version. Slipway only reads.
 - **Look:** light or dark as Windows has it, or as you pick in Settings. The font is Onest, packed in the exe
   (`assets/README.md`); a character it lacks comes from the Windows font.
 - **Tray:** closing the window hides it; the tray icon opens it again and has Pause queue, User mode, the answers to a
