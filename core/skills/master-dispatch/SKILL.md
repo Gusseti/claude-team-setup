@@ -9,6 +9,7 @@ The Master Thread gives out work, keeps the overview and talks to the owner. It 
 
 ## When to start a thread
 
+- `orchestrate.md`, "Who does the work", comes first: while it says `use workflow`, no batch thread is launched without the owner's word, and this list waits.
 - One issue, a small task, a question, docs: do it yourself by `orchestrate.md`. A thread is for two related issues, never more (owner), or for one large, urgent or migration issue.
 - **At most 6 working threads (owner)**, everything counted. Before each launch `slipway status` must say `Room for another team: yes`. A red staging is repaired at once, also above the limit: run the red suite once on clean `origin/staging` first; when it passes, there is nothing to repair.
 - Order: red staging, bugs by priority, then the rest, unless the owner says otherwise. No search for new work while planned issues are open (owner).
