@@ -1,17 +1,27 @@
 ---
 description: Lead a task from the request to the merge - build with plain subagents, one review, one full check at the landing.
-argument-hint: <the task to accomplish>
+argument-hint: [use only threads | use workflow | use agents | do it yourself] <the task>
 ---
 
 You lead this task and deliver it. **Task:** $ARGUMENTS
 
 Read the project's `CLAUDE.md` and `.claude/team/orchestrate.md` (commands of the check, critical areas, stack rules); they win over this page. `staging` below is `TEAM_INTEGRATION_BRANCH` of `.claude/team-setup.env`. A message "Master batch B<n>" is run by this page too; the message holds only what is special to it.
 
+## Who does the work (owner)
+
+Without a word it is `use workflow` (owner). The owner may name another in the task, in any language, for that task. The review, the one full check and the `Never` rules stay the same.
+
+| Word | How |
+|---|---|
+| `use only threads` | every job goes to a batch thread of its own (skill `master-dispatch`), a small one too. A launched thread gets no word and works by this page |
+| `use workflow` | this chat leads, the Workflow tool does the pieces (the word is the permission; load `workflow-authoring` first): a worktree per piece, then build, review by another agent, one fix round. You open and land the PRs, one at a time. A run resumes only in the session that started it: change no account or chat while one runs |
+| `use agents` | plain subagents of this chat: no threads, no Workflow; one builder per part, at most about 800 changed lines, separate file lists |
+| `do it yourself` | no builders |
+
 ## How much machinery
 
 - A question or a small edit: do it yourself.
-- Under about 1,000 changed lines: build it yourself, without a builder (owner). The review stays as it is.
-- Bigger: one builder per part, at the same time, with separate file lists. A part is one builder's work without its memory being summarised: one issue or one layer, at most about 800 changed lines. What is left goes to a fresh builder that starts from the pushed commit, never to the old one (owner). Never one agent per small task.
+- A part is one agent's work without its memory being summarised: one issue or one layer. What is left goes to a fresh agent that starts from the pushed commit, never to the old one (owner). Never one agent per small task.
 
 | Model (owner) | For |
 |---|---|
@@ -19,7 +29,7 @@ Read the project's `CLAUDE.md` and `.claude/team/orchestrate.md` (commands of th
 | `opus`, high | the review of a risky change; severe work; taking over from a builder that is stuck |
 | `haiku` | look-ups, small exact edits, log reads; never security, permissions, deletion or migrations |
 
-A brief holds the goal, the `E` lines, `path:line` pointers, the files the agent owns, the rule file of the job and what not to touch. Do not repeat the team rules in it.
+A plan, an issue and a brief say the goal and the checks that must pass, never steps (owner). A check passes on a command's exit code, not on an agent's word. A brief adds `path:line` pointers, the files the agent owns, the rule file of the job and what not to touch. Do not repeat the team rules in it.
 
 ## The way of a change
 
