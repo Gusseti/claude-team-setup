@@ -6,8 +6,9 @@
 // project names one, is the test check, written as the settings say it; where the check runs the related tests by itself
 // (TEAM_RELATED_TESTS_CMD), the list gets no test check. A package.json script is left out and named when it, its pre or
 // post script or a script it calls changes a database or publishes (migrate, reset, seed, push, deploy, publish), rewrites
-// files or never ends. Only the script text is read, not what a file it starts does. In a workspace, and for a package with
-// a file: or link: dependency, the checks of a package run on every change.
+// files or never ends. Only the script text is read, not what a file it starts does, and only known forms are recognised, so
+// the text of every script behind a listed command is printed under it: read it before you commit the list. In a workspace,
+// and for a package with a file: or link: dependency, the checks of a package run on every change.
 // Exit: 0 written, already there or nothing to run; 1 a file it has to read is broken, nothing written; 2 wrong use.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,8 +23,20 @@ const SKIPPED = /(^|\/)(vendor|third_party|node_modules|dist|build|generated|fix
 const MARKS = /^(package\.json|Cargo\.toml|pyproject\.toml|pytest\.ini|ruff\.toml|\.ruff\.toml|mypy\.ini)$/;
 const SCRIPTS = { lint: ['lint:check', 'lint:ci', 'lint'], types: ['typecheck', 'type-check', 'check-types', 'check:types', 'types:check', 'tsc'], tests: ['test:ci', 'test'], build: ['build'] };
 
-const DB = /(?<![a-zA-Z])(migrate|seeds?|reset|push|deploy|publish)(?![a-z])|migration:(run|revert|up|down)|migrations (apply|run|up)|(db|schema):(drop|sync)|(?<![\w-])dropdb(?![\w-])/;
-const OTHER_OPTION = /(?<=^|\s)--?(?!-|(?:migrate|reset|force-reset|push|deploy|publish)(?![\w-]))[\w.-]+(=\S*)?/g;
+const DB = [
+  /(?<![a-z])(db)?(migrat(e|es|ing|ion|ions|or)|seed(s|er|ers|ing)?|reset|push|deploy|publish)(db)?(?![a-z])/,
+  /(?<![a-z])(db|database|schema)[ :_-]?(drop|sync|execute|setup|wipe|flush)(?![a-z])|(?<![\w-])(dropdb|createdb)(?![\w-])/,
+  /(?<![\w-])alembic (upgrade|downgrade|stamp)(?![\w-])|(?<![\w-])(flyway|liquibase|goose|dbmate)\s|manage\.py (flush|loaddata)(?![\w-])/,
+  /(?<![\w./-])(psql|mysql|mariadb|mongosh|sqlcmd|redis-cli)\s+\S|(?<![\w-])(drop|truncate) (table|database|schema)(?![\w-])/,
+];
+const PUBLISHES = [
+  /(?<![\w=./@-])(?<!--preset\s)vercel(@[\w.-]+)?(?=["']?\s*$|\s+-)/,
+  /(?<![\w./-])(semantic-release|release-it|standard-version|goreleaser|gh-pages|gh release|(npm|yarn|pnpm) version|twine upload)(?![\w-])/,
+  /(?<![\w-])([\w-]+-)?release\.([cm]?[jt]s|sh|py)(?!\w)/,
+  /(?<![\w-])(terraform (apply|destroy)|pulumi (up|destroy)|kubectl (apply|delete)|helm (install|upgrade)|aws s3 (sync|cp|mv|rm))(?![\w-])/,
+];
+const HARMLESS = /(?<=^|\s)--(no-[\w-]+(=\S*)?|reset-?(mocks|modules|cache)(=\S*)?|([\w-]+\.)*seed[=\s]\s*(\d+|\$\w+)(?!\S)|(ignore-pattern|ignore-path|exclude)[=\s]\s*\S+)/gi;
+const words = (part) => part.replace(HARMLESS, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
 const REWRITES = [
   /(?<![\w-])--(fix|write|apply|apply-unsafe|updateSnapshot|update-snapshots)(?![\w-])/,
   /(?<![\w-])(prettier|gofmt)(?![\w-]).*\s-w(\s|$)/,
@@ -32,8 +45,9 @@ const REWRITES = [
 ];
 const NEVER_ENDS = [
   /(?<![\w-])--watch(All)?(?![\w-])(?!(=|\s+)false)/,
-  /(?<![\w-])(tsc|vue-tsc|rollup|webpack|vite|mocha|sass|swc|babel|tailwindcss)(?![\w-]).*\s-w(\s|=|$)/,
-  /(?<![\w-])(vitest (watch|dev)|(next|nuxt|astro|vite|storybook|ng|webpack) (dev|start|serve|preview)|nodemon|tsc-watch|chokidar|http-server)(?![\w-])/,
+  /(?<![\w-])(tsc|vue-tsc|rollup|rolldown|webpack|rspack|vite|vitest|mocha|sass|postcss|swc|babel|tailwindcss)(?![\w-]).*\s-[a-zA-Z]{0,2}w[a-zA-Z]{0,2}(\s|=|$)/,
+  /(?<![\w-])(vitest (watch|dev)|(next|nuxt|astro|vite|storybook|ng|webpack) (dev|start|serve|preview)|nodemon|tsc-watch|chokidar|http-server|live-server|webpack-dev-server|ts-node-dev)(?![\w-])/,
+  /(?<![\w-])(cypress open(-ct)?|playwright (open|codegen|show-report)|(turbo|nx|tsx|parcel|rspack) (watch|dev|serve)|(gatsby|remix|wrangler) (develop|dev)|tail -f)(?![\w-])/,
   /(?<![\w-])(vitest|playwright)(?![\w-]).*\s--ui(?![\w-])/,
   /(?<![\w-])vite(\s+--?(?!version)[\w-]+(=\S+)?)*\s*$/,
   /(?<![\w-])ng test(?![\w-])(?!.*(--watch(=|\s+)false|--no-watch))/,
@@ -41,7 +55,7 @@ const NEVER_ENDS = [
   /(?<![\w-])karma start(?!.*--single-run)/,
 ];
 const FAULTS = [
-  ['migrates, resets, seeds, pushes, deploys or publishes', (part) => DB.test(part.replace(OTHER_OPTION, ' '))],
+  ['migrates, resets, seeds, pushes, deploys or publishes', (part) => DB.some((r) => r.test(words(part))) || PUBLISHES.some((r) => r.test(part))],
   ['rewrites files', (part) => REWRITES.some((r) => r.test(part))],
   ['watches for changes and never ends', (part) => NEVER_ENDS.some((r) => r.test(part))],
 ];
@@ -77,20 +91,21 @@ const folderOf = (f) => f.slice(0, Math.max(f.lastIndexOf('/'), 0));
 const packages = new Map([...files].filter((f) => f.split('/').pop() === 'package.json' && !SKIPPED.test(folderOf(f)))
   .map((f) => [folderOf(f), manifest(folderOf(f))]));
 
-function runs(dir, name, seen = new Set()) {
+function runs(dir, name, texts, seen = new Set()) {
   const out = [];
   for (const own of [`pre${name}`, name, `post${name}`]) {
     const script = packages.get(dir)?.scripts?.[own];
     if (typeof script !== 'string' || seen.has(`${dir}:${own}`)) continue;
     seen.add(`${dir}:${own}`);
+    texts.push(`${dir ? `${dir} ` : ''}${JSON.stringify(own)}: ${JSON.stringify(script)}`);
     const moved = /(^|[\s;&|(])cd\s/.test(script);
     for (const part of script.split(/&&|\|\||[;|&\n]/)) {
-      out.push(part);
+      out.push(part.replace(/\s+/g, ' '));
       if (!RUNNER.test(part)) continue;
       const where = moved || ELSEWHERE.test(part) ? [...packages.keys()] : [dir];
       for (const word of part.split(/\s+/).map((w) => w.replace(/^["']|["']$/g, '').replace(/^npm:/, ''))) {
         const like = new RegExp(`^${(word === 't' ? 'test' : word).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-        for (const d of where) for (const called of Object.keys(packages.get(d)?.scripts ?? {})) if (like.test(called)) out.push(...runs(d, called, seen));
+        for (const d of where) for (const called of Object.keys(packages.get(d)?.scripts ?? {})) if (like.test(called)) out.push(...runs(d, called, texts, seen));
       }
     }
   }
@@ -98,7 +113,7 @@ function runs(dir, name, seen = new Set()) {
 }
 
 const found = [], left = [];
-const add = (dir, kind, command, always = false) => found.push({ dir, kind, command, always });
+const add = (dir, kind, command, always = false, texts = []) => found.push({ dir, kind, command, always, texts });
 const label = (dir, kind) => (dir ? `${dir} ${kind}` : kind);
 
 function node(dir, rootHas, workspaces) {
@@ -112,10 +127,11 @@ function node(dir, rootHas, workspaces) {
     if (dir && rootHas.has(kind)) continue;
     const name = SCRIPTS[kind].find((n) => typeof scripts[n] === 'string' && !/no test specified/.test(scripts[n]));
     if (name) {
-      const parts = runs(dir, name);
+      const texts = [];
+      const parts = runs(dir, name, texts);
       const fault = FAULTS.find(([, is]) => parts.some(is));
       if (fault) left.push(`${label(dir, kind)}: ${fault[0]} (script "${name}")`);
-      else add(dir, kind, `${pm} run ${name}`, always);
+      else add(dir, kind, `${pm} run ${name}`, always, texts);
     } else if (kind === 'types' && has(dir, 'tsconfig.json') && (pkg.dependencies?.typescript || pkg.devDependencies?.typescript)) {
       if (/"references"\s*:/.test(read(dir, 'tsconfig.json'))) left.push(`${label(dir, kind)}: tsconfig.json only points at others, so no command is sure to check them`);
       else add(dir, kind, { npm: 'npx --no-install tsc --noEmit', pnpm: 'pnpm exec tsc --noEmit' }[pm] ?? `${pm} run tsc --noEmit`, always);
@@ -176,6 +192,10 @@ const checks = found.map(({ dir, kind, command, always }) => ({
 fs.mkdirSync(path.join(top, path.dirname(LIST)), { recursive: true });
 fs.writeFileSync(path.join(top, LIST), `${JSON.stringify({ checks }, null, 2)}\n`);
 console.log(`slipway checklist: wrote ${LIST} (${checks.length} checks)`);
-for (const c of checks) console.log(`  ${c.quick ? 'quick' : 'full '}  ${c.name}: ${c.cmd}`);
+checks.forEach((c, i) => {
+  console.log(`  ${c.quick ? 'quick' : 'full '}  ${c.name}: ${c.cmd}`);
+  for (const text of found[i].texts) console.log(`           ${text}`);
+});
+if (found.some((c) => c.texts.length)) console.log('Read the script text under each command: take a check out of the list when it changes a database, publishes, rewrites files or never ends.');
 if (spawnSync('git', ['-C', top, 'check-ignore', '-q', LIST]).status === 0) console.log(`git ignores that file: git add -f ${LIST}`);
 console.log(`Commit it with this change. PR body: Checks: new ${LIST} (${checks.map((c) => c.name).join(', ')})`);

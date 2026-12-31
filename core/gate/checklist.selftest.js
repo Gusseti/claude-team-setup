@@ -193,6 +193,23 @@ try {
     [DB, { test: 'yarn prepare-db && jest', 'prepare-db': 'node scripts/db-reset.js' }],
     [DB, { test: 'typeorm migration:run && jest' }],
     [DB, { build: 'node build.js --deploy' }],
+    [DB, { test: 'node -e 0', pretest: 'node scripts/run-migrations.js' }],
+    [DB, { test: 'node scripts/runMigrations.js && jest' }],
+    [DB, { test: 'node scripts/dbReset.js && jest' }],
+    [DB, { test: 'node scripts/resetdb.js && jest' }],
+    [DB, { test: 'RESET_DB=1 jest' }],
+    [DB, { test: 'node server.js --run-migrations && jest' }],
+    [DB, { test: 'node db.js --seed && jest' }],
+    [DB, { test: 'prisma db execute --file x.sql && jest' }],
+    [DB, { typecheck: 'alembic upgrade head && tsc' }],
+    [DB, { test: 'psql -f schema.sql && jest' }],
+    [DB, { build: 'vercel --prod' }],
+    [DB, { build: 'npx vercel@latest' }],
+    [DB, { build: 'semantic-release' }],
+    [DB, { build: 'tsc && node scripts/release.js' }],
+    [DB, { build: 'terraform apply -auto-approve' }],
+    [DB, { test: 'prisma  db  execute --file x.sql' }],
+    [DB, { test: 'npm run --ignore-scripts deploy' }],
     [REWRITES, { lint: 'npm run lint:fix', 'lint:fix': 'eslint . --fix' }],
     [REWRITES, { lint: 'prettier -w .' }],
     [REWRITES, { lint: 'biome check --apply .' }],
@@ -205,6 +222,12 @@ try {
     [ENDLESS, { build: 'vite' }],
     [ENDLESS, { test: 'react-scripts test' }],
     [ENDLESS, { test: 'pnpm unit', unit: 'jest --watchAll' }],
+    [ENDLESS, { test: 'cypress open' }],
+    [ENDLESS, { build: 'rollup -cw' }],
+    [ENDLESS, { build: 'rollup -wc rollup.config.js' }],
+    [ENDLESS, { test: 'vitest -w' }],
+    [ENDLESS, { test: 'playwright show-report' }],
+    [ENDLESS, { build: 'turbo watch compile' }],
     ['', { lint: 'prettier --check . && eslint . --max-warnings 0' }],
     ['', { lint: 'ruff format --check . && cargo fmt --check' }],
     ['', { test: 'jest -w 2 --resetMocks --seed=1' }],
@@ -212,6 +235,11 @@ try {
     ['', { test: 'react-scripts test --watchAll=false' }],
     ['', { test: 'vitest run', unit: 'vitest watch' }],
     ['', { build: 'vite build && tsc -p tsconfig.build.json' }],
+    ['', { build: 'vercel build' }],
+    ['', { build: 'nitro build --preset vercel' }],
+    ['', { build: 'cargo build --release' }],
+    ['', { lint: 'eslint . --ignore-pattern migrations' }],
+    ['', { test: 'cypress run && rollup -c' }],
     ['', { test: 'npm run only -w pk', only: 'vitest run' }],
   ];
   const folder = (i) => `s${String(i).padStart(2, '0')}`;
@@ -224,6 +252,24 @@ try {
     assert.strictEqual(listed.has(folder(i)), !why, `${JSON.stringify(scripts)}: ${line}`);
     assert.ok(why ? line.includes(`: ${why} (script "`) : !line, `${JSON.stringify(scripts)}: ${line}`);
   });
+
+  repo('shown', {
+    'package.json': { scripts: { pretest: 'node prepare.js', test: 'npm run unit', unit: 'node\nunit.js', other: 'node other.js', build: 'cd web && npm run compile' } },
+    'web/package.json': { scripts: { compile: 'node compile.js' } },
+  });
+  const shown = run('shown').out.split('\n');
+  const under = shown.indexOf('  full   tests: npm run test');
+  assert.deepStrictEqual(shown.slice(under, under + 7), [
+    '  full   tests: npm run test',
+    '           "pretest": "node prepare.js"',
+    '           "test": "npm run unit"',
+    '           "unit": "node\\nunit.js"',
+    '  full   build: npm run build',
+    '           "build": "cd web && npm run compile"',
+    '           web "compile": "node compile.js"',
+  ]);
+  assert.ok(!shown.join('\n').includes('other.js'));
+  assert.match(shown.join('\n'), /Read the script text under each command/);
 
   repo('fanned', {
     'package.json': { workspaces: ['pk/*'], scripts: { test: 'npm test --workspaces', lint: 'cd pk/a && npm run check', build: 'turbo run compile' } },
