@@ -475,6 +475,8 @@ function nonTextIn(cwd, pr) {
   };
 }
 
+const VERDICT_LINE = /^[\s>#*_-]*(?:review\b[^\n]*?\bverdict[*_]*\s*:|verdict\b[*_]*\s*:?)[*_\s]*REQUEST(?:S|ED)?\s+CHANGES\b/im;
+
 function blockingVerdicts(pr) {
   const said = [
     ...(pr.comments || []).map((c) => ({ at: String(c.createdAt || ''), body: String(c.body || '') })),
@@ -485,7 +487,7 @@ function blockingVerdicts(pr) {
   for (const { body, state } of said) {
     const v = parseVerdict(body);
     const no = state === 'CHANGES_REQUESTED' || (v && v.verdict === 'changes')
-      || (labelled(body) === 'changes' && /review|verdict/i.test(body) && !/^(?:Delta c|C)heck: /.test(body));
+      || (VERDICT_LINE.test(body.slice(0, 800)) && !/^(?:Delta c|C)heck: /.test(body));
     if (no) asked.push(body);
     else if (asked.length && v) approvals.push({ sha: v.sha, body });
   }

@@ -25,7 +25,7 @@ Map every line of the brief: `E1: <test file> > <test name>`, or `E1: manual: <s
 ## Tests
 
 - Copy the harness of the nearest tests. Test behaviour and the ways it fails: empty, limit, wrong role, other company, a dependency that breaks. Do not test what a mock was told to say, and do not read source code as text.
-- Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion.
+- Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion. In Python, Rust, GDScript and shell no guard sees an assert that is true whatever the code does: never write one.
 - The fix of a blocking finding has a check, red on the faulty code: a test, lint rule, type or `.claude/team/checks.json`.
 - Race: hold the first call, prove the second one waits, then release it. Two calls in `Promise.all` prove nothing.
 - No real clock, network, randomness or fixed sleep. Wait for the effect itself.

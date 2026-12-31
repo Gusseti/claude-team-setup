@@ -7,14 +7,20 @@
 // per blocking finding:
 //   - [<kind>] <finding> -> check: <file of the check>
 //   - [<kind>] <finding> -> one-off: <why no check can see it>
-// A blocking finding is one item of the first list after the verdict, or after "Blocking". Every verdict adds its items; the same
-// item in a later one (line numbers aside) counts once. A first verdict without a list holds one, a later one without adds none.
-// check: a file the PR adds or changes and no document; an approving verdict comment after the request holds the line
-// "Red then green: <file>", and the file did not change after the commit that verdict names.
+// A blocking finding is one item of a list after the verdict, or after "Blocking": numbered or with bullets, or numbered
+// headings. A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, and a bullet list at a new
+// paragraph. Every verdict adds its items; the same item in a later one (line numbers aside) counts once, and a later one
+// also leaves out what it lists as fixed or still open, or under "The first review". A first verdict holds at least one, and
+// at least the number it states ("2 blocking"); a later one without a list adds none.
+// check: a file the PR adds or changes and no document; an approving verdict comment after the request says
+// "Red then green: <file>" at the start of a line or of a sentence, and the file did not change after the commit it names.
 // one-off: at least three words, and refused for a kind that stands on a second line of the PR or in an earlier merged PR.
 //
-// E lines: each "E<n>:" line, table row or bold E<n> of the body names a test file, a test path (a::b), a `name` selftest or a command in
-// backticks, or says "manual: <why>" with at least three words.
+// E lines: each "E<n>:" line, table row, heading or bold E<n> of the body names a test file, a test path (tests::name,
+// file::test_name), a `name` selftest or a command in backticks, or says "manual: <why>" with at least three words.
+// A command is two words or more that start with a program name or a path, or one word that runs by itself (`pytest`,
+// `./gradlew`). Nobody runs it here: two words of prose in backticks that start with a small letter pass too.
+// HTML comments and fenced blocks are not read.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -25,39 +31,77 @@ const unfenced = (body) => {
   return String(body || '').replace(/\r/g, '').split('\n').map((l) => {
     if (/^\s*(```|~~~)/.test(l)) { open = !open; return ''; }
     return open ? '' : l;
-  });
+  }).join('\n').replace(/(`[^`\n]*`)|<!--[\s\S]*?-->/g, (m, code) => code || m.replace(/[^\n]/g, '')).split('\n');
 };
 const words = (s) => String(s).replace(/[`*:\-–—()[\]<>]/g, ' ').split(/\s+/).filter(Boolean).length;
 
-const ITEM = /^ ?(?:[-*+]|\d+[.)])\s+(.*)$/;
+const ITEM = /^ ?(?:[-*+]|(\d{1,3})[.)]|#{1,6}\s*\**(\d{1,3})[.)])\s+(.*)$/;
 const BLOCKING = /^\s*(?:#+\s*)?[*_>\s]*blocking\b/i;
-const ELSE = /^[#*_>\s-]*(?:small fix|follow[- ]?up|not[- ]blocking|non[- ]blocking|missing tests?|also\b|fixed\b|not proven|read deeply|nits?\b)/i;
+const OTHER = /^[#*_>\s-]*(?:small fix|follow[- ]?up|not[- ]blocking|non[- ]blocking|missing tests?|not proven|read deeply|nits?\b)/i;
+const OTHER_TITLE = /^[#*_>\s-]*(?:also|fixed)\b/i;
+const EARLIER = /^[#*_>\s-]*(?:(?:from |in )?(?:the )?(?:first|earlier|previous|last) (?:review|verdict|round|findings?)|answered|resolved)\b/i;
+const NEW = /^[#*_>\s-]*(?:new|still (?:open|blocking)|blocking)\b/i;
+const DONE = /(?:(?:[:;—–]|\s-|->|→)[\s*_]*(?:(?:now )?(?:fixed|resolved)|still (?:open|there)|not (?:yet )?fixed)|\bis(?: now)? (?:fixed|resolved))(?:\s+in\s+`?[0-9a-f]{7,40}`?)?[\s*_.]*(?:\([^)]*\))?[\s.]*$|^[\s*_]*(?:fixed|resolved|still open|not fixed)[\s*_]*(?::|—|–|-\s)|(?:[:;—–]|\s-)\s*still missing[\s*_.]*$/i;
 
-const itemsOf = (body) => {
+const itemsOf = (body, later) => {
   const lines = unfenced(body);
   const at = lines.findIndex((l) => BLOCKING.test(l));
+  const depth = at >= 0 ? (/^\s*(#*)/.exec(lines[at]))[1].length : 0;
   const items = [];
+  let on = true;
+  let broken = false;
+  let blank = false;
+  let numbered = null;
+  let last = 0;
   for (const line of lines.slice(at + 1)) {
+    if (!line.trim()) { blank = true; continue; }
+    const paragraph = blank;
+    blank = false;
     const item = ITEM.exec(line);
     if (item) {
-      if (/^\**(?:not|non)[- ]blocking/i.test(item[1])) break;
-      items.push(item[1]);
-    } else if (!line.trim() || (items.length && /^\s{2,}/.test(line))) continue;
-    else if (items.length || ELSE.test(line) || (at >= 0 && /^\s*#/.test(line))) break;
+      const number = Number(item[1] || item[2] || 0);
+      if (/^\**(?:not|non)[- ]blocking/i.test(item[3])) on = false;
+      if (!on || (numbered && !number) || (broken && !(numbered && number > last))) continue;
+      numbered = numbered ?? number > 0;
+      last = number;
+      broken = false;
+      if (!(later && DONE.test(item[3]))) items.push(item[3]);
+      continue;
+    }
+    if (/^\s{2,}/.test(line)) continue;
+    const heading = /^\s*(#+)/.exec(line);
+    const title = !!heading || /:[*_\s]*$/.test(line) || /^\s*(\*\*|__).+\1\s*$/.test(line);
+    const wraps = !paragraph && !title;
+    if ((!wraps || numbered === null) && (OTHER.test(line) || (title && OTHER_TITLE.test(line)) || (later && EARLIER.test(line)))) on = false;
+    else if (title && NEW.test(line)) { on = true; broken = false; numbered = null; last = 0; }
+    else if (heading && at >= 0 && (!depth || heading[1].length <= depth)) on = false;
+    else if (!wraps && numbered !== null) broken = true;
   }
   return items;
 };
+
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const NUMBER = `(\\d{1,2}|${NUMBERS.join('|')})\\s+(?:new\\s+)?blocking`;
+const STATED = new RegExp(`\\b${NUMBER}(?=\\s+(?:findings?|faults?|points?|issues?|problems?|bugs?|items?)\\b|\\s*(?:[:(),.;—–]|\\s-|$))`, 'i');
+const HEADLINE = new RegExp(`REQUEST(?:S|ED)?\\s+CHANGES|\\bverdict\\b|^[#*_>\\s-]*${NUMBER}`, 'i');
+const stated = (body) => Math.max(0, ...unfenced(body).filter((l) => HEADLINE.test(l)).map((l) => {
+  const n = (STATED.exec(l) || [])[1];
+  return n ? Number(n) || NUMBERS.indexOf(n.toLowerCase()) + 1 : 0;
+}));
 
 const sameAs = (item) => item.replace(/(:\d+(-\d+)?)+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function blockingCount(bodies) {
   if (!bodies.length) return 0;
-  const lists = bodies.map(itemsOf);
-  return new Set(lists.flat().map(sameAs)).size + (lists[0].length ? 0 : 1);
+  const said = bodies.filter((b) => String(b).trim());
+  if (!said.length) return 1;
+  const lists = said.map((b, i) => itemsOf(b, i > 0));
+  const first = lists[0].length || 1;
+  return new Set(lists.flat().map(sameAs)).size + (lists[0].length ? 0 : 1) + Math.max(0, stated(said[0]) - first);
 }
 
 const TITLE = /^\s*(?:#+\s*)?\**findings\**\s*(?::|$)|^\s*#+\s*\**findings\b/i;
-const FINDING = /^\s*(?:(?:[-*+]|\d+[.)])\s+|\|\s*)?(.*)(?:->|→)\s*(check|one-off)\s*:\s*(.*?)\s*\|?\s*$/i;
+const FINDING = /^\s*(?:(?:[-*+]|\d+[.)])\s+|\|\s*)?(.*)(?:->|→)\s*(\*\*|__|\*|_)?(check|one-off)(?:\2)?\s*:(?:\2)?\s*(.*?)\s*\|?\s*$/i;
 
 export function findingLines(body) {
   const out = [];
@@ -69,7 +113,7 @@ export function findingLines(body) {
     if (!m) continue;
     const tagged = /^\**\[([^\]]+)\]\**(.*)$/.exec(m[1].trim());
     const kind = tagged ? tagged[1].trim().toLowerCase().replace(/[\s_]+/g, '-') : '';
-    out.push({ kind: /^[a-z0-9][a-z0-9-]{1,40}$/.test(kind) ? kind : '', finding: (tagged ? tagged[2] : m[1]).trim(), type: m[2].toLowerCase(), value: m[3] });
+    out.push({ kind: /^[a-z0-9][a-z0-9-]{1,40}$/.test(kind) ? kind : '', finding: (tagged ? tagged[2] : m[1]).trim(), type: m[3].toLowerCase(), value: m[4] });
   }
   return out;
 }
@@ -91,7 +135,21 @@ export function mergedWithFindings(repo, cwd) {
   return JSON.parse(execFileSync('gh', args, { cwd, encoding: 'utf8', timeout: 15000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
-const fileOf = (value) => value.replace(/`/g, '').trim().split(/\s+/)[0].replace(/::.*$/, '').replace(/[.,;]+$/, '').replace(/(:\d+(-\d+)?)+$/, '').replace(/^\.\//, '');
+const fileOf = (value) => value.replace(/`|\*\*/g, '').trim().split(/\s+/)[0].replace(/::.*$/, '').replace(/[.,;]+$/, '').replace(/(:\d+(-\d+)?)+$/, '').replace(/^\.\//, '');
+const SEEN = /(?:^|[.!?;,:|(—–-])[\s>*_#-]*red then green[*_]*\s*:(?:\*\*|__)?/gi;
+const confirmed = (body) => {
+  const lines = unfenced(body);
+  return lines.flatMap((line, i) => [...line.matchAll(SEEN)].flatMap((m) => {
+    let rest = line.slice(m.index + m[0].length);
+    for (let j = i + 1; !rest.replace(/[*_\s]/g, '') && j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      if (!/^\s*[-*+]\s/.test(lines[j])) break;
+      while (/^\s*[-*+]\s/.test(lines[j] || '')) rest += ` ${lines[j++]}`;
+    }
+    rest = rest.split(/[.!?](?=\s|$)/)[0];
+    return /^[\s*_`]*(?:no|not|none|never)\b/i.test(rest) ? [] : rest.split(/[\s,;()[\]&|]+/).map(fileOf);
+  }));
+};
 const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const HOW = 'A line under "Findings" in the PR body per blocking finding: "- [<kind>] <finding> -> check: <file of the check>" or "- [<kind>] <finding> -> one-off: <why no check can see it>". The kinds used before: node ~/.claude/gate/findings.mjs kinds';
 
@@ -126,7 +184,7 @@ export function judgeFindings({ asked, approvals, body, changed, unchanged, hist
     if (DOCUMENT.test(file)) { faults.push(`${file} is a document: a rule file is no check (lint rule, type, test or .claude/team/checks.json)`); continue; }
     if (!changed) { faults.push(`git could not list the files of this PR, so the check ${file} cannot be judged`); continue; }
     if (!changed.includes(file)) { faults.push(`${file || 'the named check'} is not a file this PR adds or changes`); continue; }
-    const proofs = approvals.filter((a) => [...String(a.body).matchAll(/^[\s>*_-]*red then green\**\s*:(.*)$/gim)].some((m) => m[1].split(',').map(fileOf).includes(file)));
+    const proofs = approvals.filter((a) => confirmed(a.body).includes(file));
     if (!proofs.length) faults.push(`no delta review says "Red then green: ${file}": its approving verdict comment holds that line after it saw the check red on the faulty code and green on the fix`);
     else if (!proofs.some((a) => unchanged(a.sha, file))) faults.push(`${file} changed after the delta review saw it red and green: it confirms the new one in a new verdict`);
   }
@@ -139,15 +197,27 @@ export function judgeFindings({ asked, approvals, body, changed, unchanged, hist
 const ID = 'E\\d+[a-z]?(?:\\s*[-–]\\s*E?\\d+[a-z]?)?';
 const E_LINE = new RegExp(`^(\\s*)((?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?|\\|\\s*|#+\\s*)?(\\*\\*|__)?\\s*(${ID}(?:\\s*,\\s*(?:${ID}|[A-Z]\\d+(?:\\s*[-–]\\s*[A-Z]?\\d+)?))*)(?![\\w-])(.*)$`);
 const SEPARATED = /^\s*(?::|\||\(|\.\s|—|–|-\s|->|→)/;
-const TEST = /[\w-]\.(?:test|spec|pw|selftest)\.[cm]?[jt]sx?\b|\w_test\.(?:go|py|rs|rb|exs)\b|\btest_\w+\.(?:py|gd)\b|-selftest\.sh\b|\w+Tests?\.(?:java|kt|cs|swift)\b|(?:^|[\s`("'/])(?:tests?|__tests__)\/[\w./-]+|\b\w+::\w+|`[\w.-]+`\s+selftests?\b/;
-const COMMAND = /`(?:[A-Z_]+=\S* +)*(?:(?:node|npm|npx|pnpm|yarn|bun|deno|bash|sh|pwsh|python3?|pytest|cargo|go|make|just|slipway|git|gh|mvn|gradlew?|dotnet|godot|ruby|bundle|rake|php|composer|docker|cd|tsc|eslint|oxlint|jest|vitest|ruff|mypy|swift|flutter)(?: [^`]*)?|(?:\.\/)?[\w./-]+\.(?:sh|mjs|js|py|ps1)(?: [^`]*)?)`/;
+const BARE = /^[\s*_:—–>→-]*$|^\.(?:\*\*|__)[\s:]*$/;
+const TEST = /[\w-]\.(?:test|spec|pw|selftest)\.[cm]?[jt]sx?\b|[\w-]_(?:test|spec)\.(?:go|py|rs|rb|exs?|c|cc|cpp|dart)\b|\btest_\w+\.(?:py|gd|rb)\b|-selftest\.sh\b|[\w-]\.bats\b|\w+Tests?\.(?:java|kt|cs|swift|php|scala)\b|(?:^|[\s`("'/])(?:tests?|__tests__)\/[\w./-]+|\b(?:\w+::)*(?:tests?|test_\w+|\w+_tests?)::\w+|\b\w+::test_\w+|`[\w.-]+`\s+selftests?\b/;
+const RUNNER = /^(?:pytest|phpunit|ctest|rspec|jest|vitest|tox|nox|tsc|eslint|oxlint|phpstan|make)$/;
+const PROGRAM = /^(?:(?:~|\.{1,2}|\$\w+)?\/[\w.+@/-]+|\.?[a-z][\w.+/-]*|Rscript|(?:Invoke|Test)-\w+)$/;
+const SCRIPT = /^(?:\.|~|\$\w+)\/(?:[\w.-]+\/)*(?:[\w-]+|[\w.-]+\.(?:sh|ps1|cmd|bat))$/;
+const runs = (span) => {
+  const [program, ...rest] = span.trim().replace(/^(?:[A-Z_][A-Z0-9_]*=\S* +)+/, '').split(/\s+/);
+  return rest.length ? PROGRAM.test(program) : RUNNER.test(program) || SCRIPT.test(program);
+};
+const commanded = (text) => (text.match(/`[^`\n]+`/g) || []).some((span) => runs(span.slice(1, -1)));
 
 const eLine = (line) => {
   const m = E_LINE.exec(line);
-  if (!m || !/\p{L}/u.test(m[5]) || !(m[3] || SEPARATED.test(m[5]))) return null;
-  return { indent: m[1].length, row: (m[2] || '').startsWith('|'), id: m[4] };
+  if (!m) return null;
+  const marker = m[2] || '';
+  const row = marker.startsWith('|');
+  const bare = BARE.test(m[5]) || (row && /^\s*\|/.test(m[5]));
+  if (!bare && (!/\p{L}/u.test(m[5]) || !(m[3] || SEPARATED.test(m[5])))) return null;
+  return { indent: m[1].length, row, heading: marker.startsWith('#'), siblings: !bare || /^(?:[-*+]|\d)/.test(marker), id: m[4] };
 };
-const proven = (text) => TEST.test(text) || COMMAND.test(text) || words((/\bmanual\s*:(.*)/is.exec(text) || [])[1] || '') >= 3;
+const proven = (text) => TEST.test(text) || commanded(text) || words((/\bmanual\s*:(.*)/is.exec(text) || [])[1] || '') >= 3;
 
 export function unprovenLines(body) {
   const lines = unfenced(body);
@@ -161,8 +231,8 @@ export function unprovenLines(body) {
       if (/^\s*#/.test(l) || eLine(l)) break;
       if (!l.trim()) {
         const next = lines.slice(j).find((x) => x.trim()) || '';
-        if (next.length - next.trimStart().length <= e.indent) break;
-      } else if (indent <= e.indent && /^\s*(?:[-*+]\s|\d+[.)]\s|\|)/.test(l)) break;
+        if (!e.heading && /[\p{L}\d]/u.test(text) && next.length - next.trimStart().length <= e.indent) break;
+      } else if (!e.heading && e.siblings && indent <= e.indent && /^\s*(?:[-*+]\s|\d+[.)]\s|\|)/.test(l)) break;
       text += `\n${l}`;
     }
     return proven(text) ? [] : [e.id];
@@ -172,7 +242,7 @@ export function unprovenLines(body) {
 export function judgeProof(body) {
   const bad = unprovenLines(body);
   return bad.length
-    ? { ok: false, reason: `${bad.slice(0, 10).join(', ')} in the PR body without an automatic proof: name the test file or put the command in backticks on the line, or write "manual: <why nothing can check it>". An E line this PR does not do goes into a sentence such as "Not in this PR: E4."` }
+    ? { ok: false, reason: `${bad.slice(0, 10).join(', ')} in the PR body without an automatic proof: name the test file or put the command with its arguments in backticks on the line, or write "manual: <why nothing can check it>". An E line this PR does not do goes into a sentence such as "Not in this PR: E4."` }
     : { ok: true, reason: 'every E line of the PR body has a proof' };
 }
 

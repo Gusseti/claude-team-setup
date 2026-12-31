@@ -24,6 +24,32 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(F.blockingCount([verdict('The lock is missing.'), verdict('1. `c.js`: new')]), 2, 'the first without a list holds one');
   assert.strictEqual(F.blockingCount([]), 0);
 
+  const late = verdict('The first review:\n1. the lock: fixed\n2. the limit: fixed\n\nNew:\n1. `c.js`: the date');
+  assert.strictEqual(F.blockingCount([first, late]), 3, 'the fixed points are not counted again, the new one is read');
+  assert.strictEqual(F.blockingCount([first, verdict('The first review:\n- the lock\n- the limit\n\nNew:\n- `c.js`: the date')]), 3, 'an earlier list under its own title is not read');
+  for (const done of ['- the lock: fixed', '- the lock - fixed in 1234567.', '- the lock — resolved (see the test)', '- fixed: the lock', '- the lock is now fixed', '- the lock: still open']) {
+    assert.strictEqual(F.blockingCount([first, verdict(done)]), 2, done);
+  }
+  assert.strictEqual(F.blockingCount([first, verdict('- the lock: fixed, but it now deadlocks')]), 3, 'a fix that broke something counts');
+  assert.strictEqual(F.blockingCount([first, verdict('- `d.js`: the date check is still missing')]), 3);
+  assert.strictEqual(F.blockingCount([verdict('1. the port is fixed\n2. the save is never marked done')]), 2, 'a first verdict has nothing fixed yet');
+  assert.strictEqual(F.blockingCount(['', first]), 2, 'the button without a text adds none beside the verdict');
+  assert.strictEqual(F.blockingCount(['']), 1, 'the button alone is one');
+  for (const [body, want, what] of [
+    [verdict('1. one\n\nIt breaks when two save.\n\n2. two'), 2, 'a paragraph between two numbered items'],
+    [verdict('1. one\nthat wraps without indent\n2. two'), 2, 'a wrapped line without indent'],
+    [verdict('- one\nthat wraps\n- two'), 2, 'the same with bullets'],
+    [verdict('### 1. the lock\nTwo saves race.\n\n- a detail\n\n### 2. the limit\nIt is off by one.'), 2, 'findings as headings'],
+    [verdict('## Blocking\n1. one\n#### Why\ntext\n2. two\n## Verification\n3. ran it'), 2, 'a deeper heading does not end the list, one of the same level does'],
+    [verdict('1. one\n\nBoth are wrong.\n\n1. a step to see it'), 1, 'a list that starts again is not a finding'],
+    ['Review: Opus, reviewed head 1111111. Verdict: REQUEST CHANGES (3 blocking: the lock, the limit, the date).', 3, 'the stated number'],
+    ['Review: Opus, reviewed head 1111111. Verdict: REQUEST CHANGES.\n\n2 blocking (both in a.js).', 2, 'the stated number on its own line'],
+    [verdict('Two blocking faults in the save path.'), 2, 'the stated number as a word'],
+    [verdict('Three blocking findings:\n1. one\n2. two'), 3, 'the stated number beats a shorter list'],
+    [verdict('The save makes 3 blocking calls.'), 1, 'not a number of findings'],
+    [verdict('1. one\n\n2 non-blocking notes follow.'), 1, 'non-blocking is not blocking'],
+  ]) assert.strictEqual(F.blockingCount([body]), want, what);
+
   const lines = F.findingLines([
     'Refs #1', '', '## Findings', '- [Race Condition] two users save at once -> check: `tests/a.test.js` > saves once',
     '- [docs] the sentence said "a -> b" -> one-off: a check cannot judge a sentence', '- [auth] no arrow here check: x', '',
@@ -37,6 +63,12 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(F.findingLines('Findings: [data] x -> check: a.js').length, 1, 'on the title line too');
   assert.strictEqual(F.findingLines('## Findings\n| [data] x → check: a.js |')[0].value, 'a.js');
   assert.strictEqual(F.findingLines('## Findings\n- x without a kind -> check: a.js')[0].kind, '');
+
+  assert.strictEqual(F.findingLines('<!--\n## Findings\n- [aa] x -> check: a.js\n-->').length, 0, 'a comment nobody sees');
+  for (const form of ['-> **check:** `a.js`', '-> **check**: `a.js`', '→ __check:__ `a.js`', '-> *one-off:* nobody can see it']) {
+    const [l] = F.findingLines(`**Findings:**\n- [aa] x ${form}`);
+    assert.ok(l && l.kind === 'aa' && /a\.js|nobody can see it/.test(l.value), form);
+  }
 
   const ok = { asked: [first], approvals: [{ sha: '2222222', body: 'Red then green: `tests/a.test.js`, lint.config.js' }], changed: ['tests/a.test.js', 'lint.config.js', 'docs/rules.md', 'src/a.js'], unchanged: () => true, history: () => [] };
   const two = (a, b) => `## Findings\n- ${a}\n- ${b}`;
@@ -64,6 +96,15 @@ const { pathToFileURL } = require('url');
   assert.deepStrictEqual(seen, [['2222222', 'tests/a.test.js']]);
   assert.match(judge(two(CHECK, ONCE), { changed: null }).reason, /git could not list the files of this PR/);
 
+  for (const said of [
+    '**Red then green:** `tests/a.test.js`', '**Red then green**: tests/a.test.js', 'Review: Opus, reviewed head 2222222. Verdict: APPROVE. Red then green: tests/a.test.js',
+    'Red then green: `tests/x.test.js` and `tests/a.test.js`.', '- red then green: [tests/a.test.js](x)', 'Red then green:\n\n- `tests/a.test.js`', 'APPROVE - Red then green: **tests/a.test.js**',
+  ]) assert.strictEqual(judge(two(CHECK, ONCE), { approvals: [{ sha: '2222222', body: said }] }).ok, true, said);
+  for (const said of [
+    'Not red then green: tests/a.test.js', 'I did not see red then green: tests/a.test.js', 'Red then green: none, not tests/a.test.js', 'Red then green: tests/x.test.js. I did not run tests/a.test.js',
+    '<!-- Red then green: tests/a.test.js -->', 'Red then green: tests/x.test.js\ntests/a.test.js',
+  ]) assert.strictEqual(judge(two(CHECK, ONCE), { approvals: [{ sha: '2222222', body: said }] }).ok, false, said);
+
   const earlier = () => [{ number: 7, body: '## Findings\n- [Naming] z -> check: a.js' }, { number: 9, body: 'Findings in prose, no line' }];
   assert.match(judge(two(CHECK, ONCE), { history: earlier }).reason, /the kind "naming" was seen before \(PR #7\): "one-off" is refused/);
   assert.strictEqual(judge(two(CHECK, ONCE.replace('naming', 'wording')), { history: earlier }).ok, true, 'a new kind');
@@ -89,6 +130,21 @@ const { pathToFileURL } = require('url');
     ['E1: ok\nE2: `npm test`', ['E1']], ['- E1: nothing here\n- E2: `npm test`', ['E1']], ['E1: nothing\n\nThe suite is tests/a.test.js', ['E1']],
     ['E1: nothing\n## Tests\n`npm test`', ['E1']], ['### E1 — the page\ntext', ['E1']], ['E1, E2: by eye', ['E1, E2']], ['| E11, R4 | a guard is read at the base | checked |', ['E11, R4']], ['| E14, R1-R3 | a new test fails without the change | the real runs |', ['E14, R1-R3']],
   ]) assert.deepStrictEqual(bad(body), ids, body);
+  for (const run of [
+    './gradlew test', './gradlew', 'uv run pytest', 'bats a.bats', 'grep -c foo a.css', 'poetry run pytest -q', 'mix test', 'phpunit', 'sbt test', 'playwright test', 'ctest', 'zig build test',
+    'terraform validate', 'curl -sf localhost:3000/health', '~/.claude/gate/x.sh', './run-tests', 'CI=1 make check', 'Rscript a.R', 'Invoke-Pester -CI',
+  ]) assert.deepStrictEqual(bad(`E1: \`${run}\` passes`), [], run);
+  for (const file of ['spec/models/user_spec.rb', 'test/a_test.exs', 'src/FooTest.php', 'a.bats', 'parser::tests::empty']) assert.deepStrictEqual(bad(`E1: ${file}`), [], file);
+  for (const named of ['src/server.js', './src/server.js', 'scripts/deploy.sh', 'core/gate/x.mjs', 'server.js:12', 'git', 'node', '/api/version', 'Server::start', 'No-review (head x)']) {
+    assert.deepStrictEqual(bad(`E1: it works, in \`${named}\``), ['E1'], named);
+  }
+  for (const [body, ids] of [
+    ['**E1:**\nIt works, I looked.', ['E1']], ['**E1**\n\nIt works, I looked.', ['E1']], ['E1:\nIt works.', ['E1']], ['E1 —\nIt works.', ['E1']], ['- **E2.**\n  seen', ['E2']],
+    ['### E3\n\nIt works.', ['E3']], ['| E4 | 3 |', ['E4']], ['E5', ['E5']], ['**E1:**\n\nIt works.\n\nSee tests/a.test.js', ['E1']],
+    ['**E1:**\n\n`npm test`', []], ['**E1:**\n- it works\n- `npm test`', []], ['### E1 — the page\n\ntext\n\n- `npm test`', []], ['<!--\nE1: <test file>\n-->', []],
+    ['<!-- E1: <test> --> \nE2: `npm test`', []], ['E1: the `<!--` marker goes\n`npm test`\nE2: it works -->', ['E2']],
+  ]) assert.deepStrictEqual(bad(body), ids, body);
+
   assert.strictEqual(F.judgeProof('no E lines at all').ok, true);
   assert.match(F.judgeProof('E1: it works\nE2: `npm test`').reason, /E1.*automatic proof.*manual: <why/s);
 

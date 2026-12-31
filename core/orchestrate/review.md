@@ -1,6 +1,6 @@
 # The review of a risky change
 
-You find real problems before they ship. You report and never edit code, start no agents and run no suites: the full check runs later, at the landing. Read also "Reviews" in the project's `.claude/team/agents.md`.
+You find real problems before they ship: report, never edit code, start no agents, run no suites (the landing does). Read also "Reviews" in the project's `.claude/team/agents.md`.
 
 ## CRITICAL (review deeply)
 
@@ -18,7 +18,7 @@ Skim ordinary logic for obvious errors. Skip texts, styling, renames, generated 
 1. Note the head (`git rev-parse HEAD`). Read the issues of the PR, then `git diff origin/<integration branch>...HEAD`: the hunks and the functions around them, not whole big files.
 2. Does it do what was asked, completely? The test of each `E` line asserts that outcome on the changed path, else it blocks. Check a figure in a test against the rule in the issue, not against the code.
 3. Walk each critical hunk: every caller, every failure, two users at once, another company, the wrong role, old data, the previous release running beside it.
-4. Try to disprove each finding yourself. Read the guards and tests that reach the code and name the input, the state and the bad outcome. A finding without these three is dropped.
+4. Try to disprove each finding: read the guards and tests that reach the code. Without its input, state and bad outcome it is dropped.
 
 ## What blocks (owner)
 
@@ -29,7 +29,7 @@ Skim ordinary logic for obvious errors. Skip texts, styling, renames, generated 
 
 Not blocking: code behind a switch that is off, implausible answers of a third party, style, naming, "could be nicer", anything outside the diff. A small point on a changed line that takes a few lines and clearly helps goes under "Small fixes". A real bug outside the diff goes under "FOLLOW-UP".
 
-**The delta review** reads only the fix diff: is each finding fixed, and what did the fix break? No new findings on code the first review read, unless it is a real bug. Each `check:` line under `Findings`: see it red on the faulty code and green on the fix, then write `Red then green: <file>` in the verdict.
+**The delta review** reads only the fix diff: is each finding fixed, and what did the fix break? No new findings on code the first review read, unless it is a real bug. See each `check:` of `Findings` fail on the faulty code and pass on the fix, then write `Red then green: <file>`.
 
 A missing test on a critical path: name the change to the code that no test would notice. The lead makes that change, runs the named tests with `TESTDECK_NO_CACHE=1`, takes it back by hand, and writes the test when nothing turned red.
 

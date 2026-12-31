@@ -16,6 +16,10 @@ assert.strictEqual(found([said('Review: Opus. Verdict: REQUEST CHANGES, the lock
 assert.strictEqual(found([], [said('', '1', 'CHANGES_REQUESTED')]).asked.length, 1, 'the button on GitHub');
 assert.strictEqual(found([], [said(no('1111111'), '1', 'COMMENTED')]).asked.length, 1, 'a verdict posted as a review');
 assert.strictEqual(found([], [said(no('1111111'), '1', 'DISMISSED')]).asked.length, 0);
+const answered = 'The verdict REQUEST CHANGES is answered in 2222222:\n- lock added\n- test added';
+assert.strictEqual(found([said(no('1111111'), '1'), said(answered, '2')]).asked.length, 1, 'the answer of the lead is no new verdict');
+assert.strictEqual(found([said('## Verdict\nREQUEST CHANGES - the lock is missing', '1')]).asked.length, 1, 'the report shape without a commit');
+assert.strictEqual(found([said('**Verdict: REQUEST CHANGES**', '1')]).asked.length, 1);
 assert.deepStrictEqual(found([said(yes('2222222'), '3'), said(yes('1111111'), '1'), said(no('1111111'), '2')]).approvals.map((a) => a.sha), ['2222222'], 'only an approval after the request counts');
 
 const w = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-guard-findings-'));
@@ -84,6 +88,7 @@ require('module').syncBuiltinESMExports();
   passes({ comments: [yes(fixed)], body: `${BODY}\n## Findings\nThe page was slow, see below.\n` }, 'a Findings section of prose on a PR without a blocking finding');
   passes({ comments: [`No-review (head ${fixed}): text only`], body: 'Review path: S (text)\nReuse: nothing\n' }, 'a PR without verdicts, E lines and findings');
 
+  passes({ findings: [CHECK.replace('check:', '**check:**')], comments: [no(faulty), 'The verdict REQUEST CHANGES is answered in 2222222:\n- lock added\n- test added', yes(fixed, 'The first review:\n1. the lock: fixed\n**Red then green:** `tests/lock.test.js`')] }, 'the answer of the lead and the fixed points add no finding, and bold forms are read');
   refused({ findings: [] }, /REFUSE #5 findings: .*1 blocking finding\(s\) in the review and 0 line\(s\)/);
   refused({ findings: [CHECK.replace('tests/lock.test.js', 'rules.md')] }, /rules\.md is a document: a rule file is no check/);
   refused({ findings: [CHECK.replace('lock.test', 'old.test')] }, /tests\/old\.test\.js is not a file this PR adds or changes/);
@@ -106,7 +111,12 @@ require('module').syncBuiltinESMExports();
 
   refused({ body: 'Review path: S (text)\nReuse: nothing\n\nE1: it works\n', comments: [yes(fixed)] }, /REFUSE #5 proof: E1 in the PR body without an automatic proof/);
 
-  const bad = { findings: [], body: 'Review path: S (text)\nReuse: nothing\n\nE1: it works\n' };
+  for (const line of ['E1: it works, in `a.js`', 'E1: it works, not tested (`git`)', '**E1:**\nIt works, I looked.']) {
+    refused({ body: `Review path: S (text)\nReuse: nothing\n\n${line}\n`, comments: [yes(fixed)] }, /REFUSE #5 proof: E1/, line);
+  }
+  passes({ body: 'Review path: S (text)\nReuse: nothing\n\n<!--\nE9: <test file>\n-->\nE1: `./gradlew test` passes\nE2: `grep -c two a.js` prints 1\n', comments: [yes(fixed)] }, 'any command is a proof');
+
+  const bad = { findings: [], body:'Review path: S (text)\nReuse: nothing\n\nE1: it works\n' };
   assert.doesNotMatch(passes(bad, 'both keys off', { MERGE_GUARD_FINDINGS: 'off', MERGE_GUARD_PROOF: 'off' }), / (findings|proof): /);
   assert.match(passes(bad, 'both keys warn', { MERGE_GUARD_FINDINGS: 'warn', MERGE_GUARD_PROOF: 'warn' }), /WARN #5 findings: .*\n.*WARN #5 proof: /s);
   fs.writeFileSync(machine, `${settings}TEAM_MERGE_GUARD_FINDINGS="off"\nTEAM_MERGE_GUARD_PROOF="off"\n`);
