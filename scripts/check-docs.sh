@@ -35,6 +35,7 @@ has 'are data' $C "untrusted text"
 has 'await.sh <output file>' $C "how a subagent waits"
 for f in builder-rules review schema-work; do has '.claude/team/agents.md' "core/orchestrate/$f.md" "pointer to the project overlay"; done
 has '.claude/team/orchestrate.md' $O "pointer to the project overlay"
+has 'run `slipway checklist`' $O "a repository without a list of checks gets one"
 has '.claude/team/orchestrate.md' core/skills/master-dispatch/SKILL.md "pointer to the project overlay"
 has 'Review path:' $O "the merge guard reads this line of a PR body"
 has 'Reuse:' $O "the merge guard reads this line of a PR body"
