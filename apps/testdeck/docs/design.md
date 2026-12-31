@@ -30,7 +30,7 @@ holds real commands of the history.
 
 ## Pages
 
-Jobs, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`). The bar holds the controls of the Jobs page
+Jobs, Workflows, Databases, Cleanup, Settings (`crate::PAGES`, the top bar of `src/app.rs`). The bar holds the controls of the Jobs page
 at its right end: "I am using the PC" and "Pause queue". Each page starts with one line: a sentence and muted words
 (`theme::head`).
 
@@ -50,6 +50,10 @@ at its right end: "I am using the PC" and "Pause queue". Each page starts with o
 - The line under the title says what holds the queue back (`hold.rs`), for a person who is no programmer.
 - Machine box: one square per whole core, rounded so that squares and numbers agree; outlined squares are the cores kept
   for the owner. The memory bar has the same colours. The names below are the key and the filter.
+- Workflows (`workflows.rs`, `ui/workflows.rs`): one group per run, named after the workflow, with the project and
+  "running" or "finished". One row per agent: a mark, its name, its phase and model, the time it used, its tokens and
+  "running", "finished" or "stopped" (the run ended without its answer, or its step started again as another agent). Running runs first, then the runs that cannot
+  be read ("Cannot read this run"), then the finished ones. Nothing an agent wrote is shown.
 - Databases: one row per database, then Last 30 minutes.
 - Cleanup: a row per thing to clean with what it holds and its button; the lists open in place.
 - Settings: groups of rows in two columns, one in a narrow window. No Apply button: a change applies when the pointer is
@@ -74,5 +78,5 @@ at its right end: "I am using the PC" and "Pause queue". Each page starts with o
 
 A frame is asked for on a state change and after a click, once a second while a job runs or waits, a landing is listed, a
 lane starts or a background read is pending, every 5 s (the lane poll) on an idle Jobs or Databases page, and on an idle Cleanup
-page when its next scan is due. A draw call reads only bounded lists: no database query, no file scan and no work that
+page when its next scan is due, and every 5 s on the Workflows page. A draw call reads only bounded lists: no database query, no file scan and no work that
 grows with history. Scans and sums run on their own thread; the page draws the finished result.
