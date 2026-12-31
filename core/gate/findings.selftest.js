@@ -80,14 +80,14 @@ const { pathToFileURL } = require('url');
     'E1: tests/auth.py > test_login', 'E1: `src/a.test.ts` > saves once', '- E1: the new case in `core/x.selftest.js`', 'E1: `node scripts/check.mjs` exits 0',
     'E1: `cd server && npm run typecheck`', '- **E1** the guard holds. Test: `projects::tests::a_followed`', '| E1-E3 | a comment fails | `gate/x.selftest.js` |',
     '- E1 (only what changes):\n  `slipway test`', 'E1: the button is there\nTest: client/a.spec.tsx', '- E1: proof below\n\n  - tests/e1.sh runs it',
-    'E1: manual: no test can press a phone button', 'E1. state -> outcome. `pytest -q`', 'E1: app/FooTest.java', 'E1: `./scripts/probe.sh --once`',
+    'E1: manual: no test can press a phone button', 'E1. state -> outcome. `pytest -q`', 'E1: app/FooTest.java', 'E1: `./scripts/probe.sh --once`', '| E4, E5 | the lines pass | `guard-shortcut`, `-old-comment` selftests |',
     'E7-E10, E12, E13.', '- E15 reads JavaScript tests only.', 'E1 and E2 are done.', 'Not in this PR: E7.', '```\nE1: an example in a fence\n```', '## Findings\nno E line',
   ]) assert.deepStrictEqual(bad(body), [], body);
   for (const [body, ids] of [
     ['E1: it works', ['E1']], ['- E2: done, the reviewer looked', ['E2']], ['| E3 | the page loads | checked |', ['E3']], ['- **E4** built', ['E4']],
     ['E5: manual:', ['E5']], ['E6: manual: clicked', ['E6']], ['E7: not run (no time)', ['E7']], ['E8: the `TEAM_X` key', ['E8']], ['E9: the comment `No-review (head x)`', ['E9']],
     ['E1: ok\nE2: `npm test`', ['E1']], ['- E1: nothing here\n- E2: `npm test`', ['E1']], ['E1: nothing\n\nThe suite is tests/a.test.js', ['E1']],
-    ['E1: nothing\n## Tests\n`npm test`', ['E1']], ['### E1 — the page\ntext', ['E1']], ['E1, E2: by eye', ['E1, E2']],
+    ['E1: nothing\n## Tests\n`npm test`', ['E1']], ['### E1 — the page\ntext', ['E1']], ['E1, E2: by eye', ['E1, E2']], ['| E11, R4 | a guard is read at the base | checked |', ['E11, R4']], ['| E14, R1-R3 | a new test fails without the change | the real runs |', ['E14, R1-R3']],
   ]) assert.deepStrictEqual(bad(body), ids, body);
   assert.strictEqual(F.judgeProof('no E lines at all').ok, true);
   assert.match(F.judgeProof('E1: it works\nE2: `npm test`').reason, /E1.*automatic proof.*manual: <why/s);

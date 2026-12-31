@@ -13,7 +13,7 @@
 // "Red then green: <file>", and the file did not change after the commit that verdict names.
 // one-off: at least three words, and refused for a kind that stands on a second line of the PR or in an earlier merged PR.
 //
-// E lines: each "E<n>:" line, table row or bold E<n> of the body names a test file, a test path (a::b) or a command in
+// E lines: each "E<n>:" line, table row or bold E<n> of the body names a test file, a test path (a::b), a `name` selftest or a command in
 // backticks, or says "manual: <why>" with at least three words.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -137,9 +137,9 @@ export function judgeFindings({ asked, approvals, body, changed, unchanged, hist
 }
 
 const ID = 'E\\d+[a-z]?(?:\\s*[-–]\\s*E?\\d+[a-z]?)?';
-const E_LINE = new RegExp(`^(\\s*)((?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?|\\|\\s*|#+\\s*)?(\\*\\*|__)?\\s*(${ID}(?:\\s*,\\s*${ID})*)(?![\\w-])(.*)$`);
+const E_LINE = new RegExp(`^(\\s*)((?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s*)?|\\|\\s*|#+\\s*)?(\\*\\*|__)?\\s*(${ID}(?:\\s*,\\s*(?:${ID}|[A-Z]\\d+(?:\\s*[-–]\\s*[A-Z]?\\d+)?))*)(?![\\w-])(.*)$`);
 const SEPARATED = /^\s*(?::|\||\(|\.\s|—|–|-\s|->|→)/;
-const TEST = /[\w-]\.(?:test|spec|pw|selftest)\.[cm]?[jt]sx?\b|\w_test\.(?:go|py|rs|rb|exs)\b|\btest_\w+\.(?:py|gd)\b|-selftest\.sh\b|\w+Tests?\.(?:java|kt|cs|swift)\b|(?:^|[\s`("'/])(?:tests?|__tests__)\/[\w./-]+|\b\w+::\w+/;
+const TEST = /[\w-]\.(?:test|spec|pw|selftest)\.[cm]?[jt]sx?\b|\w_test\.(?:go|py|rs|rb|exs)\b|\btest_\w+\.(?:py|gd)\b|-selftest\.sh\b|\w+Tests?\.(?:java|kt|cs|swift)\b|(?:^|[\s`("'/])(?:tests?|__tests__)\/[\w./-]+|\b\w+::\w+|`[\w.-]+`\s+selftests?\b/;
 const COMMAND = /`(?:[A-Z_]+=\S* +)*(?:(?:node|npm|npx|pnpm|yarn|bun|deno|bash|sh|pwsh|python3?|pytest|cargo|go|make|just|slipway|git|gh|mvn|gradlew?|dotnet|godot|ruby|bundle|rake|php|composer|docker|cd|tsc|eslint|oxlint|jest|vitest|ruff|mypy|swift|flutter)(?: [^`]*)?|(?:\.\/)?[\w./-]+\.(?:sh|mjs|js|py|ps1)(?: [^`]*)?)`/;
 
 const eLine = (line) => {
