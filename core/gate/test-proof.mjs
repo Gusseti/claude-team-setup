@@ -62,9 +62,9 @@ function asserts(src, mask) {
   return out;
 }
 
-const PROOF = /\b(expect|assert|verify|check)\w*\s*(<[^<>()]*>)?\s*[.(]|\.\s*(expect|should)\w*\b|\b(getBy|getAllBy|findBy|findAllBy)[A-Z]\w*|\bwaitFor\w*\s*\(|\bt\s*\.\s*(is|ok|equal|deepEqual|true|false|throws|rejects)\b/;
+const PROOF = /\b(expect|assert|verify|check)\w*\s*(<[^<>()]*>)?\s*[.(]|\.\s*(expect|should)\w*\b|\b(getBy|getAllBy|findBy|findAllBy)[A-Z]\w*|\bwaitFor\w*\s*\(|\bt\s*\.\s*(is|ok|equal|deepEqual|true|false|throws|rejects)\b|\bthrow\b|(?<![\w$.])fail\s*\(/;
 
-function helpers(mask) {
+export function provers(mask, known = []) {
   const defs = [];
   for (const m of mask.matchAll(/\bfunction\s*\*?\s*([\w$]+)\s*(<[^()]*>)?\s*\(|\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;]+)?=\s*(?:async\s*)?(?=function\b|\(|<|[\w$]+\s*=>)/g)) {
     let i = m.index + m[0].length - (m[1] ? 1 : 0);
@@ -78,18 +78,34 @@ function helpers(mask) {
     }
     if (end > 0) defs.push({ name: m[1] || m[3], body: mask.slice(m.index + m[0].length, end + 1) });
   }
-  const names = new Set();
-  const calls = (body) => PROOF.test(body) || (body.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || []).some((word) => names.has(word));
+  const names = new Set(known);
+  const calls = (body) => proofIn(body, names);
   for (let grew = true; grew;) {
     grew = false;
     for (const d of defs) if (!names.has(d.name) && calls(d.body)) { names.add(d.name); grew = true; }
   }
-  return calls;
+  return names;
 }
 
-function emptyTests(src, mask) {
+const proofIn = (body, names) => PROOF.test(body) || (body.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || []).some((word) => names.has(word));
+
+export function relativeImports(src) {
   const out = [];
-  const proves = helpers(mask);
+  for (const m of src.matchAll(/(?:\bimport\s+(?:type\s+)?([^'";]*?)\s*\bfrom\s*|\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const clause = m[1] ?? m[2];
+    const braces = /\{([^}]*)\}/.exec(clause)?.[1] || '';
+    const named = braces.split(',').map((n) => n.trim().replace(/^type\s+/, '').split(/\s+as\s+|\s*:\s*/)).filter((n) => n[0]).map(([from, as]) => [from, as || from]);
+    const whole = /^\s*(?:\*\s*as\s+)?([\w$]+)/.exec(clause.replace(/\{[^}]*\}/, ''))?.[1];
+    out.push({ spec: m[3], named, whole });
+  }
+  return out;
+}
+
+function emptyTests(src, mask, imported) {
+  const out = [];
+  const names = provers(mask);
+  let all;
+  const proves = (body) => proofIn(body, names) || proofIn(body, all ||= provers(mask, imported?.()));
   for (const m of mask.matchAll(/(?<![.\w$])(it|test)(?![\w$])/g)) {
     let i = m.index + m[0].length;
     const space = () => { while (/\s/.test(mask[i] || '')) i++; };
@@ -111,11 +127,11 @@ function emptyTests(src, mask) {
   return out;
 }
 
-export function weakProofs({ src, scan }) {
+export function weakProofs({ src, scan, imported }) {
   const { mask, lineOf } = scan;
   const make = (hit, kind, msg) => ({ kind, msg, line: lineOf(hit.from), last: lineOf(hit.to), key: `${kind} ${src.slice(hit.from, hit.to === hit.from ? src.indexOf('\n', hit.from) >>> 0 : hit.to + 1).replace(/\s+/g, ' ').trim()}` });
   return [
     ...asserts(src, mask).map((h) => make(h, 'ASSERT-CONSTANT', 'an assert that is true whatever the code does')),
-    ...emptyTests(src, mask).map((h) => make(h, 'ASSERT-NONE', 'a test without any assert')),
+    ...emptyTests(src, mask, imported).map((h) => make(h, 'ASSERT-NONE', 'a test without any assert')),
   ];
 }

@@ -44,11 +44,12 @@
 // Exit 0 when nothing fails, 1 when a finding fails, 2 when the diff or the PR body could not be read. The last line is
 // a one-line summary.
 import fs from 'node:fs';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { team, parseText } from './config.mjs';
 import { langOf, scan } from './source-scan.mjs';
-import { weakProofs } from './test-proof.mjs';
+import { weakProofs, provers, relativeImports } from './test-proof.mjs';
 
 const die = (m) => { console.error(`diff-guard: ${m}`); process.exit(2); };
 const o = {};
@@ -321,8 +322,25 @@ if (SHORTCUTS !== 'off') {
   for (const [at, x] of markers) shortcut(x.path, Number(at.slice(x.path.length + 1)), 'an added shortcut: comment');
 }
 
+const atHead = (file) => {
+  try { return execFileSync('git', ['cat-file', 'blob', `${head}:${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+};
+const imported = (file, src, seen = new Set([file])) => relativeImports(src).flatMap(({ spec, named, whole }) => {
+  const bare = path.posix.join(path.posix.dirname(file), spec).replace(/\.[cm]?js$/, '');
+  for (const end of ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.js', '']) {
+    const target = bare + end;
+    const text = seen.has(target) ? null : atHead(target);
+    if (text === null) continue;
+    seen.add(target);
+    const names = provers(scan(text, 'js', target).mask, imported(target, text, seen));
+    return [...named.filter(([from]) => names.has(from)).map(([, as]) => as), ...(whole && names.size ? [whole] : [])];
+  }
+  return [];
+});
+
 if (ASSERTS !== 'off') {
-  const proofs = newOnes((x, side) => (x.lang === 'js' && TEST_RE.test(x.path) ? weakProofs({ src: x[side], scan: side === 'now' ? x.newScan : x.oldScan }) : []));
+  const proofs = newOnes((x, side) => (x.lang === 'js' && TEST_RE.test(x.path)
+    ? weakProofs({ src: x[side], scan: side === 'now' ? x.newScan : x.oldScan, imported: () => imported(x.path, x[side]) }) : []));
   for (const hit of proofs) add(hit.kind, hit.x.path, hit.line, hit.msg, { warn: ASSERTS === 'warn' });
 }
 

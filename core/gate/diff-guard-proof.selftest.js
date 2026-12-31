@@ -34,6 +34,8 @@ run('diff-guard-proof.selftest', { 'tests/a.test.ts': old }, ({ pr, red, green }
   assert.strictEqual(out.match(/^ASSERT-/gm).length, 9, out);
 
   pr({
+    'tests/support/harness.ts': lines('export async function says(text) { await screen.findByText(text); }', 'export const open = () => 1;'),
+    'tests/c.test.ts': lines('import { says, open } from \'./support/harness\';', 'it(\'imported helper\', async () => { await says(\'x\'); });', 'it(\'fails by throwing\', () => { if (bad()) throw new Error(\'bad\'); });'),
     'tests/b.test.ts': lines(
       'const same = (a) => { expect(a).toEqual({}); };',
       'async function twice(a) { await same(a); }',
@@ -52,6 +54,12 @@ run('diff-guard-proof.selftest', { 'tests/a.test.ts': old }, ({ pr, red, green }
     ),
   });
   assert.doesNotMatch(green(), /^ASSERT-/m);
+
+  pr({
+    'tests/support/harness.ts': 'export const open = () => 1;\n',
+    'tests/c.test.ts': lines('import { open } from \'./support/harness\';', 'it(\'opens\', () => { open(); });'),
+  });
+  red([/^ASSERT-NONE tests\/c\.test\.ts:2:/m]);
 
   pr({ 'tests/a.test.ts': lines('const more = 1;') + old.replace('start();', 'start(2);') });
   green();
