@@ -30,7 +30,7 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
 
   const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0', LOG: fwd('log') };
   for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
-  Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TEAM_GH_REPO: 'o/r', TEAM_INTEGRATION_BRANCH: 'staging', TEAM_TMP_DIR: fwd('tmp'), TEAM_DIFF_GUARDS: 'off', TEAM_SYMBOL_TESTS_MODE: 'off', TEAM_RED_FIRST_MODE: 'off', TEAM_RELATED_RUN_DIR: 'tests', TEAM_RELATED_TESTS_CMD: `node ${fwd('list.js')} --base origin/staging` });
+  Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TEAM_GH_REPO: 'o/r', TEAM_INTEGRATION_BRANCH: 'staging', TEAM_TMP_DIR: fwd('tmp'), TEAM_DIFF_GUARDS: 'off', TEAM_RED_PROOF: 'off', TEAM_SYMBOL_TESTS_MODE: 'off', TEAM_RED_FIRST_MODE: 'off', TEAM_RELATED_RUN_DIR: 'tests', TEAM_RELATED_TESTS_CMD: `node ${fwd('list.js')} --base origin/staging` });
   const git = (...a) => execFileSync('git', a, { cwd: fwd('repo'), encoding: 'utf8', env }).trim();
   write('repo/a.ts', '1\n');
   write('repo/.claude/team/checks.json', JSON.stringify({ checks: [{ name: 'guards', quick: true, when: ['ts$'], cmd: `cd tests && bash ${fwd('gate/jt.sh')} meta/` }] }));

@@ -22,6 +22,7 @@ const VALID = {
   TEAM_SHARED_INSTALL_WORKTREE: wtName,
   TEAM_RDB_LANES: v => /^[0-9: ]*$/.test(v),
   TEAM_RDB_DB_NAME: v => /^[A-Za-z0-9_]*$/.test(v),
+  TEAM_RED_PROOF: v => /^(block|warn|off)$/.test(v),
 };
 const validProject = (k, v) => !VALID[k] || VALID[k](v);
 
@@ -78,7 +79,7 @@ function sameFolder(a, b) {
   return !!a && !!b && real(a) !== '' && real(a) === real(b);
 }
 
-const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD']);
+const PROJECT_FIRST = new Set(['TEAM_GH_REPO', 'TEAM_INTEGRATION_BRANCH', 'TEAM_RDB_DB_NAME', 'TEAM_JT_FIND_HINT', 'TEAM_TEST_CMD', 'TEAM_RED_PROOF']);
 const FILL_IN = new Set(['TEAM_GATE_WORKTREE', 'TEAM_SHARED_INSTALL_WORKTREE', 'TEAM_RDB_LANES']);
 
 export function teamConfig(cwd = process.cwd()) {
