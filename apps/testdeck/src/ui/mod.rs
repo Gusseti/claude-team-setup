@@ -15,6 +15,7 @@ mod orphans;
 mod plans;
 mod settings;
 pub(crate) mod theme;
+mod workflows;
 mod worktrees;
 
 pub(crate) use disk::{fmt_bytes, shown_path};
@@ -35,9 +36,10 @@ use std::time::Duration;
 
 /// The page indexes, in `crate::PAGES` order.
 const JOBS_PAGE: usize = 0;
-const DATABASES_PAGE: usize = 1;
-const CLEANUP_PAGE: usize = 2;
-const SETTINGS_PAGE: usize = 3;
+const WORKFLOWS_PAGE: usize = 1;
+const DATABASES_PAGE: usize = 2;
+const CLEANUP_PAGE: usize = 3;
+const SETTINGS_PAGE: usize = 4;
 /// How often an idle live page redraws: the rate of the lane poll.
 const IDLE_REPAINT: Duration = Duration::from_secs(5);
 
@@ -290,6 +292,7 @@ pub struct TestdeckApp {
     disk: disk::State,
     worktrees: worktrees::State,
     lanes: lanes::State,
+    workflows: workflows::State,
 }
 
 impl TestdeckApp {
@@ -303,6 +306,7 @@ impl TestdeckApp {
             disk: disk::State::default(),
             worktrees: worktrees::State::default(),
             lanes: lanes::State::default(),
+            workflows: workflows::State::default(),
         }
     }
 
@@ -368,6 +372,7 @@ impl TestdeckApp {
                     ui.ctx().request_repaint();
                 }
             }
+            WORKFLOWS_PAGE => workflows::show(ui, &mut self.workflows, shared),
             DATABASES_PAGE => lanes::show(ui, &mut self.lanes, &snap, shared),
             CLEANUP_PAGE => {
                 if cleanup::show(
@@ -481,7 +486,9 @@ pub(crate) fn clock(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE};
+    use super::{
+        clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE, WORKFLOWS_PAGE,
+    };
     use crate::lanes::{Lane, Status};
     use crate::others::Part;
     use crate::projects::Projects;
@@ -1061,9 +1068,92 @@ mod tests {
     }
 
     #[test]
-    fn the_four_pages_are_the_bar() {
-        let pages = ["Jobs", "Databases", "Cleanup", "Settings"];
+    fn the_five_pages_are_the_bar() {
+        let pages = ["Jobs", "Workflows", "Databases", "Cleanup", "Settings"];
         assert_eq!(crate::PAGES, pages);
+        assert_eq!(crate::PAGES[WORKFLOWS_PAGE], "Workflows");
+    }
+
+    fn workflows_of(tag: &str) -> (TestdeckApp, std::path::PathBuf, crate::mirror::Scratch) {
+        let (home, drop) = crate::removal::tests::scratch(tag);
+        let (mut app, _) = app();
+        app.workflows.homes = Some(vec![home.clone()]);
+        (app, home, drop)
+    }
+
+    #[test]
+    fn the_workflows_page_lists_each_agent_and_none_of_the_work() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf");
+        let at = std::time::SystemTime::now();
+        files::saved(&home, at);
+        for width in [1200.0, 400.0] {
+            let drawn = draw_until(&mut app, width, "review:one");
+            has(
+                &drawn,
+                &[
+                    "1 agent runs in 1 workflow",
+                    "ship-it",
+                    "alpha-shop",
+                    "build:one",
+                    "Build",
+                    "opus",
+                    "finished",
+                    "0:31",
+                    "182k tokens",
+                    "Review",
+                    "sonnet",
+                    "running",
+                    "950 tokens",
+                ],
+            );
+            assert!(!drawn.contains("SECRET"), "{drawn}");
+        }
+    }
+
+    fn draw_until(app: &mut TestdeckApp, width: f32, words: &str) -> String {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        loop {
+            let (drawn, delay) = draw(app, &ctx, WORKFLOWS_PAGE, width);
+            if drawn.contains(words) {
+                assert!(delay <= Duration::from_secs(10), "{delay:?}");
+                return drawn;
+            }
+            let waited = start.elapsed();
+            assert!(waited < Duration::from_secs(10), "no {words:?}:\n{drawn}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_new_agent_is_on_the_workflows_page_within_ten_seconds() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf-new");
+        draw_until(&mut app, 1200.0, "No workflow runs");
+        let at = std::time::SystemTime::now();
+        let run = files::saved(&home, at);
+        draw_until(&mut app, 1200.0, "review:one");
+        let mut journal = std::fs::read_to_string(run.join("journal.jsonl")).unwrap();
+        journal += &files::lines(&[files::started("a3", "fix:one", "Fix")]);
+        files::put(&run.join("journal.jsonl"), &journal, at);
+        draw_until(&mut app, 1200.0, "fix:one");
+    }
+
+    #[test]
+    fn the_workflows_page_says_when_it_cannot_read_a_run() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf-odd");
+        let at = std::time::SystemTime::now();
+        for id in ["wf_1", "wf_2"] {
+            let run = files::run_of(&home, "D--work-alpha-shop", "s1", id);
+            files::put(&run.join("events.jsonl"), "{}\n", at);
+        }
+        for width in [1200.0, 400.0] {
+            let drawn = draw_until(&mut app, width, "Cannot read this run");
+            has(&drawn, &["Cannot read 2 runs", "wf_1", "wf_2"]);
+            assert!(!drawn.contains("No workflow runs"), "{drawn}");
+        }
     }
 
     /// A scratch temp folder with one jest cache and one young run folder, and a scratch `.claude` with one script:
