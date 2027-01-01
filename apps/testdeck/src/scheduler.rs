@@ -263,8 +263,10 @@ pub struct Env {
     pub db_cores: f32,
     /// Cores of the other programs that have a name (`others.rs`).
     pub named_cores: f32,
-    /// The graphics card; None where none can be read, and then no job waits for one.
+    /// The graphics card; None where none can be read, and then no job waits for one (but see `card_asking`).
     pub card: Option<Card>,
+    /// The first question to `nvidia-smi` has not ended: whether there is a card is not known, so card jobs wait.
+    pub card_asking: bool,
     /// Card jobs that hold it and are none of ours: from before this start, or from the file queue.
     pub cards_outside: u32,
 }
@@ -806,7 +808,7 @@ impl Scheduler {
             }
             // A job that waits for the graphics card holds no place: the others go on beside it.
             if self.card_wait(cfg, env, q).is_some() {
-                if self.card_free(cfg, env) {
+                if !env.card_asking && self.card_free(cfg, env) {
                     self.queue[i].card_full_since.get_or_insert(env.now);
                 }
                 i += 1;
@@ -1068,8 +1070,12 @@ impl Scheduler {
     }
 
     /// Why a job that uses the graphics card cannot have it now: other jobs hold it, or other programs fill it (for
-    /// `CARD_WAIT_SECS` at most). None for a job that uses none, and where no card can be read.
+    /// `CARD_WAIT_SECS` at most), or it is not known yet whether there is a card. None for a job that uses none, and
+    /// where no card can be read.
     fn card_wait(&self, cfg: &Config, env: &Env, q: &Queued) -> Option<String> {
+        if q.req.gpu && env.card_asking {
+            return Some("Waits for the graphics card: nvidia-smi has not answered yet.".into());
+        }
         let card = env.card.filter(|_| q.req.gpu)?;
         let holder = self.running.iter().find(|r| r.req.gpu);
         if !self.card_free(cfg, env) {
@@ -2594,6 +2600,29 @@ mod tests {
         s.enqueue(gpu_job(), 1000.0, true);
         s.enqueue(gpu_job(), 1000.0, true);
         assert_eq!(s.admit(&cfg(), &env(1000.0, 10.0, 24.0)).len(), 2);
+    }
+
+    #[test]
+    fn until_nvidia_smi_has_answered_a_card_job_waits_and_a_job_without_it_does_not() {
+        let (cfg, mut s) = (cfg(), Scheduler::new());
+        let card = s.enqueue(gpu_job(), 1000.0, true);
+        let plain = s.enqueue(req(Kind::Build), 1000.0, true);
+        let asking = Env {
+            card_asking: true,
+            ..env(1000.0, 10.0, 24.0)
+        };
+        let granted: Vec<Ticket> = s.admit(&cfg, &asking).iter().map(|g| g.0).collect();
+        assert_eq!(granted, [plain]);
+        assert_eq!(
+            s.queue[0].why,
+            "Waits for the graphics card: nvidia-smi has not answered yet."
+        );
+        assert_eq!(
+            s.queue[0].card_full_since, None,
+            "the 10 minutes count only for a full card"
+        );
+        // It ended without a reading: there is no card.
+        assert_eq!(s.admit(&cfg, &env(1001.0, 10.0, 24.0))[0].0, card);
     }
 
     #[test]

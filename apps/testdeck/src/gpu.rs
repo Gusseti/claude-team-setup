@@ -1,5 +1,6 @@
 //! The graphics card (issue #32): what `nvidia-smi` says of it, and when it counts as full. It is read on a thread of
-//! its own, as the answer can take a second. A PC where it says nothing has no card here, and no job waits for one.
+//! its own, as the answer can take a second. A PC where it says nothing has no card here, and no job waits
+//! for one; only until the first question has ended a card job waits, as that is not known before.
 //! `core/gate/gpu-turn.sh` has the same rules for the queue without this app.
 use serde::Serialize;
 use std::io::Read;
@@ -83,34 +84,47 @@ pub fn read(program: &str) -> Option<Card> {
     status.success().then(|| Card::parse(&text))?
 }
 
+/// None until the first question has ended, then the last reading, None where there was none yet.
+type Reading = Option<Option<(Instant, Card)>>;
+
 /// The last reading of the thread that asks every few seconds.
-pub struct Watch(Arc<Mutex<Option<(Instant, Card)>>>);
+pub struct Watch(Arc<Mutex<Reading>>);
 
 impl Default for Watch {
     fn default() -> Self {
-        let last = Arc::new(Mutex::new(None));
-        let to = Arc::downgrade(&last);
         // TEAM_NVIDIA_SMI stands in for the program (tests).
-        let program = std::env::var("TEAM_NVIDIA_SMI").unwrap_or_else(|_| "nvidia-smi".into());
+        Self::asking(std::env::var("TEAM_NVIDIA_SMI").unwrap_or_else(|_| "nvidia-smi".into()))
+    }
+}
+
+impl Watch {
+    fn asking(program: String) -> Self {
+        let last = Arc::new(Mutex::new(Reading::None));
+        let to = Arc::downgrade(&last);
         std::thread::spawn(move || {
             // Ends with its `Watch`.
             while let Some(last) = to.upgrade() {
-                if let Some(card) = read(&program) {
-                    *last.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), card));
-                }
+                let card = read(&program).map(|card| (Instant::now(), card));
+                let mut kept = last.lock().unwrap_or_else(|e| e.into_inner());
+                // A question without an answer keeps the reading before it.
+                *kept = Some(card.or(kept.flatten()));
+                drop(kept);
                 drop(last);
                 std::thread::sleep(EVERY);
             }
         });
         Self(last)
     }
-}
 
-impl Watch {
-    pub fn card(&self) -> Option<Card> {
+    /// None until the first question has ended, with an answer or without: whether there is a card is not known yet.
+    /// Then the reading, None where there is none.
+    pub fn card(&self) -> Option<Option<Card>> {
         let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
-        last.filter(|(at, _)| at.elapsed() < STALE)
-            .map(|(_, card)| card)
+        last.map(|reading| {
+            reading
+                .filter(|(at, _)| at.elapsed() < STALE)
+                .map(|(_, card)| card)
+        })
     }
 }
 
@@ -132,6 +146,21 @@ mod tests {
             assert_eq!(Card::parse(other), None, "{other}");
         }
         assert_eq!(read("no-such-nvidia-smi"), None);
+    }
+
+    #[test]
+    fn nothing_is_known_of_the_card_until_the_first_question_has_ended() {
+        assert_eq!(Watch(Default::default()).card(), None);
+        let watch = Watch::asking("no-such-nvidia-smi".into());
+        let from = Instant::now();
+        while watch.card().is_none() {
+            assert!(
+                from.elapsed() < ANSWER_WITHIN * 2,
+                "the first question never ended"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(watch.card(), Some(None), "a failure says there is no card");
     }
 
     #[test]

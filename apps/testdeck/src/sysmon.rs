@@ -44,7 +44,10 @@ impl LoadSource for SysMon {
         load.ram_free_gb = self.sys.available_memory() as f32 / GIB;
         load.ram_total_gb = self.sys.total_memory() as f32 / GIB;
         (load.commit_gb, load.commit_limit_gb) = crate::winproc::commit_gb().unwrap_or_default();
-        load.card = self.card.card();
+        // Both from one look: an answer that comes in between must not read as "no card".
+        let card = self.card.card();
+        load.card_asking = card.is_none();
+        load.card = card.flatten();
         load.push(LoadPoint {
             t: now,
             cpu,

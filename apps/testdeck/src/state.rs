@@ -152,6 +152,8 @@ pub struct Load {
     pub jobs_avg: f32,
     /// The graphics card (`gpu.rs`); None where none can be read.
     pub card: Option<crate::gpu::Card>,
+    /// See `Env::card_asking`.
+    pub card_asking: bool,
 }
 
 pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
@@ -562,6 +564,7 @@ impl Core {
             db_cores: self.load.others.databases.cores,
             named_cores: self.load.others.named_cores(),
             card: self.load.card,
+            card_asking: self.load.card_asking,
             cards_outside: self.cards_outside().count() as u32,
         }
     }
@@ -2186,15 +2189,24 @@ mod tests {
         mark("t1", std::process::id());
         mark("dead", u32::MAX - 2);
         s.tick();
-        s.lock().load.card = Some(crate::gpu::Card {
-            load: 3.0,
-            used_gb: 1.0,
-            total_gb: 10.0,
-        });
         let card_job = |win_pid| Request {
             gpu: true,
             ..request(win_pid)
         };
+        // Just started: no reading yet says nothing, and the job must not start beside the one with the mark.
+        s.lock().load.card_asking = true;
+        let early = s.acquire(card_job(None));
+        assert!(matches!(s.poll(early), Poll::Waiting { .. }));
+        s.cancel(early);
+        {
+            let mut c = s.lock();
+            c.load.card_asking = false;
+            c.load.card = Some(crate::gpu::Card {
+                load: 3.0,
+                used_gb: 1.0,
+                total_gb: 10.0,
+            });
+        }
         let t = s.acquire(card_job(None));
         assert!(matches!(s.poll(t), Poll::Waiting { .. }));
         let line = crate::hold::card_line(&s.lock()).unwrap();
