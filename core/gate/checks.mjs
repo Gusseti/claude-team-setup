@@ -27,7 +27,7 @@ export function parse(text) {
 }
 
 /** A command without what changes nothing about its result: the queue and its priority. */
-export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bbash \S*heavy\.sh /g, '');
+export const plain = (cmd) => cmd.trim().replace(/\s+/g, ' ').replace(/\bbash \S*heavy\.sh (--gpu )?/g, '');
 
 export function plan(list, changed, typed) {
   const need = list.checks.filter((c) => changed.some((f) => c.when.some((r) => r.test(f))));

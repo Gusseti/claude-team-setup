@@ -38,6 +38,8 @@ while [ $# -gt 0 ]; do
 done
 top="$(git rev-parse --show-toplevel 2>/dev/null)" && top="$(abs "$top")" || stop "not inside a git worktree"
 . "$here/config.sh"
+# A project whose tests use the graphics card says so once (gpu-turn.sh).
+[ "${TEAM_TEST_GPU:-}" != 1 ] || export TD_GPU=1
 from="$(abs .)"
 if [ -n "$list" ]; then
   list="$(unix "$list")"; [[ $list = /* ]] || list="$PWD/$list"

@@ -2,7 +2,7 @@
 //! HTTP API, the tick loop and the UI call. Every operation locks `core` briefly and wakes the long-polls.
 use crate::config::Config;
 use crate::lanes;
-use crate::mirror::{Mirror, MirrorJob};
+use crate::mirror::{CardMark, Mirror, MirrorJob};
 use crate::progress::JobProgress;
 use crate::scheduler::{
     flat_ram, owner_cores, Capacity, EndReason, Env, Finished, Kind, Poll, Request, Scheduler,
@@ -150,6 +150,10 @@ pub struct Load {
     pub others: crate::others::Sample,
     /// See `Env::jobs_avg`.
     pub jobs_avg: f32,
+    /// The graphics card (`gpu.rs`); None where none can be read.
+    pub card: Option<crate::gpu::Card>,
+    /// See `Env::card_asking`.
+    pub card_asking: bool,
 }
 
 pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
@@ -399,6 +403,8 @@ pub struct Core {
     /// The tray toggle.
     pub user_mode_manual: bool,
     pub foreign_busy: u32,
+    /// The marks of the card jobs (`Mirror::card_marks`); `cards_outside` leaves out those of our jobs.
+    pub card_marks: Vec<CardMark>,
     /// See `Env::stale_jobs`; counted by `sweep_leftovers`.
     pub stale_jobs: u32,
     /// Logical CPU cores of this PC.
@@ -557,7 +563,17 @@ impl Core {
             jobs_avg: self.load.jobs_avg,
             db_cores: self.load.others.databases.cores,
             named_cores: self.load.others.named_cores(),
+            card: self.load.card,
+            card_asking: self.load.card_asking,
+            cards_outside: self.cards_outside().count() as u32,
         }
+    }
+
+    /// The card jobs this broker does not know. One that waits here with a mark of the file queue is not one of them:
+    /// its turn comes from here now.
+    pub fn cards_outside(&self) -> impl Iterator<Item = &CardMark> {
+        let ours = |m: &&CardMark| m.win_pid.is_some_and(|p| self.sched.knows(p));
+        self.card_marks.iter().filter(move |m| !ours(m))
     }
 
     /// What is free right now.
@@ -821,6 +837,7 @@ impl AppState {
             projects: Default::default(),
             user_mode_manual: false,
             foreign_busy: mirror.foreign_busy(),
+            card_marks: mirror.card_marks(),
             stale_jobs: 0,
             cores: crate::config::threads(),
             closing: false,
@@ -1039,6 +1056,14 @@ impl AppState {
         true
     }
 
+    /// The client gives its grant back before it started anything (another cargo run has its target folder): the job
+    /// ends as requeued, which counts in no usual time, and asks again with `requeue_of`.
+    pub fn give_back(&self, t: Ticket) -> bool {
+        let now = self.now();
+        self.lock().sched.mark_requeue_pending(t, now);
+        self.release(t, None)
+    }
+
     /// What to tell the client of a waiting job: its team queues many small test runs that one run could do. Only from
     /// the third such run on; None for every other job. Plain text without quotes: the client reads it with a pattern.
     pub fn tip(&self, t: Ticket) -> Option<String> {
@@ -1210,7 +1235,10 @@ impl AppState {
             .iter()
             .filter_map(|&(t, _)| Some((t, self.proc_ctl.usage(t)?)))
             .collect();
-        let foreign = self.lock_mirror().foreign_busy();
+        let (foreign, marks) = {
+            let mirror = self.lock_mirror();
+            (mirror.foreign_busy(), mirror.card_marks())
+        };
         let dead: Vec<u32> = jobs
             .iter()
             .filter_map(|&(_, p)| p)
@@ -1250,6 +1278,7 @@ impl AppState {
             load.jobs_avg = c.load.jobs_avg;
             c.load = load;
             c.foreign_busy = foreign;
+            c.card_marks = marks;
             let timeout = c.config.heartbeat_timeout_secs as Secs;
             let finished = c.sched.reap(now, timeout, &|p| !dead.contains(&p));
             for f in &finished {
@@ -1474,7 +1503,7 @@ impl AppState {
                     "cores": c.load.per_ticket.get(&r.ticket).map(|l| l.cpu),
                     "ram_mb": c.load.per_ticket.get(&r.ticket).map(|l| l.ram_mb),
                     "progress": c.progress.get(&r.ticket), "label": r.req.label, "rdb": r.req.rdb,
-                    "phase": r.phase, "lane": r.lane,
+                    "phase": r.phase, "lane": r.lane, "gpu": r.req.gpu,
                 })
             })
             .collect();
@@ -1487,7 +1516,7 @@ impl AppState {
                 json!({
                     "ticket": q.ticket, "kind": q.req.kind, "requester": q.req.requester, "command": q.req.command,
                     "priority": q.req.priority, "position": i + 1, "team": crate::naming::who(&q.req),
-                    "why": q.why, "label": q.req.label, "rdb": q.req.rdb,
+                    "why": q.why, "label": q.req.label, "rdb": q.req.rdb, "gpu": q.req.gpu,
                 })
             })
             .collect();
@@ -1510,7 +1539,7 @@ impl AppState {
             "line": line, "paused": c.sched.paused, "user_mode": user_mode, "foreign_busy": c.foreign_busy,
             "free_cores": capacity.free_cores, "capacity": capacity,
             "load": { "cpu_avg": c.load.cpu_avg, "ram_free_gb": c.load.ram_free_gb,
-                "commit_gb": c.load.commit_gb, "commit_limit_gb": c.load.commit_limit_gb },
+                "commit_gb": c.load.commit_gb, "commit_limit_gb": c.load.commit_limit_gb, "card": c.load.card },
             // One line per `others::Part`; names and figures only. The cores add up to `capacity.cores_other`.
             "others": c.load.others.lines(capacity.cores_other),
             "databases": c.load.others.databases,
@@ -2107,6 +2136,7 @@ mod tests {
             label: None,
             rdb: false,
             elastic: false,
+            gpu: false,
             pid_start: None,
             ram_gb: None,
             quick: false,
@@ -2143,6 +2173,58 @@ mod tests {
             s.kill(t);
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_card_mark_of_a_job_it_does_not_know_holds_the_graphics_card() {
+        let s = state_from(Deps::fake());
+        let dir = s.lock_mirror().dir().join("gpu");
+        let mark = |name: &str, win_pid: u32| {
+            let d = dir.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("winpid"), format!("{win_pid}\n")).unwrap();
+            std::fs::write(d.join("job"), format!("proj: render {name}\n")).unwrap();
+        };
+        // This process stands in for a live holder; no process has the other pid.
+        mark("t1", std::process::id());
+        mark("dead", u32::MAX - 2);
+        s.tick();
+        let card_job = |win_pid| Request {
+            gpu: true,
+            ..request(win_pid)
+        };
+        // Just started: no reading yet says nothing, and the job must not start beside the one with the mark.
+        s.lock().load.card_asking = true;
+        let early = s.acquire(card_job(None));
+        assert!(matches!(s.poll(early), Poll::Waiting { .. }));
+        s.cancel(early);
+        {
+            let mut c = s.lock();
+            c.load.card_asking = false;
+            c.load.card = Some(crate::gpu::Card {
+                load: 3.0,
+                used_gb: 1.0,
+                total_gb: 10.0,
+            });
+        }
+        let t = s.acquire(card_job(None));
+        assert!(matches!(s.poll(t), Poll::Waiting { .. }));
+        let line = crate::hold::card_line(&s.lock()).unwrap();
+        assert!(line.ends_with("Held by: proj: render t1."), "{line}");
+        s.cancel(t);
+        // The holder itself asks: it had its turn from the file queue and gets it here now.
+        let own = s.acquire(card_job(Some(std::process::id())));
+        assert!(matches!(s.poll(own), Poll::Granted { .. }));
+    }
+
+    #[test]
+    fn a_grant_given_back_counts_as_requeued_and_not_as_a_run() {
+        let s = state_from(Deps::fake());
+        let t = s.acquire(request(None));
+        assert!(s.give_back(t));
+        let c = s.lock();
+        assert!(c.sched.running.is_empty() && !c.sched.is_requeued(t));
+        assert_eq!(c.ended.last().map(|e| e.reason), Some(EndReason::Requeued));
     }
 
     #[test]

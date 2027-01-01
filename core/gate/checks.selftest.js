@@ -18,6 +18,7 @@ import('./checks.mjs').then(({ parse, plan, plain, faults }) => {
   const docs = plan(list, ['docs/a.md'], typed);
   assert.deepStrictEqual([names(docs), docs.drop], [['guards'], [[0, 'guards']]]);
   assert.strictEqual(plain('cd a && bash /c/x/heavy.sh  npm test'), 'cd a && npm test');
+  assert.strictEqual(plain('bash /c/x/heavy.sh --gpu npm test'), 'npm test');
   assert.throws(() => parse('{"checks":[{"name":"a"}]}'));
 
   const message = 'Error: expect(received).toEqual(expected)\n\n- Expected  - 1\n+ Received  + 3\n\n- Object {}\n+ Object {\n+   "client/src/big.ts": 812,\n+ }\n\n  70 |  x\n    at Object.<anonymous> (a.ts:1:1)';

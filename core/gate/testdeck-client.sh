@@ -10,13 +10,13 @@
 #   td_started [log] [pid] [phase] [lane]
 #                            updates the running ticket: the jest log (a glob, or this run's exact path), the Windows
 #                            pid, and (Slipway 1.0) the phase ("lane-wait", "run") and the DB lane; "" keeps a value
-#   td_release [exit code]   releases the ticket and stops the heartbeats
+#   td_release [exit code]   releases the ticket and stops the heartbeats; "requeue" = nothing ran, it asks again
 #   td_status                prints the broker status as one line
 # Environment: TESTDECK_PORT, TESTDECK_REQUESTER, TD_KIND, TD_COMMAND, TD_FIRST=1 (one of the quick
 # checks of a landing, set by check-receipt.sh), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
 # thread, else the Claude session). Slipway 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
-# worker count may change while it runs: testdeck-runner.js).
+# worker count may change while it runs: testdeck-runner.js), TD_GPU=1 (uses the graphics card: gpu-turn.sh).
 
 command -v team_nap >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/nap.sh"
 _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
@@ -106,7 +106,7 @@ _td_log_glob() {
 _td_reap() {
   declare -F _slot_reap >/dev/null && [ -n "${SLOTDIR:-}" ] || return 0
   local d
-  for d in "$SLOTDIR"/[0-9]* "$SLOTDIR/excl"; do _slot_reap "$d"; done
+  for d in "$SLOTDIR"/[0-9]* "$SLOTDIR/excl" "$SLOTDIR"/gpu/*; do _slot_reap "$d"; done
   return 0
 }
 
@@ -149,6 +149,7 @@ td_acquire() {
   [ -n "${TD_FIRST:-}" ] && body+=",\"first\":true"
   [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
   [ -n "${TD_ELASTIC:-}" ] && body+=",\"elastic\":true"
+  [ "${TD_GPU:-}" = 1 ] && body+=",\"gpu\":true"
   case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac
   case "${TD_MAX_WORKERS:-}" in ''|*[!0-9]*|0) ;; *) body+=",\"max_workers\":$TD_MAX_WORKERS";; esac
   body+="}"
@@ -242,11 +243,12 @@ td_started() {
 }
 
 td_release() {
-  local code="${1:-0}"
+  local code="${1:-0}" more=""
+  [ "$code" != requeue ] || more=',"requeue":true'
   case "$code" in ''|*[!0-9-]*) code=null;; esac
   if [ -n "${TD_HB_PID:-}" ]; then kill "$TD_HB_PID" 2>/dev/null; TD_HB_PID=""; fi
   [ -n "${TD_TICKET:-}" ] || return 0
-  _td_post /release "{\"ticket\":$TD_TICKET,\"exit_code\":$code}" 3 >/dev/null
+  _td_post /release "{\"ticket\":$TD_TICKET,\"exit_code\":$code$more}" 3 >/dev/null
   TD_TICKET=""
   return 0
 }

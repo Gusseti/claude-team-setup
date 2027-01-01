@@ -89,6 +89,8 @@ pub struct Config {
     pub disk_cache_cap_gb: f32,
     /// Remove finished git worktrees and temp leftovers (`leftovers.rs`) every 30 minutes.
     pub auto_remove: bool,
+    /// How many jobs that use the graphics card run at once.
+    pub gpu_jobs: u32,
     /// Light, dark, or what Windows uses.
     pub look: Look,
 }
@@ -128,6 +130,7 @@ impl Default for Config {
             disk_cache_cap_gb: 10.0,
             auto_remove: true,
             look: Look::Windows,
+            gpu_jobs: 1,
         };
         c.set_limits(32, 32.0);
         c

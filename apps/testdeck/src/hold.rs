@@ -62,6 +62,28 @@ fn programs(n: u32, name: &str) -> String {
     }
 }
 
+/// The graphics card for `slipway status` and the window: its load and memory and which jobs hold it; None where none
+/// can be read.
+pub fn card_line(c: &Core) -> Option<String> {
+    let card = c.load.card?;
+    let mut holders: Vec<String> = c
+        .sched
+        .running
+        .iter()
+        .filter(|r| r.req.gpu)
+        .map(|r| {
+            let who = c.projects.label(&r.req.cwd, &crate::naming::who(&r.req));
+            format!("{who}, {}", crate::naming::name(&(&r.req).into()).name)
+        })
+        .collect();
+    holders.extend(c.cards_outside().map(|m| m.job.clone()));
+    let held = match holders.is_empty() {
+        true => "No job holds it.".to_string(),
+        false => format!("Held by: {}.", holders.join("; ")),
+    };
+    Some(format!("Graphics card: {}. {held}", card.words()))
+}
+
 /// Empty when nothing waits.
 pub fn sentence(c: &Core) -> String {
     let queue = &c.sched.queue;
@@ -135,6 +157,10 @@ fn fullest(c: &Core) -> Option<(String, usize)> {
 
 /// Why the first job waits, and who takes what it waits for.
 fn cause(c: &Core, why: &str) -> String {
+    // It names its own GB, which are the card's and not memory.
+    if why.starts_with("Waits for the graphics card") {
+        return why.into();
+    }
     let others = &c.load.others.groups;
     if why.contains("GB") {
         let jobs: f32 = c.sched.running.iter().map(|r| r.ram_gb).sum();

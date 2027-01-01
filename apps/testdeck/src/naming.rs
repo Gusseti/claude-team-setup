@@ -313,7 +313,8 @@ pub fn strip_gate_script(text: &str) -> &str {
             || before.ends_with(['/', '\\'])
             || before.trim_end().ends_with("bash");
         if path_end && before.split_whitespace().count() <= 4 && !after.is_empty() {
-            return after;
+            // `--gpu` is heavy.sh's own word (it asks for the graphics card), not part of the command.
+            return after.strip_prefix("--gpu ").map_or(after, str::trim_start);
         }
     }
     text
@@ -876,6 +877,7 @@ mod tests {
             ),
             ("timeout 120 bash ~/.claude/gate/jt.sh meta/", "meta/"),
             ("bash heavy.sh npx next build", "npx next build"),
+            ("bash heavy.sh --gpu npx next build", "npx next build"),
             (r"C:\Users\x\.claude\gate\jt.sh  a b", "a b"),
             // Only mentioned, or nothing after it: unchanged.
             (

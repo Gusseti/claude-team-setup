@@ -133,6 +133,8 @@ The table says where each key belongs. The project file is checked in to a branc
 | `TEAM_OWNER_LOGIN` | machine | GitHub login of the owner, whose approval `hooks/merge-guard.js` asks for on another person's PR that changes their CODEOWNERS files | the owner part of the repository name |
 | `TEAM_MASTER_THREAD` | machine | id of the Master thread, the one place to change it at a restart: scheduled tasks read it at run time and the batch template takes its report address from it (no script reads it) | none: the Master falls back to `currentThreadId` of `t3_thread_list` |
 | `TEAM_TEST_CMD` | project, else machine | the command `slipway test` runs in a project without a jest config; its exit code says passed or not | none: `slipway test` says what to write |
+| `TEAM_TEST_GPU` | project, else machine | `"1"`: the tests use the graphics card, so every `slipway test` run waits for its turn on it | `0` |
+| `TEAM_GPU_JOBS` | machine | Without the test broker, how many jobs that use the graphics card run at once; Slipway has its own setting for it. | `1` |
 | `TEAM_JT_FIND_HINT` | project | text `jt.sh` prints when it refuses a run without test files: how to find the tests of a source file | a generic hint |
 
 Examples: `config/team-setup.env.example` (machine) and `project-template/.claude/team-setup.env` (project). A machine that has only the old single machine file keeps working: every key in it behaves as before.

@@ -1,5 +1,6 @@
 //! Mirrors broker grants into the bash file queue's slot dir (`%TEMP%\jt-slots`), so scripts that do not know
-//! Slipway still see busy slots, and counts the slot dirs those scripts hold ("foreign busy").
+//! Slipway still see busy slots, and counts the slot dirs those scripts hold ("foreign busy"). It also reads the marks
+//! that card jobs leave in `<dir>/gpu` (gpu-turn.sh).
 use crate::scheduler::{Ticket, MAX_RUNNING};
 use std::collections::HashMap;
 use std::fs;
@@ -19,6 +20,14 @@ pub struct MirrorJob {
     pub gate: bool,
     pub shell_pid: Option<u32>,
     pub win_pid: Option<u32>,
+}
+
+/// A job that holds the graphics card, as its script wrote it down.
+#[derive(Clone, Debug)]
+pub struct CardMark {
+    pub win_pid: Option<u32>,
+    /// What runs, as `folder: command`.
+    pub job: String,
 }
 
 #[derive(Debug)]
@@ -130,6 +139,32 @@ impl Mirror {
         }
     }
 
+    /// The marks whose holder lives. A render may take hours, so age ends only a mark without a Windows pid.
+    pub fn card_marks(&self) -> Vec<CardMark> {
+        let Ok(entries) = fs::read_dir(self.dir.join("gpu")) else {
+            return Vec::new();
+        };
+        let mark = |e: fs::DirEntry| {
+            let path = e.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let win_pid = fs::read_to_string(path.join("winpid"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok());
+            let lives = match win_pid {
+                Some(p) => crate::state::ProcCtl::is_alive(&crate::winproc::WinProc, p),
+                None => young(&e),
+            };
+            let job = fs::read_to_string(path.join("job")).unwrap_or_default();
+            lives.then(|| CardMark {
+                win_pid,
+                job: job.trim().to_string(),
+            })
+        };
+        entries.flatten().filter_map(mark).collect()
+    }
+
     /// Slot dirs the broker did not create and that are younger than `FOREIGN_MAX_AGE`.
     pub fn foreign_busy(&self) -> u32 {
         let Ok(entries) = fs::read_dir(&self.dir) else {
@@ -155,15 +190,19 @@ impl Mirror {
             {
                 continue;
             }
-            let age = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| SystemTime::now().duration_since(m).ok());
-            if age.is_none_or(|a| a < FOREIGN_MAX_AGE) {
+            if young(&e) {
                 busy += weight;
             }
         }
         busy
     }
+}
+
+fn young(e: &fs::DirEntry) -> bool {
+    let age = e
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| SystemTime::now().duration_since(m).ok());
+    age.is_none_or(|a| a < FOREIGN_MAX_AGE)
 }

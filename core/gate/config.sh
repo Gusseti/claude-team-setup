@@ -5,7 +5,7 @@
 # process environment, then the default below. The project file is checked in to a branch, so it is trusted less than the
 # machine file and may set only three kinds of key (every other key in it is ignored):
 #   project keys, where it beats the machine file: TEAM_GH_REPO TEAM_INTEGRATION_BRANCH
-#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD (a command, but only `slipway test` and, in another project,
+#     TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_GPU TEAM_TEST_CMD (a command, but only `slipway test` and, in another project,
 #     the check run it, and both run the branch's own code anyway) TEAM_RED_PROOF (block, warn or off; check-receipt.sh reads it as it
 #     is at the merge base);
 #   fill-in keys, used only when the machine file and the environment have no value (a branch must not move the gate
@@ -31,7 +31,7 @@ _ts_top=""; _ts_common=""
 { IFS= read -r _ts_top; IFS= read -r _ts_common; } < <(git rev-parse --path-format=absolute --show-toplevel --git-common-dir 2>/dev/null | tr -d '\r') || true
 _ts_main=""; [ -n "$_ts_common" ] && _ts_main="${_ts_common%/*}"
 _ts_pf="${TEAM_PROJECT_ENV:-}"
-_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_RED_PROOF "
+_ts_first=" TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_TEST_GPU TEAM_RED_PROOF "
 _ts_fill=" TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES "
 if [ -z "$_ts_pf" ]; then _ts_root="${_ts_top:-${TEAM_REPO:-}}"; [ -n "$_ts_root" ] && _ts_pf="$_ts_root/.claude/team-setup.env"; fi
 TEAM_PROJECT_ENV="$_ts_pf"
@@ -41,7 +41,7 @@ team_slug() {
   case "$u" in file://*) return 0 ;; *://*) u="${u#*://}"; u="${u#*/}" ;; ?:*|/*|.*) return 0 ;; *:*) u="${u#*:}" ;; *) return 0 ;; esac
   ! [[ "$u" =~ ([^/]+)/([^/]+)$ ]] || printf '%s' "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
 }
-_ts_own="TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_TEST_FILE_RE TEAM_GOLDEN_FILE_RE TEAM_SHORTCUT_IGNORE_RE TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RELATED_TESTS_CMD TEAM_RELATED_RUN_DIR TEAM_CORE_PATHS_CMD TEAM_UNTESTED_CHANGES_CMD TEAM_JT_CACHE_ENV TEAM_JT_CACHE_PATHS TEAM_PACKAGES_CHECK_CMD TEAM_GATE_WIDE_CMD TEAM_VERSION_URL TEAM_LAND_RAILWAY TEAM_LAND_WAIT_MIN TEAM_LAND_HOLD_RE"
+_ts_own="TEAM_GH_REPO TEAM_INTEGRATION_BRANCH TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_TEST_CMD TEAM_TEST_GPU TEAM_TEST_FILE_RE TEAM_GOLDEN_FILE_RE TEAM_SHORTCUT_IGNORE_RE TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RELATED_TESTS_CMD TEAM_RELATED_RUN_DIR TEAM_CORE_PATHS_CMD TEAM_UNTESTED_CHANGES_CMD TEAM_JT_CACHE_ENV TEAM_JT_CACHE_PATHS TEAM_PACKAGES_CHECK_CMD TEAM_GATE_WIDE_CMD TEAM_VERSION_URL TEAM_LAND_RAILWAY TEAM_LAND_WAIT_MIN TEAM_LAND_HOLD_RE"
 team_lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 # team_repo_of <settings file> <checkout>: the repository a checkout says it is: its file's TEAM_GH_REPO, else its origin.
 team_repo_of() {
@@ -91,6 +91,7 @@ if [ -n "$_ts_pf" ] && [ -r "$_ts_pf" ]; then
       TEAM_RDB_LANES) case "$_ts_v" in *[!0-9:\ ]*) continue ;; esac ;;
       TEAM_RDB_DB_NAME) case "$_ts_v" in *[!A-Za-z0-9_]*) continue ;; esac ;;
       TEAM_RED_PROOF) case "$_ts_v" in block|warn|off) ;; *) continue ;; esac ;;
+      TEAM_TEST_GPU) case "$_ts_v" in 0|1) ;; *) continue ;; esac ;;
     esac
     printf -v "$_ts_k" '%s' "$_ts_v"
     [ "$_ts_k" != TEAM_INTEGRATION_BRANCH ] || team_named_branch=1
@@ -145,4 +146,4 @@ team_redis_ok() {
 }
 export TEAM_SETUP_ENV TEAM_PROJECT_ENV TEAM_REPO TEAM_GH_REPO TEAM_GATE_WORKTREE TEAM_SHARED_INSTALL_WORKTREE TEAM_RDB_LANES \
   TEAM_RDB_START_DB TEAM_RDB_START_REDIS TEAM_INTEGRATION_BRANCH TEAM_WORKTREES_DIR TEAM_REPORTS_DIR TEAM_TMP_DIR \
-  TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_SETUP_REPO
+  TEAM_RDB_DB_NAME TEAM_JT_FIND_HINT TEAM_SETUP_REPO TEAM_GPU_JOBS
