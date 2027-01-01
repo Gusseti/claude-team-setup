@@ -1,6 +1,6 @@
 //! The graphics card (issue #32): what `nvidia-smi` says of it, and when it counts as full. It is read on a thread of
 //! its own, as the answer can take a second. A PC where it says nothing has no card here, and no job waits
-//! for one; only until the first question has ended a card job waits, as that is not known before.
+//! for one; only until the first question has ended a card job waits (`ASKING_AT_MOST`), as that is not known before.
 //! `core/gate/gpu-turn.sh` has the same rules for the queue without this app.
 use serde::Serialize;
 use std::io::Read;
@@ -45,6 +45,9 @@ impl Card {
 
 const EVERY: Duration = Duration::from_secs(5);
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+/// After this long without a first answer card jobs no longer wait for it: `read` has no limit of its own where the
+/// program does not end when killed, or a child of it holds its output open.
+const ASKING_AT_MOST: Duration = ANSWER_WITHIN.saturating_add(Duration::from_secs(1));
 /// A reading older than this says nothing any more.
 const STALE: Duration = Duration::from_secs(60);
 
@@ -88,7 +91,11 @@ pub fn read(program: &str) -> Option<Card> {
 type Reading = Option<Option<(Instant, Card)>>;
 
 /// The last reading of the thread that asks every few seconds.
-pub struct Watch(Arc<Mutex<Reading>>);
+pub struct Watch {
+    last: Arc<Mutex<Reading>>,
+    /// When the first question was asked.
+    from: Instant,
+}
 
 impl Default for Watch {
     fn default() -> Self {
@@ -113,18 +120,24 @@ impl Watch {
                 std::thread::sleep(EVERY);
             }
         });
-        Self(last)
+        Self {
+            last,
+            from: Instant::now(),
+        }
     }
 
-    /// None until the first question has ended, with an answer or without: whether there is a card is not known yet.
-    /// Then the reading, None where there is none.
+    /// None until the first question has ended, with an answer or without, `ASKING_AT_MOST` at most: whether there is
+    /// a card is not known yet. Then the reading, None where there is none.
     pub fn card(&self) -> Option<Option<Card>> {
-        let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
-        last.map(|reading| {
-            reading
-                .filter(|(at, _)| at.elapsed() < STALE)
-                .map(|(_, card)| card)
-        })
+        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        match last {
+            Some(reading) => Some(
+                reading
+                    .filter(|(at, _)| at.elapsed() < STALE)
+                    .map(|(_, card)| card),
+            ),
+            None => (self.from.elapsed() >= ASKING_AT_MOST).then_some(None),
+        }
     }
 }
 
@@ -150,7 +163,6 @@ mod tests {
 
     #[test]
     fn nothing_is_known_of_the_card_until_the_first_question_has_ended() {
-        assert_eq!(Watch(Default::default()).card(), None);
         let watch = Watch::asking("no-such-nvidia-smi".into());
         let from = Instant::now();
         while watch.card().is_none() {
@@ -161,6 +173,22 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(watch.card(), Some(None), "a failure says there is no card");
+    }
+
+    #[test]
+    fn a_first_question_that_never_ends_holds_no_card_job() {
+        // No thread behind it: the question asked `ago` has not come back and never will.
+        let asked = |ago| Watch {
+            last: Default::default(),
+            from: Instant::now() - ago,
+        };
+        assert_eq!(asked(Duration::ZERO).card(), None);
+        assert_eq!(
+            asked(ANSWER_WITHIN).card(),
+            None,
+            "its answer may be on the way"
+        );
+        assert_eq!(asked(ANSWER_WITHIN * 2).card(), Some(None));
     }
 
     #[test]

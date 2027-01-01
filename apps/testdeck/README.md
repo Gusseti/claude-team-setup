@@ -239,7 +239,7 @@ much on average, where the 3 GB of before were 1.8 GB too much.
 (less than a fifth of its memory free, or 90 % busy while no job holds it), 10 minutes at most, then starts anyway.
 Slipway asks `nvidia-smi` every 5 seconds (the first card); `slipway status` and the Jobs page show its load, its
 memory and who holds it. Where `nvidia-smi` gives no reading, such a job is a job like any; right after a start it
-waits until the first question has ended (5 s at most), as only then is it known whether there is a card. Every job that holds the card
+waits until the first question has ended (6 s at most), as only then is it known whether there is a card. Every job that holds the card
 leaves a folder in `%TEMP%\jt-slots\gpu`; the ones Slipway does not know (from before its start, or from the file
 queue) hold the card too.
 
