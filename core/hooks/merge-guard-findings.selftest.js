@@ -112,6 +112,12 @@ require('module').syncBuiltinESMExports();
   assert.strictEqual(calls().length, 1);
   assert.deepStrictEqual(JSON.parse(calls()[0]), ['pr', 'list', '-R', 'o/r', '--state', 'merged', '--search', 'Findings in:body', '--limit', '1000', '--json', 'number,body']);
   refused({ findings: once, merged: [{ number: 3, body: '## Findings\n- [naming] x -> one-off: nobody can check words' }] }, /the kind "naming" was seen before \(PR #3\): "one-off" is refused/);
+  const old = [{ number: 3, body: '## Findings\n- [naming] x -> one-off: nobody can check words' }];
+  passes({ findings: ['- [naming] a count in the body was wrong -> pr-text: nine stood there, now ten'], merged: old }, 'a PR-text finding of a kind seen before');
+  refused({ findings: ['- [naming] a count in the body was wrong -> pr-text: fixed'], merged: old }, /pr-text needs what was wrong/);
+  passes({ findings: [`${once[0]} (OWNER-OK: 2027-01-01 "land it")`], merged: old }, "the owner's yes lets a one-off of a seen kind through");
+  refused({ findings: [`${once[0]} (OWNER-OK: )`], merged: old }, /the kind "naming" was seen before/);
+  passes({ findings: once, merged: [{ number: 3, body: '## Findings\n- [naming] a count was wrong -> pr-text: nine stood there' }] }, 'a pr-text line does not count as seen');
   refused({ findings: once, listFails: true }, /could not read the Findings lines of the merged PRs.*rate limit/s);
 
   refused({ body: 'Review path: S (text)\nReuse: nothing\n\nE1: it works\n', comments: [yes(fixed)] }, /REFUSE #5 proof: E1 in the PR body without an automatic proof/);

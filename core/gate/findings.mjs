@@ -7,6 +7,7 @@
 // per blocking finding:
 //   - [<kind>] <finding> -> check: <file of the check>
 //   - [<kind>] <finding> -> one-off: <why no check can see it>
+//   - [<kind>] <finding> -> pr-text: <what was wrong and is corrected>   (only the PR's own words were wrong, no file of code)
 // A blocking finding is one item of a list after the verdict, or after "Blocking": numbered or with bullets, or numbered
 // headings or bold lines; or a line that starts with "BLOCKING <file>" or "Blocking: <text>", when there are more of those.
 // A list ends at "Small fixes", "Not blocking", "Missing tests" and the like, or at a list that starts again; a bullet list
@@ -18,6 +19,9 @@
 // check: a file the PR adds or changes and no document; an approving verdict comment after the request says
 // "Red then green: <file>" at the start of a line or of a sentence, and the file did not change after the commit it names.
 // one-off: at least three words, and refused for a kind that stands on a second line of the PR or in an earlier merged PR.
+// Not refused when the line carries "OWNER-OK: <when and what they said>": the owner's own yes for this finding (owner).
+// pr-text: at least three words; for a finding about the PR's body or release note only (owner). It asks for no check and
+// does not count as a kind that was seen.
 //
 // E lines: each "E<n>:" line, table row, heading or bold E<n> of the body names a test file, a test path (tests::name,
 // file::test_name), a `name` selftest or a command in backticks, or says "manual: <why>" with at least three words.
@@ -125,7 +129,7 @@ export function blockingCount(bodies) {
 }
 
 const TITLE = /^\s*(?:#+\s*)?\**findings\**\s*(?::|$)|^\s*#+\s*\**findings\b/i;
-const FINDING = /^\s*(?:(?:[-*+]|\d+[.)])\s+|\|\s*)?(.*)(?:->|→)\s*(\*\*|__|\*|_)?(check|one-off)(?:\2)?\s*:(?:\2)?\s*(.*?)\s*\|?\s*$/i;
+const FINDING = /^\s*(?:(?:[-*+]|\d+[.)])\s+|\|\s*)?(.*)(?:->|→)\s*(\*\*|__|\*|_)?(check|one-off|pr-text)(?:\2)?\s*:(?:\2)?\s*(.*?)\s*\|?\s*$/i;
 
 export function findingLines(body) {
   const out = [];
@@ -145,8 +149,8 @@ export function findingLines(body) {
 export function kindsOf(prs) {
   const out = new Map();
   for (const pr of prs) {
-    for (const { kind } of findingLines(pr.body)) {
-      if (!kind) continue;
+    for (const { kind, type } of findingLines(pr.body)) {
+      if (!kind || type === 'pr-text') continue;
       const seen = out.get(kind) || [];
       if (!seen.includes(pr.number)) out.set(kind, [...seen, pr.number]);
     }
@@ -175,7 +179,8 @@ const confirmed = (body) => {
   }));
 };
 const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
-const HOW = 'A line under "Findings" in the PR body per blocking finding: "- [<kind>] <finding> -> check: <file of the check>" or "- [<kind>] <finding> -> one-off: <why no check can see it>". The kinds used before: node ~/.claude/gate/findings.mjs kinds';
+const HOW = 'A line under "Findings" in the PR body per blocking finding: "- [<kind>] <finding> -> check: <file of the check>" or "- [<kind>] <finding> -> one-off: <why no check can see it>", or "-> pr-text: <what was corrected>" when only the PR\'s own words were wrong. The kinds used before: node ~/.claude/gate/findings.mjs kinds';
+const owned = (line) => /\bOWNER-OK\s*:\s*["']?[\p{L}\d]/u.test(line.value);
 
 export function judgeFindings({ asked, approvals, body, changed, unchanged, history, number }) {
   if (!asked.length) return { ok: true, reason: 'no blocking finding on this PR' };
@@ -195,9 +200,14 @@ export function judgeFindings({ asked, approvals, body, changed, unchanged, hist
   };
   for (const line of lines) {
     if (!line.kind) { faults.push(`the line "${line.finding.slice(0, 60)}" has no [kind]`); continue; }
+    if (line.type === 'pr-text') {
+      if (words(line.value) < 3) faults.push(`[${line.kind}] pr-text needs what was wrong in the PR's words, at least three words`);
+      continue;
+    }
     if (line.type === 'one-off') {
       if (words(line.value) < 3) faults.push(`[${line.kind}] one-off needs why no check can see it, at least three words`);
-      else if (lines.filter((l) => l.kind === line.kind).length > 1) faults.push(`the kind "${line.kind}" stands on two lines of this PR: "one-off" is refused, name a check`);
+      else if (owned(line)) { /* the owner's own yes for this finding */ }
+      else if (lines.filter((l) => l.kind === line.kind && l.type !== 'pr-text' && !owned(l)).length > 1) faults.push(`the kind "${line.kind}" stands on two lines of this PR: "one-off" is refused, name a check`);
       else {
         const seen = before().get(line.kind);
         if (seen) faults.push(`the kind "${line.kind}" was seen before (PR ${seen.slice(0, 5).map((n) => `#${n}`).join(', ')}): "one-off" is refused, name a check`);
@@ -215,7 +225,7 @@ export function judgeFindings({ asked, approvals, body, changed, unchanged, hist
   const unique = [...new Set(faults)];
   return unique.length
     ? { ok: false, reason: `blocking findings without their line or proof: ${unique.join('; ')}. ${HOW}` }
-    : { ok: true, reason: `${need} blocking finding(s), each with its check or one-off line` };
+    : { ok: true, reason: `${need} blocking finding(s), each with its check, one-off or pr-text line` };
 }
 
 const ID = 'E\\d+[a-z]?(?:\\s*[-–]\\s*E?\\d+[a-z]?)?';
