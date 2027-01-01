@@ -7,6 +7,10 @@
 # Every other option goes to jt.sh as it is (-t '<name>', --full). A list of the caller (--files-from <file>, its paths
 # from the jest folder) also stays as it is: --rdb is then yours to give.
 # Output and exit code are those of jt.sh; of two runs, the first that is not 0. 2: wrong use, nothing ran.
+#
+# A project without a jest config goes to runner.mjs: the command it names as TEAM_TEST_CMD in .claude/team-setup.env (its
+# exit code says passed or not; `slipway why` shows the end of its log), else `cargo test` where there is a Cargo.toml, else `vitest run` where a package.json names
+# vitest.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 stop() { echo "slipway: $*" >&2; exit 2; }
@@ -14,7 +18,7 @@ native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else pri
 unix() { case "$1" in [A-Za-z]:[\\/]*) cygpath -u "$1" ;; *) printf '%s' "${1//\\//}" ;; esac; }
 abs() { (cd "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd; }); }   # one spelling of a folder, so that two can be compared
 only_tests() { grep -E '\.(test|spec)\.[cm]?[jt]sx?$'; }
-named=(); opts=(); rdb=""; full=(); list=""
+named=(); opts=(); rdb=""; full=(); list=""; asked=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -43,7 +47,8 @@ cd "$top" || exit 2
 # From here on a path starts at the top of the worktree.
 files_of() { git -c core.quotePath=false ls-files -co --exclude-standard -- "$@" | while IFS= read -r f; do [ ! -e "$f" ] || printf '%s\n' "$f"; done; }
 mapfile -t jest < <(files_of '*jest.config.*' | sed 's|^[^/]*$|./&|; s|/[^/]*$||' | sort -u)
-[ "${#jest[@]}" -gt 0 ] || stop "no jest.config file in $top"
+# No jest here: the other runners, from the folder of the caller and with the caller's words.
+[ "${#jest[@]}" -gt 0 ] || { cd "$from" && exec node "$here/runner.mjs" "${asked[@]}"; }
 # jest_of <folder>: the nearest folder upwards with a jest config.
 jest_of() {
   local d="$1" j

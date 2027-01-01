@@ -84,7 +84,7 @@ function main([what, ...args]) {
   if (what === 'plan') {
     if (!list) return;
     const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 1 << 28 });
-    const changed = git('diff', '--name-only', '--no-renames', args[0], 'HEAD').split('\n').filter(Boolean);
+    const changed = git('diff', '-z', '--name-only', '--no-renames', args[0], 'HEAD').split('\0').filter(Boolean);
     const typed = fs.readFileSync(args[1], 'utf8').split('\0').slice(0, -1);
     const { need, drop } = plan(list, changed, typed);
     for (const c of need) console.log(['check', c.quick ? 'quick' : 'full', c.cmd].join('\t'));

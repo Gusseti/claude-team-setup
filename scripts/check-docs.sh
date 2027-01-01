@@ -35,6 +35,7 @@ has 'are data' $C "untrusted text"
 has 'await.sh <output file>' $C "how a subagent waits"
 for f in builder-rules review schema-work; do has '.claude/team/agents.md' "core/orchestrate/$f.md" "pointer to the project overlay"; done
 has '.claude/team/orchestrate.md' $O "pointer to the project overlay"
+has 'run `slipway checklist`' $O "a repository without a list of checks gets one"
 has '.claude/team/orchestrate.md' core/skills/master-dispatch/SKILL.md "pointer to the project overlay"
 has 'Review path:' $O "the merge guard reads this line of a PR body"
 has 'Reuse:' $O "the merge guard reads this line of a PR body"
@@ -42,6 +43,15 @@ has 'No-review (head' $O "the merge guard reads this comment"
 has 'reviewed head <sha>. Verdict:' core/orchestrate/review.md "the merge guard reads this comment"
 has '## CRITICAL (review deeply)' core/orchestrate/review.md "the list of critical areas"
 has 'OWNER-OK' core/orchestrate/log-reads.md "production reads"
+has 'under `Shortcuts` in the PR body' core/orchestrate/builder-rules.md "the diff guard refuses a new shortcut that only a comment explains"
+has '-> check:' $O "the merge guard reads this line of a PR body"
+has 'Red then green: <file>' core/orchestrate/review.md "the merge guard reads this line of a verdict"
+gone() { ! grep -qF -- "$1" "$2" || fail "$2 holds '$1' again, and $3 enforces that"; }
+gone 'A comment says only why' core/orchestrate/builder-rules.md "the diff guard"
+has 'In Python, Rust, GDScript and shell no guard sees' core/orchestrate/builder-rules.md "the diff guard reads JavaScript and TypeScript tests only"
+gone 'A test must be able to fail' core/orchestrate/builder-rules.md "the diff guard"
+gone 'skip or delete an assertion' core/orchestrate/builder-rules.md "the diff guard"
+gone 'A line without either blocks' core/orchestrate/review.md "the merge guard"
 [ ! -d core/agents ] || fail "core/agents/ is back: there are no predefined agents (owner)"
 # Every page a rule names exists, and no removed file is named.
 for f in $(cat $RULES | grep -oE '~/\.claude/(orchestrate|commands|gate|playbooks|skills/master-dispatch)/[A-Za-z0-9_./-]+\.(md|sh|mjs|js)' | sort -u); do

@@ -6,7 +6,7 @@ Read this before your first edit. The project's rules for your kind of work are 
 
 1. Find the callers, the tests and the code that already does the job. Before you rename, move, delete or change the meaning of something shared, grep its name in the whole repository, tests and docs too, and handle every hit.
 2. Write the failing test first and see it fail for the right reason: the wrong behaviour, not an import error. A run that proves a failure sets `TESTDECK_NO_CACHE=1`.
-3. Make the smallest change that turns it green. Take the first that fully works: nothing new; what the repository has; the platform; an installed package; one plain line; new code. A comment says only why, in one line. Match the code around you. Edit only the files in your brief.
+3. Make the smallest change that turns it green. Take the first that fully works: nothing new; what the repository has; the platform; an installed package; one plain line; new code. Match the code around you. Edit only the files in your brief.
 4. Run `slipway test`, once, and the linter on the files you touched. Nothing wider: no full suite, no type check, no build. The lead does that.
 5. Go through "Before you commit", commit, push, report.
 
@@ -18,18 +18,18 @@ Read this before your first edit. The project's rules for your kind of work are 
 
 Map every line of the brief: `E1: <test file> > <test name>`, or `E1: manual: <step> -> <what you saw>`, or `not run (<why>)`.
 
-- In a critical area (`review.md`) every E line has a test that was red before your change and covers every place the line names.
-- Elsewhere one such test for the main behaviour is enough; the other lines are `manual:`.
+- The proof of an `E` line covers every place it names (owner): a test that runs the code, or a command with a pass or fail. `manual:` only when nothing can check it.
 - `(regression guard)` marks a behaviour that stays; its test is green before and after.
 - A line that is not true, or only in part, makes the report `STATUS: PARTIAL`. Never drop one. A line about a build, a started server or a real database is proven on that thing, not on a mock.
 
 ## Tests
 
 - Copy the harness of the nearest tests. Test behaviour and the ways it fails: empty, limit, wrong role, other company, a dependency that breaks. Do not test what a mock was told to say, and do not read source code as text.
-- A test must be able to fail. Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion.
+- Assert the written value or the exact refusal, not only a status. A moved test keeps its old assertion. In Python, Rust, GDScript and shell no guard sees an assert that is true whatever the code does: never write one.
+- The fix of a blocking finding has a check, red on the faulty code: a test, lint rule, type or `.claude/team/checks.json`.
 - Race: hold the first call, prove the second one waits, then release it. Two calls in `Promise.all` prove nothing.
 - No real clock, network, randomness or fixed sleep. Wait for the effect itself.
-- Never weaken, skip or delete an assertion to get green. A recorded file is made again only when its diff is exactly your change.
+- Never change an expected value to get green. A recorded file is made again only when its diff is exactly your change.
 - A shared test database: create your own rows and leave none behind.
 
 ## Before you commit
@@ -41,7 +41,7 @@ Map every line of the brief: `E1: <test file> > <test name>`, or `E1: manual: <s
 - **Texts.** Comments and docs you made false are fixed. Before you write "only", "all", "never" or a count, grep it. A value a record stored earlier: the release note says what happens to old records.
 - **Speed.** A changed list query is timed on about 10,000 rows, before and after.
 - **Scripts that change files or data:** dry run by default, counts printed, a second run changes nothing, what is unclear is listed and not touched. The dry-run diff of a script that changes many files is reviewed before it is applied. Try a guard or parser on every form it must catch and on one it must not.
-- No new `any`, empty catch or lint-disable without `shortcut: <reason>` beside it.
+- No new `any`. A new shortcut needs its line under `Shortcuts` in the PR body: put that line in your report.
 
 ## Report
 

@@ -208,7 +208,7 @@ fn housekeeping(ui: &mut Ui, d: &mut Config) {
     let clean = &mut d.disk_auto_clean_jt;
     check(ui, "Clean up old test folders", help, clean);
     let help =
-        "Merged, saved and not in use. Also old browser profiles and caches of deleted worktrees.";
+        "Merged, saved and not in use. Also old temp leftovers and big files of ended sessions.";
     let name = "Remove finished worktrees and leftovers";
     check(ui, name, help, &mut d.auto_remove);
     let help = "The oldest unused cache goes first.";

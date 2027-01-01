@@ -1,5 +1,5 @@
 // PreToolUse(Bash): machine-wide test queue (owner rule 2026-11-17).
-// A raw heavy command (jest, next build, tsc, eslint, playwright test, npm test/typecheck/build/lint/smoke:browser) is rewritten to run inside
+// A raw heavy command (jest, vitest, next build, tsc, eslint, playwright test, npm test/typecheck/build/lint/smoke:browser, cargo test/build/check/clippy) is rewritten to run inside
 // ~/.claude/gate/heavy.sh, so it waits for a queue slot; raw jest also gets the queue's worker count.
 // Every other command goes through unchanged: the hook prints nothing.
 // Hook decides (Slipway, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
@@ -9,9 +9,15 @@
 // its turn (owner 2026-12-11; its cache lives 1 hour). Slipway down: as before.
 const http = require('http');
 
-const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b))/;
-// A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time.
+const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])(?!\s+(?:list|init)(?![\w./-]))|cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w.-]))/;
+// A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time,
+// as would Vitest's watch mode (below).
 const OPEN_ENDED = /\b(?:smoke:browser|playwright\s+test)\b.*\s--(?:hold|ui|debug)\b/;
+// Watch mode, of a part that itself starts vitest: a word about it elsewhere in the line changes nothing.
+const VITEST_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])(?:\s+(?:watch|dev)(?![\w./-])|.*\s(?:-w|--watch|--ui|--standalone)(?![\w=-]))/;
+// A program that stays open behind a cargo build would hold the queue place and the target folder until somebody ends it.
+const CARGO = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*cargo\b/;
+const CARGO_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:run|r|watch|tauri\s+dev)(?![\w.-])|["']?(?:\S*[\\/])?(?:target|\$\{?CARGO_TARGET_DIR\}?)[\\/](?:\S*[\\/])?(?:debug|release)[\\/])/;
 const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 // A part of a command line that calls `slipway chain`, not one that only names it (a commit message, a search).
@@ -48,7 +54,8 @@ function wrap(cmd, pipefail) {
   // A line with a chain call is never rewritten: the chain gives each step a turn and must hold none itself.
   if (chainUse(cmd) || SKIP.test(cmd)) return null;
   const segments = segmentsOf(cmd);
-  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s))) return null;
+  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s) || VITEST_OPEN.test(s))) return null;
+  if (segments.some((s) => CARGO.test(s)) && segments.some((s) => CARGO_OPEN.test(s))) return null;
   let inner = cmd;
   if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
   return `bash ~/.claude/gate/heavy.sh bash ${pipefail ? '-o pipefail ' : ''}-c '${inner.replace(/'/g, "'\\''")}'`;
@@ -172,7 +179,17 @@ if (require.main === module && process.argv[2] === '--wrap') {
   t('npx jest foo', true); t('cd tests && npx jest foo', true); t('npm run typecheck', true); t('cd client && npx next build', true);
   t('git status', false); t('bash ~/.claude/gate/jt.sh foo', false); t('git commit -m "run npx jest"', false); t('npx jest --listTests', false);
   t('npx playwright test a.pw.ts', true); t('cd tests && npm run smoke:browser', true); t('cd tests && E2E_X=1 npm run smoke:browser:local -- --mode extended', true);
+  for (const c of ['npx vitest run', 'npx vitest', 'cd app && npx vitest run tests/dev/a.test.ts', 'CI=1 vitest related --run src/a.ts', './node_modules/.bin/vitest run', 'pnpm exec vitest run', 'npm run test:rules', "npx vitest run --exclude 'tests/balance/**' --watch=false"]) t(c, true);
+  for (const c of ['npx vitest watch', 'npx vitest dev', 'npx vitest --ui', 'npx vitest -w', 'npx vitest list', 'npx vitest --version', 'npm install -D vitest', 'grep vitest package.json', 'git commit -m "npx vitest run"']) t(c, false);
+  // A word about vitest beside a heavy command does not take that command out of the queue.
+  for (const c of ['git commit -m "no vitest --watch here" && npx jest foo', 'grep -rn vitest src -w && npx tsc --noEmit', 'npx vitest list.test.ts', 'npx vitest list && npx vitest run']) t(c, true);
   t('npm run smoke:browser:local -- --hold', false); t('npm run build && npm run smoke:browser:local -- --build --hold', false); t('npx playwright test --ui', false);
+  for (const c of ['cargo test', 'cargo test -p sim -- --nocapture', 'cd apps/x && cargo +nightly build --release', 'RUST_BACKTRACE=1 cargo clippy --all-targets', 'cargo check', 'cargo nextest run', 'cargo t', 'cargo b --release', 'cargo c', 'cargo -q test', 'cargo --locked test', 'cargo --color never test', 'cargo tauri build', 'cargo build && ./run.sh', 'cargo --config a.toml test', 'cargo -Z unstable-options build', 'cargo test && cargo --config run.toml check']) t(c, true);
+  const slow = Date.now();
+  t(`cargo ${'--config=x '.repeat(40)}tree`, false);
+  if (Date.now() - slow > 500) { console.error('FAIL slow pattern'); process.exitCode = 1; }
+  for (const c of ['cargo build && cargo run', 'cargo build --release && ./target/release/app.exe', 'cargo check && cargo tauri dev', 'cargo build && cargo watch -x test', '(cd a && cargo build && cargo r)', 'cargo build && cargo -q run', 'cargo build && cargo --locked run', 'cargo build -r && "$CARGO_TARGET_DIR/release/app.exe"']) t(c, false);
+  for (const c of ['cargo run', 'cargo fmt', 'cargo metadata', 'cargo add serde', 'cargo test --help', 'cargo build-sbf', 'cargo clean', 'cargo tauri dev', 'cargo tree', 'grep -n "cargo test" a.md', 'git commit -m "cargo test"']) t(c, false);
   t('node my-recording.mjs', false); t('npx playwright install chromium', false); t('grep -n "npx playwright test" README.md', false);
   if (!wrap('npx jest a').includes('--maxWorkers=${JT_WORKERS:-2}')) { console.error('FAIL workers'); process.exitCode = 1; }
   const g = (c, want) => { if (callsGate(c) !== want) { console.error('FAIL callsGate', c); process.exitCode = 1; } };

@@ -26,6 +26,7 @@ pub mod others;
 pub mod portcheck;
 pub mod priority;
 pub mod progress;
+pub mod projects;
 pub mod raster;
 pub mod removal;
 pub mod routine;
@@ -41,6 +42,7 @@ pub mod tray;
 pub mod ui;
 pub mod window;
 pub mod winproc;
+pub mod workflows;
 pub mod worktrees;
 
 use config::Config;
@@ -50,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The pages, in the order of the bar.
-pub const PAGES: [&str; 4] = ["Jobs", "Databases", "Cleanup", "Settings"];
+pub const PAGES: [&str; 5] = ["Jobs", "Workflows", "Databases", "Cleanup", "Settings"];
 /// The port the scripts use when `TESTDECK_PORT` is not set.
 pub const DEFAULT_PORT: u16 = 47123;
 
@@ -161,6 +163,13 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
         procs: others::ProcSampler::system(),
     };
     let shared = AppState::new(config, Some(path), deps);
+    // The projects: the machine's own, and where jobs ran lately.
+    let mut projects = (*projects::current(&shared)).clone();
+    projects.ignore(&std::env::temp_dir());
+    for cwd in history.cwds_since(shared.to_unix(0.0) - projects::REMEMBERED_SECS) {
+        projects.see(&cwd);
+    }
+    shared.lock().projects = Arc::new(projects);
     // The usual durations, read once; every job that ends is added in memory.
     let (stats, peaks) = (history.job_averages(), history.job_peaks());
     let recent = history.recent(shared.to_unix(0.0) - state::RIBBON_SECS, 100);
@@ -176,8 +185,14 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
     let (s, h) = (shared.clone(), history.clone());
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(30 * 60));
-        let (temp, jobs) = (std::env::temp_dir(), h.job_paths());
-        if let Some(o) = folders::auto_clean(&s, &temp, &jobs) {
+        let (temp, jobs) = (removal::own_temp_folder(), h.job_paths());
+        if temp.is_none() {
+            eprintln!("slipway: {}", removal::NO_TEMP);
+        }
+        if let Some(o) = temp
+            .as_ref()
+            .and_then(|t| folders::auto_clean(&s, t, &jobs))
+        {
             if !o.removed.is_empty() || !o.failed.is_empty() {
                 eprintln!(
                     "slipway: disk cleanup freed {} MB in {} folders, {} kept or failed",
@@ -187,7 +202,8 @@ pub fn start(opts: &Options) -> anyhow::Result<Core> {
                 );
             }
         }
-        leftovers::auto_remove(&s, &temp, &jobs);
+        // The finished worktrees go also without a temp folder; in an empty path nothing is looked for.
+        leftovers::auto_remove(&s, &temp.unwrap_or_default(), &jobs);
     });
     // The first look takes minutes on a full disk: made now, `slipway clean` and the Cleanup page have it when somebody asks.
     clean::start(&shared, |_| None);

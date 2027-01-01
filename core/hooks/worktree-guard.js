@@ -58,7 +58,8 @@ async function setup(cwd) {
     const { teamConfig } = await import(pathToFileURL(path.join(__dirname, '..', 'gate', 'config.mjs')).href);
     const team = teamConfig(cwd || process.cwd());
     m = m || team('TEAM_WORKTREE_GUARD') || '';
-    extra = team('TEAM_WORKTREES_DIR') || '';
+    // In another project the machine's folder stays protected too: it can hold the shared install.
+    extra = [team('TEAM_WORKTREES_DIR'), team.other ? team.own('TEAM_WORKTREES_DIR') : ''].filter(Boolean).join(',');
   } catch { /* no config: block, default folder */ }
   return { mode: ['warn', 'off'].includes(m) ? m : 'block', extra };
 }

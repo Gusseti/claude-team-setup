@@ -6,7 +6,9 @@
 // A test known as random (why-note.mjs) gets one extra run. Both runs are kept in the red run's meta.json and not run again.
 // Any other output (tsc, eslint, a guard, a build) gets its error lines and the project's repair hint (checks.mjs, `faults`).
 // "The same way" is the whole error and every stack frame of the repository; a timeout never is.
-// Exit 1 when anything in the input is red, 0 only when nothing is, 2 wrong use. It does not need the Slipway app.
+// Exit 1 when anything in the input is red or a run in it never started or has no result, else 0; 2 wrong use. It does not need the Slipway app.
+// Not seen: a jest run that was killed while it waited, with a later green run in the same saved output or in a command that
+// still ends with 0.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,8 +28,14 @@ const TIMEOUT = /exceeded timeout|timed out|timeout of \d+ ?ms|ETIMEDOUT/i;
 // The lines of a jt.sh summary that only repeat the result; any other line there is a reason of its own.
 const SUMMARY = /^(FAIL |SUITE FAIL |\.\.\. \d+ more|Test Suites: |Tests: |jt: (exit \d|pass|flaky))/;
 
-// What jt.sh says about every run; its other lines say that something is wrong.
-const KNOWN = /^jt: (--maxWorkers|workers from|exit \d|pass, |full log |flaky|projects: |warning: this run is in the main checkout|\(|an identical run is in progress)/;
+// What jt.sh and rdb-lock say about every run; their other lines say that something is wrong.
+const KNOWN = /^(?:jt: (?:--maxWorkers|workers from|exit \d|pass, |full log |flaky|projects: |warning: (?:this run is in the main checkout|node \S+ runs this, )|\d+ MB free RAM carries |\(|an identical run is in progress)|rdb-lock: (?:lane [A-Z]\b|forced lane [A-Z] .*is stopped; starting it|the Redis of lane [A-Z] .*starting it|waiting for a free lane|not in use, its |taking over stale lock ))/;
+// A line of a run that ended (jt.sh, runner.mjs).
+const ENDS = /^(?:jt: (?:exit \d|pass,|full log|flaky|CONTROL|\()|slipway: (?:pass|exit \d+), full log )/;
+// What a run that does start says with `slipway:`. Any other such line refuses or cancels one.
+const RUNNING = /^slipway: (?:no file named, so this runs |this runs every test, because |every test(?: in .+)?, because |TEAM_TEST_CMD |the generated Prisma client |the project does not say whether |two runs: |low RAM, this run was stopped |lost the broker while waiting|it was restarted while this run waited|run jt-\d+-\d+ starts$|[\w-]+, \d+ worker\(s\)$|(?:pass|exit \d+), full log )/;
+// Behind the last result: a run that waits, or has only said what it will run.
+const BEGINS = /^(?:queue: |slipway: (?!two runs: |(?:pass|exit \d+), full log ))/;
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 const out = (...lines) => console.log(lines.join('\n'));
@@ -44,7 +52,7 @@ function runFolders() {
     .filter(([at]) => at).sort((a, b) => b[0] - a[0]).map(([, dir]) => dir);
 }
 
-const isRunFolder = (p) => exists(path.join(p, 'result.json')) || exists(path.join(p, 'jest.log'));
+const isRunFolder = (p) => ['result.json', 'jest.log', 'run.json'].some((f) => exists(path.join(p, f)));
 
 /** { dirs: [run folders] } or { text } for output that is no jest run. */
 function find(arg) {
@@ -67,9 +75,9 @@ function find(arg) {
     if (!isRunFolder(p)) end(2, `why: not a run folder of jt.sh: ${arg}`);
     return { dirs: [p] };
   }
-  if (/^(jest\.log|result\.json|summary\.txt|meta\.json)$/.test(path.basename(p)) && isRunFolder(path.dirname(p))) return { dirs: [path.dirname(p)] };
+  if (/^(jest\.log|result\.json|summary\.txt|meta\.json|run\.log|run\.json)$/.test(path.basename(p)) && isRunFolder(path.dirname(p))) return { dirs: [path.dirname(p)] };
   const text = bare(fs.readFileSync(p, 'utf8'));
-  const dirs = [...new Set([...text.matchAll(/full log (.*?)jest\.log/g)].map((m) => real(m[1])))];
+  const dirs = [...new Set([...text.matchAll(/full log (.*?)(?:jest|run)\.log/g)].map((m) => real(m[1])))];
   return dirs.length ? { dirs, text } : { text };
 }
 
@@ -261,8 +269,85 @@ function staging(run, failures) {
 
 // --- the answers ---
 
+// --- a run of another test tool (runner.mjs): its own failure list, and no comparison with the integration branch ---
+
+const otherRun = (dir) => readJson(path.join(dir, 'run.json'));
+// Lines of a saved output that say nothing about it.
+const NOISE = /^(queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/;
+
+/** A run of runner.mjs names its run folder when it starts and when it ends: true when one has started and not ended. */
+function unended(lines) {
+  const ended = new Set(lines.map((l) => /^slipway: (?:pass|exit \d+), full log .*\/(jt-\d+-\d+)\/run\.log/.exec(l)?.[1]));
+  return lines.some((l) => { const id = /^slipway: run (jt-\d+-\d+) starts$/.exec(l)?.[1]; return id && !ended.has(id); });
+}
+
+/** A run in a saved output that never started or has no result there, in the words of the output; else nothing. */
+function notRun(lines, theirs) {
+  const end = lines.findLastIndex((l) => ENDS.test(l));
+  // A command that is over with exit 0 waits for nothing: its queue lines are of a command without an end line (heavy.sh).
+  const over = lines.filter(Boolean).at(-1) === '[exited with code 0]';
+  const found = lines.filter((l, i) => !theirs.has(l) && ((l.startsWith('slipway: ') && !RUNNING.test(l)) || (i > end && BEGINS.test(l) && !(over && l.startsWith('queue: ')))));
+  return found.length ? [`a run in this file did not start or has no result in it: ${cut(found.at(-1), 150)}`] : [];
+}
+
+/** For a file in which nothing else is red: a command that wrote into it failed all the same. */
+function failedCommand(lines) {
+  const code = lines.map((l) => /^\[exited with code (\d+)\]$/.exec(l)?.[1]).filter((c) => c && c !== '0').at(-1);
+  return code ? [`a command in this file ended with exit ${code}`] : [];
+}
+
+/** What the named runs printed themselves, as a saved output is read: without colour codes. */
+function saidBy(dirs) {
+  return new Set(dirs.flatMap((d) => {
+    const other = otherRun(d);
+    if (!other) return (read(path.join(d, 'summary.txt')) ?? '').split('\n');
+    // Not read() for the log: it trims the file, and an indented first line is compared as it is.
+    let log = '';
+    try { if (other.full) log = fs.readFileSync(path.join(d, 'run.log'), 'utf8'); } catch { /* the log is gone */ }
+    return [...(other.said ?? []), ...log.split('\n')];
+  }).map((l) => bare(l).trimEnd()));
+}
+
+function explainOther({ dirs, text }) {
+  const runs = dirs.map((dir) => ({ dir, ...otherRun(dir) }));
+  const red = runs.filter((r) => r.code);
+  const theirs = saidBy(dirs);
+  const lines0 = (text ?? '').split('\n').map((l) => l.trimEnd());
+  const extra = lines0.filter((l) => l && !theirs.has(l) && !NOISE.test(l));
+  const more = [
+    ...(unended(lines0) ? ['this file has a run with no end line: it may still be going, or was stopped'] : []),
+    ...notRun(lines0, theirs),
+    ...(extra.length ? [`this file holds more than those runs (${extra.length} line(s), not compared):`, ...faults(extra.join('\n'), null).slice(-3).map((l) => cut(l, 220))] : []),
+  ];
+  if (!red.length && !more.length) more.push(...failedCommand(lines0));
+  if (!red.length && !more.length) end(0, 'RESULT: nothing here is red');
+  const failures = red.flatMap((r) => r.failures.map((f) => ({ ...f, top: r.top })));
+  const lines = [];
+  const shown = more.length ? 2 : SHOWN;
+  for (const f of failures.slice(0, shown)) {
+    lines.push(cut(f.name ? `${f.suite} > ${f.name}` : f.suite, 200));
+    lines.push(`  got: ${cut(f.message.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4).join(' | '), 220)}`);
+    // Not read(): it trims the file, and empty lines at its start count.
+    let source = '';
+    try { if (f.at) source = fs.readFileSync(path.resolve(f.top, f.at.file), 'utf8').split('\n')[f.at.line - 1]; } catch { /* the file is gone */ }
+    if (f.at) lines.push(cut(`  at ${f.at.file}:${f.at.line}  ${(source || '').trim()}`, 220));
+  }
+  if (failures.length > shown) lines.push(`and ${failures.length - shown} more`);
+  // A red run without a named test: what the log ends with.
+  for (const r of red.filter((x) => !x.failures.length).slice(0, 2)) {
+    const log = `${slash(r.dir)}/run.log`;
+    const last = bare(read(log) ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    lines.push(`${r.tool} run, exit ${r.code}, the end of ${log}:`, ...last.slice(more.length ? -4 : -8).map((l) => `  ${cut(l, 200)}`));
+  }
+  const what = failures.length ? `${failures.length} failed test${failures.length === 1 ? '' : 's'}` : red.length ? `red (exit ${red[0].code})` : 'red (see above)';
+  end(1, ...lines, ...more, `RESULT: ${what}; only a jest run is compared with the clean integration branch`);
+}
+
 /** One red run: its failures (with .staging and .random set), the lines about it, and every other reason it is red. */
 function judge(dir) {
+  const other = otherRun(dir);
+  // Beside jest runs, one of another tool is a reason as it stands.
+  if (other) return other.code ? { failures: [], notes: [], random: [], reasons: [`a ${other.tool} run is red too: slipway why ${slash(dir)}`] } : null;
   const result = readJson(path.join(dir, 'result.json'));
   const meta = readJson(path.join(dir, 'meta.json'));
   const summary = (read(path.join(dir, 'summary.txt')) ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
@@ -316,19 +401,35 @@ function judge(dir) {
   return run;
 }
 
+/** How many jest runs the lines start. A run that was stopped for low RAM and queued again starts twice and ends once. */
+function started(lines) {
+  let n = 0;
+  let again = false;
+  for (const l of lines) {
+    if (l.startsWith('slipway: low RAM, this run was stopped')) again = true;
+    else if (/^jt: (--maxWorkers|workers from)/.test(l)) { if (!again) n++; again = false; }
+    else if (!/^(?:queue|rdb-lock): |^jt: (?:projects: |warning: |\d+ MB free )/.test(l)) again = false;
+  }
+  return n;
+}
+
 /** Output of jt.sh runs: what in it is not theirs, and whether it has ended. */
 function around(text, dirs) {
   const lines = text.split('\n').map((l) => l.trimEnd()).filter(Boolean);
-  const theirs = new Set(dirs.flatMap((d) => (read(path.join(d, 'summary.txt')) ?? '').split('\n').map((l) => l.trimEnd())));
-  const extra = lines.filter((l) => !theirs.has(l) && !/^(queue|nap|testdeck|slipway): |^\[exited with code \d+\]$/.test(l) && !KNOWN.test(l));
+  const theirs = saidBy(dirs);
+  const extra = lines.filter((l) => !theirs.has(l) && !NOISE.test(l) && !KNOWN.test(l));
   // A `jt:` line that is not one of the usual ones ("jt: refused: ...") is a reason as it stands.
   const foreign = extra.filter((l) => !l.startsWith('jt: '));
   const count = (re) => lines.filter((l) => re.test(l)).length;
-  const last = lines.filter((l) => !/^(\[exited with code|(queue|nap|testdeck|slipway): )/.test(l)).pop() ?? '';
-  const open = count(/^jt: (--maxWorkers|workers from)/) > count(/^jt: (exit \d|pass|full log)/) || !/^jt: (exit \d|pass,|full log|flaky|CONTROL)/.test(last);
+  // The lines of a run of another tool have no jt: end line.
+  const others = saidBy(dirs.filter(otherRun));
+  const last = lines.filter((l) => !/^(\[exited with code|(queue|nap|testdeck|slipway): )/.test(l) && !others.has(l)).pop() ?? '';
+  // A cached or joined answer shows the end lines of a run that did not start here.
+  const open = unended(lines) || started(lines) > count(/^jt: (exit \d|pass|full log)/) - count(/^jt: \((cached|joined)/) || !ENDS.test(last);
   return [
     ...(open ? ['this file has no end line at its end: a run in it may still be going'] : []),
     ...extra.filter((l) => l.startsWith('jt: ')),
+    ...notRun(lines, theirs),
     ...(foreign.length ? [`this file holds more than those runs (${foreign.length} line(s), not compared):`, ...faults(foreign.join('\n'), null).slice(-3)] : []),
   ];
 }
@@ -341,6 +442,7 @@ function explainRuns({ dirs, text }) {
     ...(text ? around(text, here) : []),
     ...runs.flatMap((r) => r.reasons),
   ];
+  if (text && !runs.length && !reasons.length) reasons.push(...failedCommand(text.split('\n').map((l) => l.trimEnd())));
   const failures = runs.flatMap((r) => r.failures.map((f) => ({ ...f, run: r })));
   const random = runs.flatMap((r) => r.random);
   const counts = [['passes', 'pass on clean staging'], ['same', 'also fail on clean staging, the same way'], ['other', 'fail there differently or by time'], [undefined, 'not compared']]
@@ -381,7 +483,8 @@ export function why(args) {
   try {
     if (args.length > 1 || args[0]?.startsWith('-')) end(2, 'usage: slipway why [ticket | log | run folder]');
     const what = find(args[0]);
-    if (what.dirs) explainRuns(what);
+    if (what.dirs?.every(otherRun)) explainOther(what);
+    else if (what.dirs) explainRuns(what);
     else explainText(what);
   } catch (e) {
     if (e instanceof Done) return e.code;

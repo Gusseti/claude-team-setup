@@ -15,7 +15,11 @@
 #   --dry-run        run the questions that come before the check and stop.
 # It never does more than a person may do by the rules:
 #   - only an open PR that is not a draft, whose base is TEAM_INTEGRATION_BRANCH; a base named main, master, production, prod or
-#     release is refused even when the config names it, so it can never release;
+#     release is refused even when the config names it, so it can never release. One exception, never for the machine's project
+#     (config.sh, TEAM_OTHER_PROJECT): another project whose base is its default branch lands there when
+#     TEAM_LAND_ON_DEFAULT_BRANCH="<that branch>" stands in .claude/team-setup.env on that branch; its default branch is
+#     refused without that line, whatever its name;
+#   - only in the repository of the worktree: an origin that fetches from or pushes to another one than TEAM_GH_REPO stops it;
 #   - a PR that changes a held path (TEAM_LAND_HOLD_RE: migrations and .env files by default) is refused: those merge by hand;
 #   - not during a release freeze;
 #   - hooks/merge-guard.js judges the PR before the check (a missing review stops it before the long run) and again before the
@@ -51,12 +55,14 @@ taken=""   # said in the last line once the integration branch was merged in and
 pr=""; closes=(); note=""; wait_deploy=1; dry=0; full=0; cmds=()
 winpid="$(cat "/proc/$$/winpid" 2>/dev/null || echo $$)"; turn=""; title=""; folder=""
 team="${TESTDECK_TEAM:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}"
+# The app keeps one turn line per repository.
+_td_esc repo_json "${TEAM_GH_REPO:-}"
 # report <step> [<place> <message>]: tells the app where this landing is. Short time limit, and every failure is ignored.
 report() {
   [ "$dry" = 0 ] && [ -n "$pr" ] || return 0
   local t w f p m
   _td_esc t "$title"; _td_esc w "$team"; _td_esc f "$folder"; _td_esc p "${2:-}"; _td_esc m "${3:-}"
-  _td_post /landing/step "{\"pr\":$pr,\"win_pid\":$winpid,\"step\":\"$1\",\"title\":\"$t\",\"team\":\"$w\",\"folder\":\"$f\",\"place\":\"$p\",\"message\":\"$m\"}" 2 >/dev/null 2>&1 || true
+  _td_post /landing/step "{\"pr\":$pr,\"win_pid\":$winpid,\"step\":\"$1\",\"title\":\"$t\",\"team\":\"$w\",\"folder\":\"$f\",\"place\":\"$p\",\"message\":\"$m\",\"repo\":\"$repo_json\"}" 2 >/dev/null 2>&1 || true
 }
 # Wrong use (2) is no landing, so it is not reported.
 stop() {
@@ -80,13 +86,18 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$pr" ] || stop arguments "no PR number" 2
+unset TEAM_LAND_DEFAULT_OK   # only this script says it, below, to the merge guard
+! lacks="$(team_project_lacks)" || stop config "$lacks"
 [ -n "$TEAM_GH_REPO" ] || stop config "TEAM_GH_REPO is not set"
+# same_repo: origin of the folder here, which the merge of the base is fetched from and pushed to, is that repository.
+same_repo() { team_same_repo . origin || stop repository "$PWD belongs to$team_remotes, not to $TEAM_GH_REPO: write that project's own TEAM_GH_REPO and TEAM_INTEGRATION_BRANCH into its .claude/team-setup.env"; }
+same_repo
 guard="${TEAM_LAND_GUARD:-$here/../hooks/merge-guard.js}"
 [ -r "$guard" ] || stop config "hooks/merge-guard.js is missing"
 
 # ---- the turn --------------------------------------------------------------------------------------------------------------
 # landing <more JSON>: what the app answers
-landing() { _td_post /landing "{\"pr\":$pr,\"win_pid\":$winpid$1}" 30; }
+landing() { _td_post /landing "{\"pr\":$pr,\"repo\":\"$repo_json\",\"win_pid\":$winpid$1}" 30; }
 give_back() { [ -z "$turn" ] || landing ',"done":true' >/dev/null; turn=""; }
 no_app="the Slipway app does not answer, or is older than this command, so nothing lands. Start it from the Start menu, then start this again"
 # take_turn: waits until this landing has the turn. Asked again it is the same turn, with the same number.
@@ -111,7 +122,17 @@ info="$(gh pr view "$pr" -R "$TEAM_GH_REPO" --json state,isDraft,baseRefName,hea
   for (const k of ["state","isDraft","baseRefName","headRefOid","headRefName","isCrossRepository","title","body"]) console.log(String(j[k]??""))')
 [ "$state" = OPEN ] || stop state "PR #$pr is $state"
 [ "$draft" = false ] || stop state "PR #$pr is a draft"
-case "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" in main|master|prod|production|release|release/*) stop base "PR #$pr goes to $base; a release is never landed by this script" ;; esac
+# Another project: its default branch only with its own word, read on GitHub from that branch, so no PR grants it to itself.
+if [ -n "$TEAM_OTHER_PROJECT" ]; then
+  default="$(gh api "repos/$TEAM_GH_REPO" --jq .default_branch 2>/dev/null)" && [ -n "$default" ] || stop read "could not read the default branch of $TEAM_GH_REPO"
+  if [ "$base" = "$default" ] && [ "$base" = "$TEAM_INTEGRATION_BRANCH" ]; then
+    allowed="$(gh api "repos/$TEAM_GH_REPO/contents/.claude/team-setup.env?ref=$base" --jq .content 2>/dev/null | tr -d '\r\n' | base64 -d 2>/dev/null |
+      sed -n "s/^[[:space:]]*TEAM_LAND_ON_DEFAULT_BRANCH=[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" | tail -1)"
+    [ "$allowed" = "$base" ] || stop base "PR #$pr goes to $base, the default branch of $TEAM_GH_REPO: landing there is refused until TEAM_LAND_ON_DEFAULT_BRANCH=\"$base\" stands in .claude/team-setup.env on $base (merge that line by hand)"
+    export TEAM_LAND_DEFAULT_OK="$base"
+  fi
+fi
+case "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" in main|master|prod|production|release|release/*) [ "$base" = "${TEAM_LAND_DEFAULT_OK:-}" ] || stop base "PR #$pr goes to $base; a release is never landed by this script" ;; esac
 [ "$base" = "$TEAM_INTEGRATION_BRANCH" ] || stop base "PR #$pr goes to $base, not to $TEAM_INTEGRATION_BRANCH"
 [ -n "$head" ] || stop read "PR #$pr has no head commit"
 files="$(gh api --paginate "repos/$TEAM_GH_REPO/pulls/$pr/files" --jq '.[].filename' 2>/dev/null)" && [ -n "$files" ] || stop read "could not list the files of PR #$pr"
@@ -126,6 +147,7 @@ if frozen; then stop freeze "a release freeze is on"; fi
 wt="$(git -C "${TEAM_REPO:-.}" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0==b{print w}')"
 [ -n "$wt" ] && cd "$wt" || stop worktree "no worktree has the branch $branch of PR #$pr"
 folder="${wt##*/}"; report check
+same_repo
 # clean_worktree: it holds the head of the PR and nothing else, so nobody's open work is merged or pushed.
 clean_worktree() {
   local at; at="$(git rev-parse HEAD)"
@@ -153,6 +175,10 @@ if [ $full = 1 ] && [ -n "$covered" ]; then
   echo "no full check: $covered${cmds[*]:+; the given check commands do not run}"; full=0; cmds=()
 fi
 [ $full = 1 ] || [ "${#cmds[@]}" -gt 0 ] || [ -z "$(no_receipt)" ] || stop "merge guard" "$(no_receipt)"
+# Said before the integration branch is taken in and pushed; check-receipt.sh asks the same.
+if [ -n "$TEAM_OTHER_PROJECT" ] && [ $full = 1 ] && [ "${#cmds[@]}" = 0 ] && [ -z "${TEAM_TEST_CMD:-}" ] && [ ! -f .claude/team/checks.json ]; then
+  stop config "this project has no check: write TEAM_TEST_CMD=\"<command that runs its tests>\" into $TEAM_PROJECT_ENV, or list its checks in $wt/.claude/team/checks.json"
+fi
 if [ "$dry" = 1 ]; then echo "LAND: DONE dry run: PR #$pr at ${head:0:9} may go to the check"; exit 0; fi
 
 # ---- the integration branch, and the check -------------------------------------------------------------------------------

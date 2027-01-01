@@ -15,25 +15,31 @@ mod orphans;
 mod plans;
 mod settings;
 pub(crate) mod theme;
+mod workflows;
 mod worktrees;
 
 pub(crate) use disk::{fmt_bytes, shown_path};
 
+use crate::changes::Change;
 use crate::config::Config;
 use crate::history::History;
 use crate::naming::Named;
 use crate::progress::JobProgress;
-use crate::scheduler::Ticket;
+use crate::projects::Projects;
+use crate::scheduler::{Scheduler, Ticket};
 use crate::state::{CacheStats, Done, Leftover, LoadPoint, Shared};
+use crate::steps::Plan;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The page indexes, in `crate::PAGES` order.
 const JOBS_PAGE: usize = 0;
-const DATABASES_PAGE: usize = 1;
-const CLEANUP_PAGE: usize = 2;
-const SETTINGS_PAGE: usize = 3;
+const WORKFLOWS_PAGE: usize = 1;
+const DATABASES_PAGE: usize = 2;
+const CLEANUP_PAGE: usize = 3;
+const SETTINGS_PAGE: usize = 4;
 /// How often an idle live page redraws: the rate of the lane poll.
 const IDLE_REPAINT: Duration = Duration::from_secs(5);
 
@@ -81,9 +87,11 @@ pub(crate) struct Snapshot {
     pub now_unix: f64,
     pub running: Vec<RunRow>,
     pub queue: Vec<QueueRow>,
-    /// Where each change is, stopped first, and the PR that has the turn to merge.
-    pub changes: Vec<crate::changes::Change>,
-    pub turn: Option<u32>,
+    /// Where each change is, stopped first, and the PRs that have the turn to merge: (repository, PR).
+    pub changes: Vec<Change>,
+    pub turns: Vec<(String, u32)>,
+    /// To name the project of a finished job.
+    pub projects: Arc<Projects>,
     /// The steps of the commands that said them (`steps.rs`).
     pub plans: Vec<crate::steps::Plan>,
     /// The teams that were started and show nothing else yet, and since when.
@@ -135,7 +143,7 @@ impl Hub {
         let gate_asking = shared.gate_asking();
         let lanes = shared.lanes.snapshot();
         let mut c = shared.lock();
-        let running: Vec<RunRow> = c
+        let mut running: Vec<RunRow> = c
             .sched
             .running
             .iter()
@@ -160,7 +168,7 @@ impl Hub {
                 }
             })
             .collect();
-        let queue: Vec<QueueRow> = c
+        let mut queue: Vec<QueueRow> = c
             .sched
             .queue
             .iter()
@@ -176,15 +184,22 @@ impl Hub {
                 why: q.why.clone(),
             })
             .collect();
-        let job = |folder: &str| crate::changes::job_of(&c, folder);
+        let job =
+            |project: Option<&Path>, folder: &str| crate::changes::job_of(&c, project, folder);
         let zero = shared.to_unix(0.0);
-        let changes = c.changes.list(&c.landings.list(), &job, now, zero);
+        let mut changes = c.changes.list(&c.landings.list(), &job, now, zero);
         let at_work = |team: &str| {
             changes.iter().any(|x| x.team == team)
                 || running.iter().any(|r| r.team == team)
                 || queue.iter().any(|q| q.team == team)
         };
         c.changes.forget(&at_work);
+        let mut plans = c.plans.list();
+        let projects = c.projects.clone();
+        if projects.several() {
+            let rows = (&mut running[..], &mut queue[..]);
+            name_projects(&projects, &c.sched, rows, &mut changes, &mut plans);
+        }
         let capacity = c.capacity(now);
         Snapshot {
             now,
@@ -193,8 +208,9 @@ impl Hub {
             queue,
             reading: c.changes.reading(now),
             changes,
-            turn: crate::landing::holder(),
-            plans: c.plans.list(),
+            turns: crate::landing::holders(),
+            projects,
+            plans,
             progress: c.progress.clone(),
             leftovers: c.leftovers().cloned().collect(),
             paused: c.sched.paused,
@@ -222,6 +238,50 @@ impl Hub {
     }
 }
 
+/// With several projects every job, change, list of steps and team carries its project's name. The rows are in the
+/// order of the scheduler's.
+fn name_projects(
+    projects: &Projects,
+    sched: &Scheduler,
+    (running, queue): (&mut [RunRow], &mut [QueueRow]),
+    changes: &mut [Change],
+    plans: &mut [Plan],
+) {
+    // The name of each team as it was, and with its project.
+    let mut teams = HashMap::new();
+    let mut name = |team: &mut String, named: String| {
+        teams.insert(std::mem::replace(team, named.clone()), named);
+    };
+    for (row, r) in running.iter_mut().zip(&sched.running) {
+        row.requester = projects.label(&r.req.cwd, &row.requester);
+        let named = projects.label(&r.req.cwd, &row.team);
+        name(&mut row.team, named);
+    }
+    for (row, q) in queue.iter_mut().zip(&sched.queue) {
+        row.requester = projects.label(&q.req.cwd, &row.requester);
+        let named = projects.label(&q.req.cwd, &row.team);
+        name(&mut row.team, named);
+    }
+    for change in changes {
+        let seen = change.project.as_deref();
+        // Its worktree says it best.
+        let project = seen
+            .and_then(|root| projects.at(root))
+            .or_else(|| projects.by_github(&change.repo));
+        let named = projects.named(project, &change.team);
+        name(&mut change.team, named);
+        // As its jobs are labelled, so that its check finds them.
+        if !change.folder.is_empty() {
+            change.folder = projects.named(project, &change.folder);
+        }
+    }
+    for plan in plans {
+        if let Some(named) = teams.get(&plan.team) {
+            plan.team.clone_from(named);
+        }
+    }
+}
+
 pub struct TestdeckApp {
     hub: Arc<Hub>,
     /// A page change the page itself asked for (a note on Jobs opens Cleanup), for the host to follow.
@@ -232,6 +292,7 @@ pub struct TestdeckApp {
     disk: disk::State,
     worktrees: worktrees::State,
     lanes: lanes::State,
+    workflows: workflows::State,
 }
 
 impl TestdeckApp {
@@ -245,6 +306,7 @@ impl TestdeckApp {
             disk: disk::State::default(),
             worktrees: worktrees::State::default(),
             lanes: lanes::State::default(),
+            workflows: workflows::State::default(),
         }
     }
 
@@ -310,6 +372,7 @@ impl TestdeckApp {
                     ui.ctx().request_repaint();
                 }
             }
+            WORKFLOWS_PAGE => workflows::show(ui, &mut self.workflows, shared),
             DATABASES_PAGE => lanes::show(ui, &mut self.lanes, &snap, shared),
             CLEANUP_PAGE => {
                 if cleanup::show(
@@ -423,9 +486,12 @@ pub(crate) fn clock(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE};
+    use super::{
+        clock, TestdeckApp, CLEANUP_PAGE, DATABASES_PAGE, JOBS_PAGE, SETTINGS_PAGE, WORKFLOWS_PAGE,
+    };
     use crate::lanes::{Lane, Status};
     use crate::others::Part;
+    use crate::projects::Projects;
     use crate::scheduler::{Kind, Queued, Request, Running};
     use crate::state::{AppState, Deps, Done, FinishedJob, JobLoad, Leftover, Outcome, Shared};
     use std::sync::Arc;
@@ -500,6 +566,69 @@ mod tests {
             busy: 0,
             peak_gb: 0.0,
         }
+    }
+
+    /// Two checkouts with their own settings file, and the projects that knows them by a job in each.
+    fn two_projects(at: &std::path::Path) -> (Projects, [std::path::PathBuf; 2]) {
+        let mut projects = Projects::default();
+        let roots = ["shop", "site"].map(|name| {
+            let root = at.join(name);
+            std::fs::create_dir_all(root.join(".git")).unwrap();
+            let settings = format!("TEAM_GH_REPO=owner/{name}\n");
+            crate::removal::tests::file(&root.join(crate::projects::FILE), &settings);
+            projects.see(&root.to_string_lossy());
+            root
+        });
+        (projects, roots)
+    }
+
+    /// Team B471's change, as `land.sh` reports it from a repository.
+    fn lands_in(shared: &Shared, repo: &str) {
+        landing(shared, 41, "wb471-x", "turn", "");
+        let body = serde_json::json!({"pr": 41, "win_pid": 41, "step": "turn", "repo": repo});
+        let body = serde_json::from_value(body).unwrap();
+        let now = shared.now();
+        let mut c = shared.lock();
+        c.landings.report(body, now, &|_| None, &|_| true);
+    }
+
+    #[test]
+    fn with_two_projects_every_job_carries_its_projects_name() {
+        let (dir, _scratch) = crate::removal::tests::scratch("ui-projects");
+        let (projects, [shop, site]) = two_projects(&dir);
+        let (app, shared) = app();
+        busy(&shared);
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let before = app.hub.snapshot();
+        assert_eq!(
+            before.running[0].requester, "wB471",
+            "one project: as before"
+        );
+        {
+            let mut c = shared.lock();
+            c.projects = Arc::new(projects);
+            c.sched.running[0].req.cwd = text(&shop);
+            c.sched.queue[0].req.cwd = text(&site);
+        }
+        let snap = app.hub.snapshot();
+        assert_eq!(snap.running[0].requester, "shop · wB471");
+        assert_eq!(snap.running[0].team, "shop · B471");
+        assert_eq!(snap.queue[0].requester, "site · wB470");
+        lands_in(&shared, "Owner/Shop");
+        let snap = app.hub.snapshot();
+        assert_eq!(
+            snap.changes[0].team, "shop · B471",
+            "one team with its jobs"
+        );
+        assert_eq!(snap.changes[0].folder, "shop · wb471-x");
+        let c = shared.lock();
+        let of = |root: &std::path::Path| crate::changes::job_of(&c, Some(root), "wB471");
+        assert!(matches!(of(&shop), crate::changes::Job::Runs(_)));
+        assert_eq!(
+            of(&site),
+            crate::changes::Job::Nothing,
+            "its namesake elsewhere"
+        );
     }
 
     fn queued(ticket: u64, kind: Kind, command: &str, why: &str) -> Queued {
@@ -939,9 +1068,92 @@ mod tests {
     }
 
     #[test]
-    fn the_four_pages_are_the_bar() {
-        let pages = ["Jobs", "Databases", "Cleanup", "Settings"];
+    fn the_five_pages_are_the_bar() {
+        let pages = ["Jobs", "Workflows", "Databases", "Cleanup", "Settings"];
         assert_eq!(crate::PAGES, pages);
+        assert_eq!(crate::PAGES[WORKFLOWS_PAGE], "Workflows");
+    }
+
+    fn workflows_of(tag: &str) -> (TestdeckApp, std::path::PathBuf, crate::mirror::Scratch) {
+        let (home, drop) = crate::removal::tests::scratch(tag);
+        let (mut app, _) = app();
+        app.workflows.homes = Some(vec![home.clone()]);
+        (app, home, drop)
+    }
+
+    #[test]
+    fn the_workflows_page_lists_each_agent_and_none_of_the_work() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf");
+        let at = std::time::SystemTime::now();
+        files::saved(&home, at);
+        for width in [1200.0, 400.0] {
+            let drawn = draw_until(&mut app, width, "review:one");
+            has(
+                &drawn,
+                &[
+                    "1 agent runs in 1 workflow",
+                    "ship-it",
+                    "alpha-shop",
+                    "build:one",
+                    "Build",
+                    "opus",
+                    "finished",
+                    "0:31",
+                    "182k tokens",
+                    "Review",
+                    "sonnet",
+                    "running",
+                    "950 tokens",
+                ],
+            );
+            assert!(!drawn.contains("SECRET"), "{drawn}");
+        }
+    }
+
+    fn draw_until(app: &mut TestdeckApp, width: f32, words: &str) -> String {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        loop {
+            let (drawn, delay) = draw(app, &ctx, WORKFLOWS_PAGE, width);
+            if drawn.contains(words) {
+                assert!(delay <= Duration::from_secs(10), "{delay:?}");
+                return drawn;
+            }
+            let waited = start.elapsed();
+            assert!(waited < Duration::from_secs(10), "no {words:?}:\n{drawn}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_new_agent_is_on_the_workflows_page_within_ten_seconds() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf-new");
+        draw_until(&mut app, 1200.0, "No workflow runs");
+        let at = std::time::SystemTime::now();
+        let run = files::saved(&home, at);
+        draw_until(&mut app, 1200.0, "review:one");
+        let mut journal = std::fs::read_to_string(run.join("journal.jsonl")).unwrap();
+        journal += &files::lines(&[files::started("a3", "fix:one", "Fix")]);
+        files::put(&run.join("journal.jsonl"), &journal, at);
+        draw_until(&mut app, 1200.0, "fix:one");
+    }
+
+    #[test]
+    fn the_workflows_page_says_when_it_cannot_read_a_run() {
+        use crate::workflows::tests as files;
+        let (mut app, home, _d) = workflows_of("ui-wf-odd");
+        let at = std::time::SystemTime::now();
+        for id in ["wf_1", "wf_2"] {
+            let run = files::run_of(&home, "D--work-alpha-shop", "s1", id);
+            files::put(&run.join("events.jsonl"), "{}\n", at);
+        }
+        for width in [1200.0, 400.0] {
+            let drawn = draw_until(&mut app, width, "Cannot read this run");
+            has(&drawn, &["Cannot read 2 runs", "wf_1", "wf_2"]);
+            assert!(!drawn.contains("No workflow runs"), "{drawn}");
+        }
     }
 
     /// A scratch temp folder with one jest cache and one young run folder, and a scratch `.claude` with one script:

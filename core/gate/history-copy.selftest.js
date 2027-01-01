@@ -95,11 +95,11 @@ async function main() {
 import fs from 'node:fs';
 const db = new DatabaseSync(process.argv[2]);
 db.exec('PRAGMA busy_timeout=10000');
-let n = 0;
-setInterval(() => { db.exec('INSERT INTO t VALUES (randomblob(4000))'); fs.writeFileSync(process.argv[3], String(++n)); }, 1);
+setInterval(() => { db.exec('INSERT INTO t VALUES (randomblob(4000))'); fs.appendFileSync(process.argv[3], '.'); }, 1);
 `);
   const writer = spawn(process.execPath, [`${root}/writer.mjs`, busy, counter], { stdio: 'ignore' });
-  const written = () => Number(read(counter));
+  // One dot for each row. A count written over itself can be read while the file is empty, as 0.
+  const written = () => read(counter).length;
   try {
     while (written() < 20) await new Promise((done) => setTimeout(done, 20));
     // Old good copies: only the two newest stay, and only after the new one is there.

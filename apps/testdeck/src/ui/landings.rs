@@ -47,6 +47,13 @@ fn stopped(stop: &Stop) -> &str {
     }
 }
 
+/// The PR that has the turn in the repository of this change; a landing that names none stands in every line.
+fn holder(turns: &[(String, u32)], c: &Change) -> Option<u32> {
+    let same =
+        |repo: &str| repo.is_empty() || c.repo.is_empty() || repo.eq_ignore_ascii_case(&c.repo);
+    turns.iter().find(|(repo, _)| same(repo)).map(|t| t.1)
+}
+
 /// The check of a landing is the jobs of its worktree.
 fn check(c: &Change, run: &[RunRow], queue: &[QueueRow]) -> String {
     let own = |requester: &str| !c.folder.is_empty() && requester == c.folder;
@@ -107,7 +114,7 @@ fn ago(secs: f64) -> String {
 pub(super) fn show(
     ui: &mut Ui,
     list: &[Change],
-    turn: Option<u32>,
+    turns: &[(String, u32)],
     now: f64,
     run: &[RunRow],
     queue: &[QueueRow],
@@ -117,7 +124,7 @@ pub(super) fn show(
         let size = vec2(ui.available_width(), if wide { 32.0 } else { 44.0 });
         let (place, _) = ui.allocate_exact_size(size, Sense::hover());
         for c in list {
-            row(ui, c, &words(c, turn, run, queue), now);
+            row(ui, c, &words(c, holder(turns, c), run, queue), now);
         }
         // Painted last, so over the rows; it leaves with the last one.
         let past = (ui.clip_rect().top() - place.top()).max(0.0);
@@ -460,7 +467,7 @@ mod tests {
         let mut list = crate::steps::Landings::default();
         let body = serde_json::from_value(body).unwrap();
         list.report(body, 0.0, &|_| None, &|_| true);
-        let nothing = |_: &str| crate::changes::Job::Nothing;
+        let nothing = |_: Option<&std::path::Path>, _: &str| crate::changes::Job::Nothing;
         let changes = crate::changes::Changes::default();
         changes.list(&list.list(), &nothing, 0.0, 0.0).remove(0)
     }

@@ -15,6 +15,12 @@
         ]
       },
       {
+        "matcher": "Workflow",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/run-checks.js", "workflow-guard.js"] }
+        ]
+      },
+      {
         "matcher": "Skill",
         "hooks": [
           { "type": "command", "command": "node", "args": ["$HOME/.claude/hooks/role-guard.js"] }
