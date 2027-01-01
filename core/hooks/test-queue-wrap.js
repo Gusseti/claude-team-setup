@@ -1,6 +1,7 @@
 // PreToolUse(Bash): machine-wide test queue (owner rule 2026-11-17).
 // A raw heavy command (jest, vitest, next build, tsc, eslint, playwright test, npm test/typecheck/build/lint/smoke:browser, cargo test/build/check/clippy) is rewritten to run inside
 // ~/.claude/gate/heavy.sh, so it waits for a queue slot; raw jest also gets the queue's worker count.
+// A Blender or Godot call that ends by itself is wrapped too, where a graphics card can be read (gate/gpu-turn.sh).
 // Every other command goes through unchanged: the hook prints nothing.
 // Hook decides (Slipway, PROMPT.md Phase 3 item 4): for a wrapped command or one that already calls jt.sh/heavy.sh,
 // ask Slipway's /status. Cores free and queue empty, or queued: run in the background (owner 2026-12-07: a foreground
@@ -8,6 +9,7 @@
 // waits as the house rule "Waiting for a command" says: a subagent with await.sh, a main thread by ending
 // its turn (owner 2026-12-11; its cache lives 1 hour). Slipway down: as before.
 const http = require('http');
+const { spawnSync } = require('child_process');
 
 const HEAVY = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:npx\s+(?:jest|next\s+build|tsc|eslint|playwright\s+test)\b|next\s+build\b|tsc\b|npm\s+(?:run\s+)?(?:test|typecheck|build|lint)\b|npm\s+run\s+(?:typecheck:\S+|smoke:browser\b)|(?:(?:npx|pnpm|yarn)(?:\s+exec)?\s+)?(?:\S*node_modules[\\/]\.bin[\\/])?vitest(?![\w.-])(?!\s+(?:list|init)(?![\w./-]))|cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri\s+build)(?![\w.-]))/;
 // A browser run that stays open until somebody ends it (a held stack, the UI or debug mode) would keep its turn all that time,
@@ -19,6 +21,23 @@ const VITEST_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:npx|pnpm|yar
 const CARGO = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*cargo\b/;
 const CARGO_OPEN = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:cargo(?:\s+(?:\+\S+|(?:--color|--config|-Z)\s+[^-\s]\S*|-[\w-]+(?:=\S+)?))*\s+(?:run|r|watch|tauri\s+dev)(?![\w.-])|["']?(?:\S*[\\/])?(?:target|\$\{?CARGO_TARGET_DIR\}?)[\\/](?:\S*[\\/])?(?:debug|release)[\\/])/;
 const SKIP = /slipway(?:\.sh)?\s+test\b|slipway-test\.sh|jt\.sh|heavy\.sh|gate\.sh|rdb-lock|--listTests|--version|--help|--showConfig/;
+// Blender and Godot at the start of a part, also behind a quoted path.
+const CARD_PROG = /^\(?\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:timeout\s+\S+\s+)?(?:(["'])(?:(?:(?!\1).)*[\\/])?(blender|godot(?:4|-mono|4-mono|_v[\w.-]+)?)(?:\.exe)?\1|(?:[^\s"']*[\\/])?(blender|godot(?:4|-mono|4-mono|_v[\w.-]+)?)(?:\.exe)?)(?=\s|\)|$)/i;
+// Only the calls that end by themselves: a window somebody works in would hold the card until it is closed.
+const BLENDER_ENDS = /\s(?:-b|--background)(?=\s|\)|$)/;
+const GODOT_ENDS = /\s(?:--quit|--quit-after|--export-(?:release|debug|pack)|-s|--script|--import|--check-only|--build-solutions|--doctool)(?=[\s=)]|$)/;
+function cardJob(segment) {
+  const m = CARD_PROG.exec(segment);
+  if (!m) return false;
+  const rest = segment.slice(m[0].length);
+  if ((m[2] || m[3]).toLowerCase() === 'blender') return BLENDER_ENDS.test(rest);
+  return GODOT_ENDS.test(rest) && !/\s--headless(?=\s|\)|$)/.test(rest);
+}
+/** Whether this PC has a card nvidia-smi can read; without one nothing is wrapped for the card. */
+function readableCard() {
+  const r = spawnSync(process.env.TEAM_NVIDIA_SMI || 'nvidia-smi', ['--query-gpu=utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+  return r.status === 0 && /^\s*\d+,\s*\d+,\s*\d+/.test(r.stdout);
+}
 const WORKER_FLAG = /--maxWorkers|\s-w\s|--runInBand|\s-i(\s|$)/;
 // A part of a command line that calls `slipway chain`, not one that only names it (a commit message, a search).
 const CHAIN_CALL = /^\(?\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|timeout\s+\S+|nohup|env|time|command|exec|if|then|do|else|!|\{)\s+)*(?:(?:ba)?sh\s+-\w*c\s+["']\s*)?(?:bash\s+)?["']?(?:\S*[\\/])?(?:slipway(?:\.sh|\.ps1)?["']?\s+chain\b|slipway-chain\.sh\b)/i;
@@ -50,11 +69,12 @@ function chainUse(cmd) {
 const BESIDE = 'test queue: run slipway chain in a call of its own, or put the other command in as a step.';
 
 // `pipefail`: the inner shell fails when any part of a pipe fails, as the shell of a chain step does.
-function wrap(cmd, pipefail) {
+function wrap(cmd, pipefail, hasCard = readableCard) {
   // A line with a chain call is never rewritten: the chain gives each step a turn and must hold none itself.
   if (chainUse(cmd) || SKIP.test(cmd)) return null;
   const segments = segmentsOf(cmd);
-  if (!segments.some((s) => HEAVY.test(s)) || segments.some((s) => OPEN_ENDED.test(s) || VITEST_OPEN.test(s))) return null;
+  if (segments.some((s) => OPEN_ENDED.test(s) || VITEST_OPEN.test(s))) return null;
+  if (!segments.some((s) => HEAVY.test(s)) && !(segments.some(cardJob) && hasCard())) return null;
   if (segments.some((s) => CARGO.test(s)) && segments.some((s) => CARGO_OPEN.test(s))) return null;
   let inner = cmd;
   if (!WORKER_FLAG.test(cmd)) inner = inner.replace(/\bnpx\s+jest\b/g, 'npx jest --maxWorkers=${JT_WORKERS:-2}');
@@ -191,6 +211,10 @@ if (require.main === module && process.argv[2] === '--wrap') {
   for (const c of ['cargo build && cargo run', 'cargo build --release && ./target/release/app.exe', 'cargo check && cargo tauri dev', 'cargo build && cargo watch -x test', '(cd a && cargo build && cargo r)', 'cargo build && cargo -q run', 'cargo build && cargo --locked run', 'cargo build -r && "$CARGO_TARGET_DIR/release/app.exe"']) t(c, false);
   for (const c of ['cargo run', 'cargo fmt', 'cargo metadata', 'cargo add serde', 'cargo test --help', 'cargo build-sbf', 'cargo clean', 'cargo tauri dev', 'cargo tree', 'grep -n "cargo test" a.md', 'git commit -m "cargo test"']) t(c, false);
   t('node my-recording.mjs', false); t('npx playwright install chromium', false); t('grep -n "npx playwright test" README.md', false);
+  // Blender and Godot calls that end by themselves, on a PC with a card; without one, and for all else, as before.
+  const c = (cmd, want, card = true) => { const got = wrap(cmd, false, () => card); if (!!got !== want) { console.error('FAIL card', cmd, got); process.exitCode = 1; } };
+  for (const x of ['blender -b scene.blend -a', 'blender --background --python bake.py', '"C:/Program Files/Blender 4/blender.exe" -b a.blend -f 1', "'/opt/my apps/godot' --path . --quit-after 100", 'cd game && godot --path . --export-release web out/x.html', 'GODOT=1 timeout 60 ./tools/Godot_v4.3-stable_win64.exe -s t.gd', 'godot4 --import']) { c(x, true); c(x, false, false); }
+  for (const x of ['blender scene.blend', 'blender', 'godot -e', 'godot --path game', 'godot --headless --script t.gd', 'blender -b --version', 'grep -rn "blender -b" .', 'git commit -m "blender -b"', 'echo godot --quit', 'ls blender && rm -b x', 'bash ~/.claude/gate/heavy.sh --gpu blender -b a.blend']) c(x, false);
   if (!wrap('npx jest a').includes('--maxWorkers=${JT_WORKERS:-2}')) { console.error('FAIL workers'); process.exitCode = 1; }
   const g = (c, want) => { if (callsGate(c) !== want) { console.error('FAIL callsGate', c); process.exitCode = 1; } };
   g('bash ~/.claude/gate/jt.sh foo', true); g('cd tests && timeout 120 bash ~/.claude/gate/jt.sh x', true); g('X=1 bash heavy.sh npx tsc', true);

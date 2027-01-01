@@ -23,6 +23,7 @@ const refused = [
   [`bash ${G}/new-worktree.sh b1 batch/b1`, 'new-worktree.sh'],
   [`bash ${G}/own-prisma-client.sh`, 'own-prisma-client.sh'],
   ['npx jest a', 'npx jest'],
+  [`bash ${G}/heavy.sh --gpu npx jest a`, 'npx jest'],
   ['cd tests && CI=1 npx jest --maxWorkers=2 a', 'npx jest'],
 ];
 const allowed = [

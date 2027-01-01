@@ -233,6 +233,13 @@ It reserves the highest of the last five runs of the same command, else of the s
 of the scripts in the same folder; never measured, 1 GB. Measured on 350 scripts: 0.3 GB too
 much on average, where the 3 GB of before were 1.8 GB too much.
 
+**The graphics card** (`gpu.rs`, issue #32). A job says it uses the card (`heavy.sh --gpu`, a project's
+`TEAM_TEST_GPU="1"`, Blender, a Godot without `--headless`: `core/gate/gpu-turn.sh`). One such job runs at a time
+(Settings, "Jobs on the graphics card at once"); other jobs pass it. It also waits while other programs fill the card
+(less than a fifth of its memory free, or 90 % busy while no job holds it), 10 minutes at most, then starts anyway.
+Slipway asks `nvidia-smi` every 5 seconds (the first card); `slipway status` and the Jobs page show its load, its
+memory and who holds it. Where `nvidia-smi` gives no reading, such a job is a job like any.
+
 **An idle job gives its place away.** A job that used less than 0.1 cores (a script: 0.25) for 2 minutes without a new line in its log is
 shown as idle: what it reserved and does not use goes to others. It is not ended, and it counts again as soon as it works.
 A run that waits for a database lane is never idle; a gate still waits for idle jobs, and memory

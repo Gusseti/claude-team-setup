@@ -10,6 +10,7 @@ SLOTS="${JT_SLOTS:-2}"; SLOTDIR="${TMPDIR:-/tmp}/jt-slots"; mkdir -p "$SLOTDIR"
 # The installed copy next to this file, never the Slipway dev checkout. Missing: Slipway is skipped.
 TESTDECK_CLIENT="$(dirname "${BASH_SOURCE[0]}")/testdeck-client.sh"
 [ -r "$TESTDECK_CLIENT" ] && . "$TESTDECK_CLIENT"
+. "$(dirname "${BASH_SOURCE[0]}")/gpu-turn.sh"
 
 [ -n "${TEAM_REPO:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/config.sh" 2>/dev/null   # the RAM keys below
 
@@ -103,8 +104,11 @@ slot_take() {
     exit 4
   fi
   if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
+  # The card before a place, so a run that waits for it holds none (gpu-turn.sh).
+  gpu_turn "${GPU_LABEL:-${PWD##*/}: ${0##*/}}" || { export JT_SLOT_HELD=1; return 0; }
+  trap gpu_turn_end EXIT
   # Not 0: Slipway answered during that wait and granted the run.
-  _slot_ram_wait || { export JT_SLOT_HELD=1; return 0; }
+  _slot_ram_wait || { gpu_turn_end; export JT_SLOT_HELD=1; return 0; }
   local said="" i d
   MYSLOT=""
   while :; do
@@ -119,10 +123,10 @@ slot_take() {
     [ -z "$said" ] && { echo "queue: waiting for a free test slot ($SLOTDIR)" >&2; said=1; }
     sleep 5
     # Slipway was only away for a moment (a new version): line up there again, not here two at a time.
-    if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
+    if _slot_td; then gpu_turn_end; export JT_SLOT_HELD=1; return 0; fi
   done
   export JT_SLOT_HELD=1 MYSLOT
-  trap 'rm -rf "$MYSLOT"' EXIT
+  trap 'rm -rf "$MYSLOT"; gpu_turn_end' EXIT
 }
 
 slot_excl() {

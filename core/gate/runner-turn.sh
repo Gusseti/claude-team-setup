@@ -12,6 +12,8 @@ folders=()
 cargo_turn "${folders[@]}"
 # Not exported: only the request for this place reads them. "build" is memory by the job, which Slipway measures itself.
 TD_KIND=build TD_LABEL="${label:0:80}" TD_COMMAND="$cmd" TD_MAX_WORKERS="$most"
+gpu_mark "$cmd"
+GPU_LABEL="${PWD##*/}: $cmd"
 slot_take
 workers="$(slot_workers)"
 # Without a grant of Slipway: no more workers than the free RAM carries.

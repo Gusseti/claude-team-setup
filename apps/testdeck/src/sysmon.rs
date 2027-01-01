@@ -11,6 +11,7 @@ const GIB: f32 = 1024.0 * 1024.0 * 1024.0;
 pub struct SysMon {
     sys: System,
     cpu: VecDeque<(Secs, f32)>,
+    card: crate::gpu::Watch,
 }
 
 impl Default for SysMon {
@@ -21,6 +22,7 @@ impl Default for SysMon {
         Self {
             sys: System::new_with_specifics(kind),
             cpu: VecDeque::new(),
+            card: Default::default(),
         }
     }
 }
@@ -42,6 +44,7 @@ impl LoadSource for SysMon {
         load.ram_free_gb = self.sys.available_memory() as f32 / GIB;
         load.ram_total_gb = self.sys.total_memory() as f32 / GIB;
         (load.commit_gb, load.commit_limit_gb) = crate::winproc::commit_gb().unwrap_or_default();
+        load.card = self.card.card();
         load.push(LoadPoint {
             t: now,
             cpu,

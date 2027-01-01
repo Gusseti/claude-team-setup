@@ -233,6 +233,9 @@ fn queue_headline(snap: &Snapshot) -> (String, String) {
 
 /// The broker's wait reason in a few words; the full one stands in the details.
 pub(super) fn plain_why(why: &str) -> String {
+    if why.starts_with("Waits for the graphics card") {
+        return "Waits for the graphics card".into();
+    }
     if why.starts_with("Needs") && why.contains("free cores") {
         return "Waits for free cores".into();
     }
@@ -1034,6 +1037,10 @@ mod tests {
             (
                 "Waits for the gate to finish.",
                 "Waits for the gate to finish",
+            ),
+            (
+                "Waits for the graphics card: #4 (wA) holds it.",
+                "Waits for the graphics card",
             ),
         ] {
             assert_eq!(plain_why(why), short);

@@ -16,7 +16,7 @@
 # checks of a landing, set by check-receipt.sh), TESTDECK_TEAM (who asks, so the jobs of one thread stay together; default the T3
 # thread, else the Claude session). Slipway 1.0 job facts, sent when set (0.1.x ignores them): TD_LABEL (a short name for the
 # window), TD_RDB=1 (needs a DB lane), TD_SUITES (suite count), TD_MAX_WORKERS (the most workers this job uses), TD_ELASTIC=1 (its
-# worker count may change while it runs: testdeck-runner.js).
+# worker count may change while it runs: testdeck-runner.js), TD_GPU=1 (uses the graphics card: gpu-turn.sh).
 
 command -v team_nap >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/nap.sh"
 _td_url() { printf 'http://127.0.0.1:%s' "${TESTDECK_PORT:-47123}"; }
@@ -149,6 +149,7 @@ td_acquire() {
   [ -n "${TD_FIRST:-}" ] && body+=",\"first\":true"
   [ -n "${TD_RDB:-}" ] && body+=",\"rdb\":true"
   [ -n "${TD_ELASTIC:-}" ] && body+=",\"elastic\":true"
+  [ "${TD_GPU:-}" = 1 ] && body+=",\"gpu\":true"
   case "${TD_SUITES:-}" in ''|*[!0-9]*) ;; *) body+=",\"suites\":$TD_SUITES";; esac
   case "${TD_MAX_WORKERS:-}" in ''|*[!0-9]*|0) ;; *) body+=",\"max_workers\":$TD_MAX_WORKERS";; esac
   body+="}"

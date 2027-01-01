@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # heavy.sh: run one heavy command (next build, full tsc, lint of a whole package) in a machine-wide test slot.
 # usage: bash ~/.claude/gate/heavy.sh <command...>  or  bash ~/.claude/gate/heavy.sh "<command line>"  e.g. npx next build
+# --gpu first: the command uses the graphics card (gpu-turn.sh), e.g. bash ~/.claude/gate/heavy.sh --gpu cargo run
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
+[ "${1:-}" != --gpu ] || { export TD_GPU=1; shift; }
 # A cargo build waits for its target folder before it takes a place in the queue (cargo-turn.sh).
 line="$*"; [ "${1:-}" != bash ] || line="${!#}"
 builds='(^|[^[:alnum:]_./-])cargo( +([+][^ ]+|(--color|--config)[ =][^ ]+|-Z *[^ ]+|--?[[:alnum:]_-]+(=[^ ]+)?))* +(test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri +build)($|[^[:alnum:]_.-])'
 cargo=""; [[ $line =~ $builds ]] && cargo=1
 if [ -n "$cargo" ]; then . "$(dirname "${BASH_SOURCE[0]}")/cargo-turn.sh"; cargo_turn "$(cargo_target_of "$line")"; fi
+gpu_mark "$line"
+GPU_LABEL="${PWD##*/}: $line"
 slot_take
 export JT_WORKERS="${JT_WORKERS:-$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
 # cargo takes every core by itself: hold it to what Slipway granted (without a grant it stays as it is).

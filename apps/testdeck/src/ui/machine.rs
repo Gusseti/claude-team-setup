@@ -158,6 +158,9 @@ pub(crate) fn show(
             caption(ui, snap, counts.iter().sum(), total, narrow);
             cores(ui, snap, use_, &counts, *filter, narrow);
             memory(ui, snap, use_, *filter);
+            if let Some(text) = &snap.card {
+                card(ui, text);
+            }
             key(ui, snap, &counts, filter, team, narrow);
         });
     });
@@ -287,6 +290,16 @@ fn memory(ui: &mut Ui, snap: &Snapshot, use_: &Usage, filter: Filter) {
         .map(|(user, gb)| format!("{}: {gb:.1} GB", user_name(*user)))
         .collect();
     r.on_hover_text(lines.join("\n"));
+}
+
+/// The graphics card's load and memory and who holds it.
+fn card(ui: &mut Ui, text: &str) {
+    let color = theme::palette(ui).mut_;
+    let width = ui.available_width();
+    let galley = theme::wrapped(ui, text, 12.0, Weight::Regular, color, width);
+    let (rect, r) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    ui.painter().galley(rect.min, galley, color);
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
 }
 
 /// The names with their colours; pressing one shows only its jobs.

@@ -198,6 +198,8 @@ stop_mark() { if [ "${phase[$1]:-}" = "$2" ]; then echo stopped; else echo stopp
 # belongs to the others: inside a place of 1 worker its 91 test files ran one by one for 9 to 12 minutes (owner 2026-12-19).
 start_command() {
   local kind=lint mb="" w=""
+  # The project's tests use the graphics card (TEAM_TEST_GPU), here as in `slipway test`.
+  if [ "${TEAM_TEST_GPU:-}" = 1 ] && { jest_run "$1" || [ "$1" = "${TEAM_TEST_CMD:-}" ]; }; then local -x TD_GPU=1; fi
   if jest_run "$1" || [[ $1 =~ (heavy|rdb-lock|gate)\.sh|core-set\.mjs ]]; then bash -c "$1" > "$2" 2>&1 & return; fi
   case "$1" in
     *"next build"*) kind=build ;;

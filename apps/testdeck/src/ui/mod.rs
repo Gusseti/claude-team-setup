@@ -110,6 +110,8 @@ pub(crate) struct Snapshot {
     pub cores_other: f32,
     pub ram_free_gb: f32,
     pub ram_total_gb: f32,
+    /// The graphics card's line (`hold::card_line`); None where none can be read.
+    pub card: Option<String>,
     /// Who uses `cores_other`, agents first; Windows last.
     pub others: Vec<crate::others::Group>,
     pub points: Vec<LoadPoint>,
@@ -222,6 +224,7 @@ impl Hub {
             cores_other: capacity.cores_other,
             ram_free_gb: c.load.ram_free_gb,
             ram_total_gb: c.load.ram_total_gb,
+            card: crate::hold::card_line(&c),
             others: c.load.others.lines(capacity.cores_other),
             points: c.load.history.iter().copied().collect(),
             ribbon: c.ribbon.iter().cloned().collect(),
@@ -631,6 +634,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_window_has_the_graphics_card_and_who_holds_it() {
+        let (app, shared) = app();
+        busy(&shared);
+        assert_eq!(app.hub.snapshot().card, None);
+        {
+            let mut c = shared.lock();
+            c.load.card = Some(crate::gpu::Card {
+                load: 40.0,
+                used_gb: 3.0,
+                total_gb: 10.0,
+            });
+            c.sched.running[0].req.gpu = true;
+        }
+        let said = app.hub.snapshot().card.unwrap();
+        assert!(
+            said.starts_with(
+                "Graphics card: 40 % busy, 3.0 of 10.0 GB of its memory used. Held by: B471, "
+            ),
+            "{said}"
+        );
+    }
+
     fn queued(ticket: u64, kind: Kind, command: &str, why: &str) -> Queued {
         Queued {
             ticket,
@@ -642,6 +668,7 @@ mod tests {
             placed: false,
             set: None,
             blocked_since: None,
+            card_full_since: None,
         }
     }
 

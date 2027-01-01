@@ -12,7 +12,7 @@ const write = (name, text) => { fs.mkdirSync(path.dirname(fwd(name)), { recursiv
 try {
   fs.mkdirSync(fwd('gate'));
   for (const f of ['check-receipt.sh', 'config.sh', 'nap.sh', 'kill-tree.sh', 'checks.mjs', 'jt-filter.js', 'jt-proven.js', 'jt-projects.js']) fs.copyFileSync(path.join(__dirname, f), fwd('gate', f));
-  write('gate/jt.sh', '#!/usr/bin/env bash\nrdb=plain; [ "$1" != --rdb ] || { rdb=rdb; shift; }\n[ "$1" = --files-from ] && set -- $(cat "$2")\necho "$rdb: $*" >> "$LOG"\necho "Tests: 1 passed, 1 total"\n');
+  write('gate/jt.sh', '#!/usr/bin/env bash\nrdb=plain; [ "$1" != --rdb ] || { rdb=rdb; shift; }\n[ "$1" = --files-from ] && set -- $(cat "$2")\necho "$rdb: $*${TD_GPU:+ gpu}" >> "$LOG"\necho "Tests: 1 passed, 1 total"\n');
   write('gate/heavy.sh', '#!/usr/bin/env bash\nexec "$@"\n');
   write('bin/gh', '#!/usr/bin/env bash\ngit rev-parse HEAD\n');
   fs.chmodSync(fwd('bin/gh'), 0o755);
@@ -29,7 +29,7 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   write('gitconfig', '[user]\n name = t\n email = t@t\n[core]\n autocrlf = false\n');
 
   const env = { ...process.env, GIT_CONFIG_GLOBAL: fwd('gitconfig'), GIT_CONFIG_NOSYSTEM: '1', TESTDECK_PORT: '0', LOG: fwd('log') };
-  for (const k of Object.keys(env)) if (k.startsWith('TEAM_')) delete env[k];
+  for (const k of Object.keys(env)) if (k.startsWith('TEAM_') || k === 'TD_GPU') delete env[k];
   Object.assign(env, { TEAM_SETUP_ENV: fwd('none.env'), TEAM_GH_REPO: 'o/r', TEAM_INTEGRATION_BRANCH: 'staging', TEAM_TMP_DIR: fwd('tmp'), TEAM_DIFF_GUARDS: 'off', TEAM_RED_PROOF: 'off', TEAM_SYMBOL_TESTS_MODE: 'off', TEAM_RED_FIRST_MODE: 'off', TEAM_RELATED_RUN_DIR: 'tests', TEAM_RELATED_TESTS_CMD: `node ${fwd('list.js')} --base origin/staging` });
   const git = (...a) => execFileSync('git', a, { cwd: fwd('repo'), encoding: 'utf8', env }).trim();
   write('repo/a.ts', '1\n');
@@ -62,6 +62,10 @@ require(filter)(all).then((r) => console.log(r.filtered.join('\\n')));
   assert.deepStrictEqual([r.rc, r.ran], [0, ['plain: listed.test.ts three.test.ts']], 'a second call on this head runs only the list that changed');
   r = check(lists, '--fresh', '--delta', '5', `cd tests && bash ${fwd('gate/jt.sh')} two.test.ts`);
   assert.deepStrictEqual(r.ran, ['plain: two.test.ts'], 'a delta check runs what is typed');
+
+  // A project whose tests use the graphics card: its test runs of a check say so, as in `slipway test` (gpu-turn.sh).
+  r = check({ ...lists, TEAM_TEST_GPU: '1' }, '--fresh', '--delta', '5', `cd tests && bash ${fwd('gate/jt.sh')} two.test.ts`);
+  assert.deepStrictEqual(r.ran, ['plain: two.test.ts gpu'], r.out);
 
   // The project's core paths command reads the lines of this receipt and may add one WARN line. It never blocks.
   write('core.js', 'if (!process.env.RECEIPT_LINES.includes("echo core-run")) console.log("WARN: no core run\\nWARN: second");\nconsole.log("core: none");\n');

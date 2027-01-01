@@ -129,6 +129,8 @@ struct AcquireBody {
     rdb: bool,
     #[serde(default)]
     elastic: bool,
+    #[serde(default)]
+    gpu: bool,
 }
 
 /// New request (`kind` ...) or re-poll (`ticket`). A new waiting request answers at once so the client can show
@@ -156,6 +158,7 @@ async fn acquire(State(s): State<Shared>, Json(b): Json<AcquireBody>) -> Respons
                 label: b.label,
                 rdb: b.rdb,
                 elastic: b.elastic,
+                gpu: b.gpu,
                 pid_start: None,
                 ram_gb: None,
                 quick: false,

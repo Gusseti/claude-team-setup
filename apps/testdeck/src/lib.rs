@@ -9,6 +9,7 @@ pub mod changes;
 pub mod clean;
 pub mod config;
 pub mod folders;
+pub mod gpu;
 pub mod guard;
 pub mod history;
 pub mod hold;

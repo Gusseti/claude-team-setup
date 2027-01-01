@@ -315,6 +315,7 @@ mod tests {
                         label: None,
                         rdb: false,
                         elastic: false,
+                        gpu: false,
                         pid_start: None,
                         ram_gb: None,
                         quick: false,

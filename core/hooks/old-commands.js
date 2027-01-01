@@ -20,7 +20,7 @@ const { segments } = require('./role-guard.js');
 
 const BEFORE = String.raw`^(?:(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"']*)|timeout(?:\s+-\S+)*\s+\S+|nohup|env|time|command|exec|if|then|do|else|!|&)\s+)*`;
 const SCRIPT = new RegExp(`${BEFORE}(?:(?:\\S*/)?(?:ba|z|da)?sh(?:\\.exe)?["']?\\s+(?:-(?!\\w*n)\\w+\\s+)*)?["']?[^\\s"']*\\.claude/gate/(jt|land|check-receipt|new-worktree|own-prisma-client)\\.sh["']?(?=\\s|$)(.*)$`, 's');
-const HEAVY = /^(.*?\.claude\/gate\/heavy\.sh["']?\s+)/s;
+const HEAVY = /^(.*?\.claude\/gate\/heavy\.sh["']?\s+(?:--gpu\s+)?)/s;
 const JEST = new RegExp(`${BEFORE}npx\\s+(?:--no-install\\s+)?jest(?=\\s|$)(.*)$`, 's');
 const NEW = {
   jt: '`slipway test [<files>]`: from any folder of the worktree, with the same options. It takes paths of files or folders, not a part of a name, and finds out by itself which files need the real database',

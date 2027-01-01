@@ -150,6 +150,8 @@ pub struct Load {
     pub others: crate::others::Sample,
     /// See `Env::jobs_avg`.
     pub jobs_avg: f32,
+    /// The graphics card (`gpu.rs`); None where none can be read.
+    pub card: Option<crate::gpu::Card>,
 }
 
 pub const LOAD_HISTORY_SECS: Secs = RIBBON_SECS;
@@ -557,6 +559,7 @@ impl Core {
             jobs_avg: self.load.jobs_avg,
             db_cores: self.load.others.databases.cores,
             named_cores: self.load.others.named_cores(),
+            card: self.load.card,
         }
     }
 
@@ -1474,7 +1477,7 @@ impl AppState {
                     "cores": c.load.per_ticket.get(&r.ticket).map(|l| l.cpu),
                     "ram_mb": c.load.per_ticket.get(&r.ticket).map(|l| l.ram_mb),
                     "progress": c.progress.get(&r.ticket), "label": r.req.label, "rdb": r.req.rdb,
-                    "phase": r.phase, "lane": r.lane,
+                    "phase": r.phase, "lane": r.lane, "gpu": r.req.gpu,
                 })
             })
             .collect();
@@ -1487,7 +1490,7 @@ impl AppState {
                 json!({
                     "ticket": q.ticket, "kind": q.req.kind, "requester": q.req.requester, "command": q.req.command,
                     "priority": q.req.priority, "position": i + 1, "team": crate::naming::who(&q.req),
-                    "why": q.why, "label": q.req.label, "rdb": q.req.rdb,
+                    "why": q.why, "label": q.req.label, "rdb": q.req.rdb, "gpu": q.req.gpu,
                 })
             })
             .collect();
@@ -1510,7 +1513,7 @@ impl AppState {
             "line": line, "paused": c.sched.paused, "user_mode": user_mode, "foreign_busy": c.foreign_busy,
             "free_cores": capacity.free_cores, "capacity": capacity,
             "load": { "cpu_avg": c.load.cpu_avg, "ram_free_gb": c.load.ram_free_gb,
-                "commit_gb": c.load.commit_gb, "commit_limit_gb": c.load.commit_limit_gb },
+                "commit_gb": c.load.commit_gb, "commit_limit_gb": c.load.commit_limit_gb, "card": c.load.card },
             // One line per `others::Part`; names and figures only. The cores add up to `capacity.cores_other`.
             "others": c.load.others.lines(capacity.cores_other),
             "databases": c.load.others.databases,
@@ -2107,6 +2110,7 @@ mod tests {
             label: None,
             rdb: false,
             elastic: false,
+            gpu: false,
             pid_start: None,
             ram_gb: None,
             quick: false,

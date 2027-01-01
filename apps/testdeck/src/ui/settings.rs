@@ -78,7 +78,12 @@ pub(crate) fn leave(st: &mut State, shared: &Shared) {
 }
 
 fn left(ui: &mut Ui, st: &mut State, d: &mut Config, snap: &Snapshot) {
-    theme::group(ui, "How hard tests may work", "", |ui| limits(ui, d));
+    theme::group(ui, "How hard tests may work", "", |ui| {
+        limits(ui, d);
+        let help = "Only jobs that use the card take turns; the others run beside them.";
+        let name = "Jobs on the graphics card at once";
+        number(ui, name, help, &mut d.gpu_jobs, 1..=4, "");
+    });
     theme::group(ui, "The app", "", |ui| app(ui, d, st));
     ai::show(ui, &mut st.ai, snap.script_seen);
 }
@@ -140,7 +145,8 @@ fn drag<T: egui::emath::Numeric>(
     });
 }
 
-/// The limits have no controls: a value set by hand went wrong and held the queue back (owner 2026-12-22).
+/// The limits of processor and memory have no controls: a value set by hand went wrong and held the queue back
+/// (owner 2026-12-22).
 fn limits(ui: &mut Ui, d: &Config) {
     let cores = super::plural(d.cores_reserved as usize, "core");
     let help = format!(

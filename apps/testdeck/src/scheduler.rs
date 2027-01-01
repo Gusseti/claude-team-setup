@@ -4,6 +4,7 @@
 //! A jest run that can change its worker count is the exception: it never has fewer workers than its floor, so RAM
 //! and the workers of all jobs decide when it starts, and Windows shares the cores between the jobs (`winproc.rs`).
 use crate::config::Config;
+use crate::gpu::Card;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,8 @@ pub const QUEUE_POLL_TIMEOUT: Secs = 30.0;
 /// A head that waited this long is granted the fewest workers although other programs keep the CPU busy; with
 /// nothing running, whatever the load.
 pub const STARVATION_SECS: Secs = 120.0;
+/// The longest a job waits for other programs to leave the graphics card; then it starts anyway.
+pub const CARD_WAIT_SECS: Secs = 600.0;
 /// A job reserves its granted workers' cores until it has run this long (counted again from the "run" phase, and
 /// without limit while it waits for a lane), then what it is measured to use.
 pub const CORE_RESERVE_SECS: Secs = 20.0;
@@ -142,6 +145,9 @@ pub struct Request {
     /// The run asks for its worker count again and again (`/workers`), so the count may change while it runs.
     #[serde(default)]
     pub elastic: bool,
+    /// The job uses the graphics card: at most `Config::gpu_jobs` such jobs run at once (`card_wait`).
+    #[serde(default)]
+    pub gpu: bool,
     /// When the process under `win_pid` started, read by the broker when the pid was named; None = unreadable.
     #[serde(skip)]
     pub pid_start: Option<u64>,
@@ -177,6 +183,8 @@ pub struct Queued {
     pub set: Option<u64>,
     /// Since when it is first in line and does not fit: from here `BACKFILL_SECS` count.
     pub blocked_since: Option<Secs>,
+    /// Since when other programs' use of the graphics card holds it: from here `CARD_WAIT_SECS` count.
+    pub card_full_since: Option<Secs>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -255,6 +263,8 @@ pub struct Env {
     pub db_cores: f32,
     /// Cores of the other programs that have a name (`others.rs`).
     pub named_cores: f32,
+    /// The graphics card; None where none can be read, and then no job waits for one.
+    pub card: Option<Card>,
 }
 
 /// What is free right now.
@@ -473,6 +483,7 @@ impl Scheduler {
             placed: false,
             set: None,
             blocked_since: None,
+            card_full_since: None,
         };
         if q.req.requeue_of.is_some() {
             self.queue.insert(0, Queued { placed: true, ..q });
@@ -791,6 +802,14 @@ impl Scheduler {
                 i += 1;
                 continue;
             }
+            // A job that waits for the graphics card holds no place: the others go on beside it.
+            if self.card_wait(cfg, env, q).is_some() {
+                if self.card_free(cfg) {
+                    self.queue[i].card_full_since.get_or_insert(env.now);
+                }
+                i += 1;
+                continue;
+            }
             let quick_running = || self.running.iter().filter(|r| r.req.quick).count();
             if quick_only && !(q.req.quick && quick_running() < QUICK_AT_ONCE) {
                 i += 1;
@@ -907,7 +926,11 @@ impl Scheduler {
             && self
                 .queue
                 .iter()
-                .find(|q| !self.gate_held(q, env) && !self.must_ask(q, env))
+                .find(|q| {
+                    !self.gate_held(q, env)
+                        && !self.must_ask(q, env)
+                        && self.card_wait(cfg, env, q).is_none()
+                })
                 .is_some_and(|q| q.req.kind != Kind::Gate);
         if waiting {
             for r in self.running.iter_mut().filter(|r| follows(r)) {
@@ -1008,19 +1031,54 @@ impl Scheduler {
                     "Held by Later.".to_string()
                 } else if self.gate_waits.contains_key(&q.ticket) {
                     "Waits for Allow: you are using the PC.".to_string()
+                } else if let Some(why) = self.card_wait(cfg, env, q) {
+                    why
                 } else {
                     match &blocked {
                         Some((t, why)) if *t == q.ticket => why.clone(),
                         _ => format!("Waits behind {ahead} job(s) ahead in the queue."),
                     }
                 };
-                ahead += u32::from(!held && !self.gate_waits.contains_key(&q.ticket));
+                ahead += u32::from(
+                    !held
+                        && !self.gate_waits.contains_key(&q.ticket)
+                        && self.card_wait(cfg, env, q).is_none(),
+                );
                 why
             })
             .collect();
         for (q, why) in self.queue.iter_mut().zip(whys) {
             q.why = why;
         }
+    }
+
+    /// Fewer jobs hold the graphics card than may.
+    fn card_free(&self, cfg: &Config) -> bool {
+        let held = self.running.iter().filter(|r| r.req.gpu).count();
+        held < cfg.gpu_jobs.max(1) as usize
+    }
+
+    /// Why a job that uses the graphics card cannot have it now: other jobs hold it, or other programs fill it (for
+    /// `CARD_WAIT_SECS` at most). None for a job that uses none, and where no card can be read.
+    fn card_wait(&self, cfg: &Config, env: &Env, q: &Queued) -> Option<String> {
+        let card = env.card.filter(|_| q.req.gpu)?;
+        let holder = self.running.iter().find(|r| r.req.gpu);
+        if !self.card_free(cfg) {
+            return holder.map(|r| {
+                format!(
+                    "Waits for the graphics card: #{} ({}) holds it.",
+                    r.ticket, r.req.requester
+                )
+            });
+        }
+        let left = CARD_WAIT_SECS - q.card_full_since.map_or(0.0, |since| env.now - since);
+        (card.full(holder.is_some()) && left > 0.0).then(|| {
+            format!(
+                "Waits for the graphics card: other programs fill it ({}); it starts anyway in {:.0} min.",
+                card.words(),
+                (left / 60.0).ceil()
+            )
+        })
     }
 
     fn gate_held(&self, q: &Queued, env: &Env) -> bool {
@@ -1244,6 +1302,7 @@ mod tests {
             label: None,
             rdb: false,
             elastic: false,
+            gpu: false,
             pid_start: None,
             ram_gb: None,
             quick: false,
@@ -2473,5 +2532,88 @@ mod tests {
         s.queue.remove(0);
         s.admit(&modern(), &full(1002.0));
         assert_eq!(order(&s), [3, 2, 4]);
+    }
+
+    fn gpu_job() -> Request {
+        Request {
+            gpu: true,
+            ..req(Kind::Build)
+        }
+    }
+
+    fn with_card(now: Secs, load: f32, used_gb: f32) -> Env {
+        Env {
+            card: Some(Card {
+                load,
+                used_gb,
+                total_gb: 10.0,
+            }),
+            ..env(now, 10.0, 24.0)
+        }
+    }
+
+    #[test]
+    fn jobs_on_the_graphics_card_take_turns_and_a_job_without_it_runs_beside() {
+        let (mut cfg, mut s) = (cfg(), Scheduler::new());
+        let first = s.enqueue(gpu_job(), 1000.0, true);
+        let second = s.enqueue(gpu_job(), 1000.0, true);
+        let plain = s.enqueue(req(Kind::Build), 1000.0, true);
+        let granted: Vec<Ticket> = s
+            .admit(&cfg, &with_card(1000.0, 3.0, 1.0))
+            .iter()
+            .map(|g| g.0)
+            .collect();
+        assert_eq!(granted, [first, plain]);
+        assert_eq!(
+            s.queue[0].why,
+            format!("Waits for the graphics card: #{first} (test) holds it.")
+        );
+        s.release(first, Some(0), 1010.0);
+        assert_eq!(s.admit(&cfg, &with_card(1010.0, 3.0, 1.0))[0].0, second);
+        // The setting: two at once.
+        cfg.gpu_jobs = 2;
+        s.enqueue(gpu_job(), 1011.0, true);
+        assert_eq!(s.admit(&cfg, &with_card(1011.0, 100.0, 1.0)).len(), 1);
+    }
+
+    #[test]
+    fn where_no_card_can_be_read_a_card_job_is_a_job_like_any() {
+        let mut s = Scheduler::new();
+        s.enqueue(gpu_job(), 1000.0, true);
+        s.enqueue(gpu_job(), 1000.0, true);
+        assert_eq!(s.admit(&cfg(), &env(1000.0, 10.0, 24.0)).len(), 2);
+    }
+
+    #[test]
+    fn a_full_card_is_waited_for_with_the_reason_and_not_for_ever() {
+        let (cfg, mut s) = (cfg(), Scheduler::new());
+        s.enqueue(gpu_job(), 1000.0, true);
+        assert!(s.admit(&cfg, &with_card(1000.0, 97.0, 9.1)).is_empty());
+        assert_eq!(
+            s.queue[0].why,
+            "Waits for the graphics card: other programs fill it (97 % busy, 9.1 of 10.0 GB of its memory used); \
+             it starts anyway in 10 min."
+        );
+        assert!(s.admit(&cfg, &with_card(1599.0, 97.0, 9.1)).is_empty());
+        assert!(s.queue[0].why.ends_with("in 1 min."), "{}", s.queue[0].why);
+        assert_eq!(s.admit(&cfg, &with_card(1600.0, 97.0, 9.1)).len(), 1);
+        // A card that gets free ends the wait at once.
+        let mut s = Scheduler::new();
+        s.enqueue(gpu_job(), 1000.0, true);
+        assert!(s.admit(&cfg, &with_card(1000.0, 95.0, 1.0)).is_empty());
+        assert_eq!(s.admit(&cfg, &with_card(1001.0, 5.0, 1.0)).len(), 1);
+    }
+
+    #[test]
+    fn a_run_gives_no_workers_back_for_a_job_that_waits_for_the_graphics_card() {
+        let (cfg, mut s) = (wide(), Scheduler::new());
+        s.enqueue(elastic(40), 1000.0, true);
+        let t = s.admit(&cfg, &with_card(1000.0, 3.0, 9.5))[0].0;
+        s.workers(t, 40, 0);
+        s.enqueue(gpu_job(), 1001.0, true);
+        s.admit(&cfg, &with_card(1001.0, 3.0, 9.5));
+        let before = counts(&s);
+        s.rebalance(&cfg, &with_card(1100.0, 3.0, 9.5));
+        assert!(counts(&s)[0] >= before[0], "{before:?} -> {:?}", counts(&s));
     }
 }
