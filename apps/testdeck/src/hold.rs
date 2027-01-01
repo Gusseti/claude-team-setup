@@ -66,7 +66,7 @@ fn programs(n: u32, name: &str) -> String {
 /// can be read.
 pub fn card_line(c: &Core) -> Option<String> {
     let card = c.load.card?;
-    let holders: Vec<String> = c
+    let mut holders: Vec<String> = c
         .sched
         .running
         .iter()
@@ -76,6 +76,7 @@ pub fn card_line(c: &Core) -> Option<String> {
             format!("{who}, {}", crate::naming::name(&(&r.req).into()).name)
         })
         .collect();
+    holders.extend(c.cards_outside().map(|m| m.job.clone()));
     let held = match holders.is_empty() {
         true => "No job holds it.".to_string(),
         false => format!("Held by: {}.", holders.join("; ")),

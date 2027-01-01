@@ -7,7 +7,7 @@ const { spawn, spawnSync } = require('child_process');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu-'));
 const fwd = (p) => p.replace(/\\/g, '/');
 const here = fwd(__dirname);
-const until = async (what, ok, ms = 60000) => {
+const until = async (what, ok, ms = 30000) => {
   const from = Date.now();
   while (!ok()) { assert.ok(Date.now() - from < ms, `timed out: ${what}`); await new Promise((r) => setTimeout(r, 50)); }
 };
@@ -32,8 +32,13 @@ function pc(name) {
   };
   const order = () => { try { return fs.readFileSync(path.join(dir, 'order'), 'utf8').trim().split('\n'); } catch { return []; } };
   const go = (n) => fs.writeFileSync(path.join(dir, `go-${n}`), '');
-  gos.push(() => ['a', 'b', 'c'].forEach(go));
-  const turnsHeld = () => { try { return fs.readdirSync(path.join(dir, 'gpu-turn')).length; } catch { return 0; } };
+  const turns = path.join(dir, 'jt-slots', 'gpu');
+  const turnsHeld = () => { try { return fs.readdirSync(turns).length; } catch { return 0; } };
+  // Last the marks of the card, so that a job of a red case that waits for one goes on.
+  gos.push(() => {
+    ['a', 'b', 'c', 'check', 'test', 'build'].forEach(go);
+    try { fs.readdirSync(turns).forEach((t) => fs.rmSync(path.join(turns, t), { recursive: true, force: true })); } catch {}
+  });
   return { dir, env, card, start, order, go, turnsHeld };
 }
 
@@ -68,7 +73,7 @@ async function turns() {
   go('a'); go('b'); go('c');
   await Promise.all([a.end, b.end, c.end]);
   assert.ok(order().indexOf('a-') < order().indexOf('b+'), `one after the other: ${order()}`);
-  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'gpu-turn')), [], 'the card is free again');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'jt-slots', 'gpu')), [], 'the card is free again');
 }
 
 // TEAM_GPU_JOBS=2 lets two run; with no readable card nothing waits and no turn is taken.
@@ -110,38 +115,139 @@ async function project() {
   const file = path.join(repo, '.claude', 'team-setup.env');
   fs.writeFileSync(path.join(dir, 'machine.env'), '');
   for (const [gpu, want] of [['1', 'held=[1]'], ['0', 'held=[]']]) {
-    fs.writeFileSync(file, `TEAM_TEST_GPU="${gpu}"\nTEAM_TEST_CMD='echo "held=[$(ls "$TMPDIR/gpu-turn" 2>/dev/null)]"'\n`);
+    fs.writeFileSync(file, `TEAM_TEST_GPU="${gpu}"\nTEAM_TEST_CMD='echo "held=[$(ls "$TMPDIR/jt-slots/gpu" 2>/dev/null)]"'\n`);
     const r = start([`${here}/slipway-test.sh`], { TEAM_SETUP_ENV: fwd(path.join(dir, 'machine.env')), TEAM_GH_REPO: '', TEAM_PROJECT_ENV: '', TEAM_REPO: '', TEAM_TEST_CMD: '' }, repo);
     await r.end;
     assert.ok(r.out().includes(want), `TEAM_TEST_GPU=${gpu}: ${r.out()}`);
   }
 }
 
-// With Slipway the request says that the job uses the card, and only then.
-async function app() {
-  const { start } = pc('app');
-  const asked = [];
+// A fake Slipway: it grants at once, or says "waiting" while `hold` says so.
+async function fakeApp(hold = () => false) {
+  const asked = [], released = [], tickets = new Map();
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
-      if (req.url === '/acquire') asked.push(JSON.parse(body));
-      res.end(req.url === '/health' ? '{"app":"testdeck"}' : '{"status":"granted","ticket":1,"workers":1}');
+      if (req.url === '/health') return res.end('{"app":"testdeck"}');
+      const got = JSON.parse(body || '{}');
+      if (req.url === '/release') released.push(got);
+      if (req.url !== '/acquire') return res.end('{}');
+      let t = got.ticket;
+      if (t === undefined) {
+        asked.push(got);
+        t = asked.length;
+        tickets.set(t, got);
+      }
+      if (hold(tickets.get(t))) return setTimeout(() => res.end(`{"status":"waiting","ticket":${t},"position":1}`), 100);
+      res.end(`{"status":"granted","ticket":${t},"workers":1}`);
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   server.unref();
-  const port = String(server.address().port);
+  const close = () => { server.closeAllConnections(); server.close(); };
+  return { port: String(server.address().port), asked, released, close };
+}
+
+// With Slipway the request says that the job uses the card, and only then.
+async function app() {
+  const { start } = pc('app');
+  const { port, asked, close } = await fakeApp();
   for (const flags of [['--gpu'], []]) await start([heavy, ...flags, 'true'], { TESTDECK_PORT: port }).end;
   await start([heavy, 'bash', '-c', 'exit 0; blender -b x.blend'], { TESTDECK_PORT: port }).end;
-  server.closeAllConnections(); server.close();
+  close();
   assert.deepStrictEqual(asked.map((a) => a.gpu), [true, undefined, true]);
+}
+
+// A card job that Slipway granted leaves the mark of the file queue, so the card stays its own when Slipway goes away.
+async function appGone() {
+  const { start, order, go, turnsHeld } = pc('gone');
+  const { port, close } = await fakeApp();
+  const a = start(job('a', '--gpu'), { TESTDECK_PORT: port });
+  await until('a runs', () => order().includes('a+'));
+  close();
+  const b = start(job('b', '--gpu'), { TESTDECK_PORT: port });
+  await until('b waits for the card of a', () => /waiting for the graphics card: another job holds it: .*a\+/.test(b.out()));
+  assert.ok(!order().includes('b+'), 'one card job at a time');
+  go('a'); go('b');
+  await Promise.all([a.end, b.end]);
+  assert.ok(order().indexOf('a-') < order().indexOf('b+'), `one after the other: ${order()}`);
+  assert.strictEqual(turnsHeld(), 0, 'the card is free again');
+}
+
+// A cargo of its own for a PC: one target folder, and each command waits for the file of its name.
+function cargoPc(name) {
+  const it = pc(name);
+  const bin = path.join(it.dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'cargo'), `#!/usr/bin/env bash
+[ "$1" != metadata ] || { echo "{\\"target_directory\\":\\"$TMPDIR/target\\"}"; exit; }
+echo "$1+" >> "$TMPDIR/order"
+for ((i = 0; i < 600; i++)); do [ ! -e "$TMPDIR/go-$1" ] || break; sleep 0.1; done
+echo "$1-" >> "$TMPDIR/order"
+`, { mode: 0o755 });
+  const key = Object.keys(it.env).find((k) => k.toUpperCase() === 'PATH');
+  it.env[key] = bin + path.delimiter + it.env[key];
+  return it;
+}
+
+// A card job keeps no cargo run waiting while it waits for the card, and gives the card and its place back where
+// another cargo run has its target folder by then.
+async function cargo() {
+  const { dir, start, order, go, turnsHeld } = cargoPc('cargo');
+  const a = start(job('a', '--gpu'));
+  await until('a runs', () => order().includes('a+'));
+  const b = start([heavy, '--gpu', 'cargo', 'test']);
+  await until('b waits for the card', () => b.out().includes('waiting for the graphics card'));
+  const c = start([heavy, 'cargo', 'check']);
+  await until('a plain cargo run does not wait for b', () => order().includes('check+'), 20000);
+  go('check');
+  await c.end;
+  const d = start([heavy, 'cargo', 'build']);
+  await until('a second one runs', () => order().includes('build+'));
+  go('a');
+  await until('b waits for the folder', () => b.out().includes('waiting for the cargo run that uses this target folder'));
+  assert.strictEqual(turnsHeld(), 0, 'b gave the card back');
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'jt-slots')).filter((n) => /^\d+$/.test(n)).length, 1, 'and its place');
+  go('build'); go('test');
+  await Promise.all([a.end, b.end, d.end]);
+  assert.ok(order().indexOf('build-') < order().indexOf('test+'), `one cargo run at a time: ${order()}`);
+}
+
+// The same with Slipway: the grant goes back as one to line up for again.
+async function cargoApp() {
+  const { start, order, go } = cargoPc('cargo-app');
+  let free = false;
+  const { port, asked, released, close } = await fakeApp((r) => !free && r.gpu === true);
+  const b = start([heavy, '--gpu', 'cargo', 'test'], { TESTDECK_PORT: port });
+  await until('b waits in Slipway', () => asked.length === 1);
+  const c = start([heavy, 'cargo', 'check'], { TESTDECK_PORT: port });
+  await until('a plain cargo run does not wait for b', () => order().includes('check+'), 20000);
+  free = true;
+  await until('b gives its grant back', () => released.length === 1);
+  assert.deepStrictEqual(released[0], { ticket: 1, exit_code: null, requeue: true });
+  go('check'); go('test');
+  await Promise.all([b.end, c.end]);
+  close();
+  assert.strictEqual(asked.at(-1).requeue_of, 1, 'it lines up at its old place');
+  assert.ok(order().indexOf('check-') < order().indexOf('test+'), `one cargo run at a time: ${order()}`);
+}
+
+// A holder that is killed gives the card back: never for ever.
+async function killed() {
+  const { dir, env, start, order } = pc('killed');
+  start([heavy, '--gpu', 'bash', '-c', 'echo $PPID > "$TMPDIR/holder"; echo a+ >> "$TMPDIR/order"; for ((i = 0; i < 600; i++)); do [ ! -e "$TMPDIR/go-a" ] || break; sleep 0.1; done']);
+  await until('a runs', () => order().includes('a+'));
+  const b = start(job('b', '--gpu'));
+  await until('b says why it waits', () => b.out().includes('another job holds it'));
+  spawnSync('bash', ['-c', 'kill -9 "$(cat "$TMPDIR/holder")"'], { env, cwd: dir });
+  await until('b gets the card of the killed job', () => order().includes('b+'));
 }
 
 (async () => {
   try {
     names();
-    await Promise.all([turns(), together('two', { TEAM_GPU_JOBS: '2' }, 2), together('none', { TEAM_NVIDIA_SMI: fwd(path.join(root, 'no-nvidia-smi')) }, 0), full(), project(), app()]);
+    await Promise.all([turns(), together('two', { TEAM_GPU_JOBS: '2' }, 2), together('none', { TEAM_NVIDIA_SMI: fwd(path.join(root, 'no-nvidia-smi')) }, 0), full(), project(), app(), appGone(), cargo(), cargoApp(), killed()]);
     console.log('gpu selftest: ok');
   } catch (e) {
     console.log(e.message);

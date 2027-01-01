@@ -265,6 +265,8 @@ pub struct Env {
     pub named_cores: f32,
     /// The graphics card; None where none can be read, and then no job waits for one.
     pub card: Option<Card>,
+    /// Card jobs that hold it and are none of ours: from before this start, or from the file queue.
+    pub cards_outside: u32,
 }
 
 /// What is free right now.
@@ -804,7 +806,7 @@ impl Scheduler {
             }
             // A job that waits for the graphics card holds no place: the others go on beside it.
             if self.card_wait(cfg, env, q).is_some() {
-                if self.card_free(cfg) {
+                if self.card_free(cfg, env) {
                     self.queue[i].card_full_since.get_or_insert(env.now);
                 }
                 i += 1;
@@ -1053,9 +1055,16 @@ impl Scheduler {
     }
 
     /// Fewer jobs hold the graphics card than may.
-    fn card_free(&self, cfg: &Config) -> bool {
-        let held = self.running.iter().filter(|r| r.req.gpu).count();
-        held < cfg.gpu_jobs.max(1) as usize
+    fn card_free(&self, cfg: &Config, env: &Env) -> bool {
+        let held = self.running.iter().filter(|r| r.req.gpu).count() as u32;
+        held + env.cards_outside < cfg.gpu_jobs.max(1)
+    }
+
+    /// A job of ours, running or waiting, has this client.
+    pub fn knows(&self, win_pid: u32) -> bool {
+        let running = self.running.iter().map(|r| r.req.win_pid);
+        let mut pids = running.chain(self.queue.iter().map(|q| q.req.win_pid));
+        pids.any(|p| p == Some(win_pid))
     }
 
     /// Why a job that uses the graphics card cannot have it now: other jobs hold it, or other programs fill it (for
@@ -1063,16 +1072,19 @@ impl Scheduler {
     fn card_wait(&self, cfg: &Config, env: &Env, q: &Queued) -> Option<String> {
         let card = env.card.filter(|_| q.req.gpu)?;
         let holder = self.running.iter().find(|r| r.req.gpu);
-        if !self.card_free(cfg) {
-            return holder.map(|r| {
-                format!(
+        if !self.card_free(cfg, env) {
+            return Some(match holder {
+                Some(r) => format!(
                     "Waits for the graphics card: #{} ({}) holds it.",
                     r.ticket, r.req.requester
-                )
+                ),
+                None => {
+                    "Waits for the graphics card: a job outside Slipway's queue holds it.".into()
+                }
             });
         }
         let left = CARD_WAIT_SECS - q.card_full_since.map_or(0.0, |since| env.now - since);
-        (card.full(holder.is_some()) && left > 0.0).then(|| {
+        (card.full(holder.is_some() || env.cards_outside > 0) && left > 0.0).then(|| {
             format!(
                 "Waits for the graphics card: other programs fill it ({}); it starts anyway in {:.0} min.",
                 card.words(),
@@ -2602,6 +2614,22 @@ mod tests {
         s.enqueue(gpu_job(), 1000.0, true);
         assert!(s.admit(&cfg, &with_card(1000.0, 95.0, 1.0)).is_empty());
         assert_eq!(s.admit(&cfg, &with_card(1001.0, 5.0, 1.0)).len(), 1);
+    }
+
+    #[test]
+    fn a_card_job_from_outside_holds_the_graphics_card() {
+        let (cfg, mut s) = (cfg(), Scheduler::new());
+        s.enqueue(gpu_job(), 1000.0, true);
+        let held = Env {
+            cards_outside: 1,
+            ..with_card(1000.0, 100.0, 1.0)
+        };
+        assert!(s.admit(&cfg, &held).is_empty());
+        assert_eq!(
+            s.queue[0].why,
+            "Waits for the graphics card: a job outside Slipway's queue holds it."
+        );
+        assert_eq!(s.admit(&cfg, &with_card(1001.0, 3.0, 1.0)).len(), 1);
     }
 
     #[test]

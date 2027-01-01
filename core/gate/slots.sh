@@ -76,7 +76,11 @@ _slot_td() {
   td_acquire "$@"; rc=$?
   [ $rc -eq 3 ] && exit 3
   [ $rc -eq 0 ] || return 1
-  trap 'td_release $?' EXIT
+  # A card job leaves its mark (gpu-turn.sh), unless it holds one from the file queue already.
+  if [ "${TD_GPU:-}" = 1 ] && [ -z "$GPU_TURN" ] && mkdir -p "$GPU_TURNS" 2>/dev/null; then
+    rm -rf "$GPU_TURNS/t$$"; gpu_hold "t$$" "${GPU_LABEL:-${PWD##*/}: ${0##*/}}"
+  fi
+  trap 'rc=$?; gpu_turn_end; td_release $rc' EXIT
 }
 
 # Release freeze (freeze.sh; learn B267, B268): while the freeze file holds an end time in the future, jt.sh, heavy.sh and
@@ -108,7 +112,7 @@ slot_take() {
   gpu_turn "${GPU_LABEL:-${PWD##*/}: ${0##*/}}" || { export JT_SLOT_HELD=1; return 0; }
   trap gpu_turn_end EXIT
   # Not 0: Slipway answered during that wait and granted the run.
-  _slot_ram_wait || { gpu_turn_end; export JT_SLOT_HELD=1; return 0; }
+  _slot_ram_wait || { export JT_SLOT_HELD=1; return 0; }
   local said="" i d
   MYSLOT=""
   while :; do
@@ -123,10 +127,24 @@ slot_take() {
     [ -z "$said" ] && { echo "queue: waiting for a free test slot ($SLOTDIR)" >&2; said=1; }
     sleep 5
     # Slipway was only away for a moment (a new version): line up there again, not here two at a time.
-    if _slot_td; then gpu_turn_end; export JT_SLOT_HELD=1; return 0; fi
+    if _slot_td; then export JT_SLOT_HELD=1; return 0; fi
   done
   export JT_SLOT_HELD=1 MYSLOT
   trap 'rm -rf "$MYSLOT"; gpu_turn_end' EXIT
+}
+
+# Gives back what slot_take took, for a run that has to wait on (cargo-turn.sh). With Slipway it then lines up again
+# at its old place (TD_REQUEUE_OF).
+slot_give_back() {
+  gpu_turn_end
+  if [ -n "${TD_TICKET:-}" ]; then
+    TD_REQUEUE_OF=$TD_TICKET; td_release requeue
+    unset TD_WORKERS JT_WORKERS
+  else
+    rm -rf "${MYSLOT:-}"
+  fi
+  trap - EXIT
+  MYSLOT=""; unset JT_SLOT_HELD
 }
 
 slot_excl() {

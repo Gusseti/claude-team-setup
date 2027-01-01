@@ -5,7 +5,9 @@
 #   - A job waits while other programs fill the card (less than a fifth of its memory free, or 90 % busy while no job of
 #     the queue holds it), at most 10 minutes (TEAM_GPU_WAIT_SECS), then it starts anyway.
 #   - No card that can be read (no nvidia-smi, or it says nothing usable): all as without this file.
-GPU_TURNS="${TMPDIR:-/tmp}/gpu-turn"; GPU_TURN=""
+# A job that holds the card leaves a mark there, also one the app granted: the app and the file queue both count the
+# marks of the others, so the card stays taken when the app goes away or comes back.
+GPU_TURNS="${TMPDIR:-/tmp}/jt-slots/gpu"; GPU_TURN=""
 
 # gpu_mark <command line>: sets TD_GPU=1 where it starts Blender, or a Godot that is not headless (it draws nothing
 # then). The name counts where a command starts, and at the end of a path to an .exe (a path with spaces).
@@ -57,9 +59,7 @@ gpu_turn() {
       if gpu_read && gpu_full "$held"; then [ -n "$from" ] || from=$SECONDS; else key=free; fi
       if [ "$key" = free ] || [ $((SECONDS - from)) -ge "$most" ]; then
         for ((i = 1; i <= max; i++)); do
-          mkdir "$GPU_TURNS/$i" 2>/dev/null || continue
-          echo $$ > "$GPU_TURNS/$i/pid"; printf '%s\n' "${1:0:120}" > "$GPU_TURNS/$i/job"
-          GPU_TURN="$GPU_TURNS/$i"
+          gpu_hold "$i" "${1:-}" || continue
           [ "$key" = free ] || echo "queue: the graphics card is still full ($(gpu_words)); the run starts anyway after $most s" >&2
           return 0
         done
@@ -75,6 +75,15 @@ gpu_turn() {
     sleep 2
     _slot_td && return 1
   done
+}
+
+# gpu_hold <name> <what runs>: writes the mark and takes it as this run's; fails where the name is taken.
+gpu_hold() {
+  local d="$GPU_TURNS/$1" w=""
+  mkdir "$d" 2>/dev/null || return 1
+  { read -r w < "/proc/$$/winpid"; } 2>/dev/null
+  echo $$ > "$d/pid"; echo "$w" > "$d/winpid"; printf '%s\n' "${2:0:120}" > "$d/job"
+  GPU_TURN="$d"
 }
 
 gpu_turn_end() { [ -z "$GPU_TURN" ] || rm -rf "$GPU_TURN"; GPU_TURN=""; }

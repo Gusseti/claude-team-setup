@@ -5,14 +5,13 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/slots.sh"
 [ "${1:-}" != --gpu ] || { export TD_GPU=1; shift; }
-# A cargo build waits for its target folder before it takes a place in the queue (cargo-turn.sh).
 line="$*"; [ "${1:-}" != bash ] || line="${!#}"
 builds='(^|[^[:alnum:]_./-])cargo( +([+][^ ]+|(--color|--config)[ =][^ ]+|-Z *[^ ]+|--?[[:alnum:]_-]+(=[^ ]+)?))* +(test|t|nextest|build|b|check|c|clippy|bench|doc|d|tauri +build)($|[^[:alnum:]_.-])'
 cargo=""; [[ $line =~ $builds ]] && cargo=1
-if [ -n "$cargo" ]; then . "$(dirname "${BASH_SOURCE[0]}")/cargo-turn.sh"; cargo_turn "$(cargo_target_of "$line")"; fi
 gpu_mark "$line"
 GPU_LABEL="${PWD##*/}: $line"
-slot_take
+# A cargo build waits for its target folder without holding a place in the queue (cargo-turn.sh).
+if [ -n "$cargo" ]; then . "$(dirname "${BASH_SOURCE[0]}")/cargo-turn.sh"; cargo_slot_take "$(cargo_target_of "$line")"; else slot_take; fi
 export JT_WORKERS="${JT_WORKERS:-$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
 # cargo takes every core by itself: hold it to what Slipway granted (without a grant it stays as it is).
 if [ -n "$cargo" ] && [ -n "${TD_WORKERS:-}" ]; then

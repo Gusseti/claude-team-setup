@@ -277,15 +277,19 @@ async fn cancel(State(s): State<Shared>, Json(b): Json<TicketBody>) -> Response 
 struct ReleaseBody {
     ticket: Ticket,
     exit_code: Option<i32>,
+    /// Nothing ran: the client lines up again.
+    #[serde(default)]
+    requeue: bool,
 }
 
 async fn release(State(s): State<Shared>, Json(b): Json<ReleaseBody>) -> Response {
     // The sink (SQLite in phase 2) and result.json reading block, so keep them off the async workers.
-    ok(
-        tokio::task::spawn_blocking(move || s.release(b.ticket, b.exit_code))
-            .await
-            .unwrap_or(false),
-    )
+    ok(tokio::task::spawn_blocking(move || match b.requeue {
+        true => s.give_back(b.ticket),
+        false => s.release(b.ticket, b.exit_code),
+    })
+    .await
+    .unwrap_or(false))
 }
 
 async fn pause(State(s): State<Shared>) -> Response {

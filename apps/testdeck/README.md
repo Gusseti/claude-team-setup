@@ -238,7 +238,9 @@ much on average, where the 3 GB of before were 1.8 GB too much.
 (Settings, "Jobs on the graphics card at once"); other jobs pass it. It also waits while other programs fill the card
 (less than a fifth of its memory free, or 90 % busy while no job holds it), 10 minutes at most, then starts anyway.
 Slipway asks `nvidia-smi` every 5 seconds (the first card); `slipway status` and the Jobs page show its load, its
-memory and who holds it. Where `nvidia-smi` gives no reading, such a job is a job like any.
+memory and who holds it. Where `nvidia-smi` gives no reading, such a job is a job like any. Every job that holds the card
+leaves a folder in `%TEMP%\jt-slots\gpu`; the ones Slipway does not know (from before its start, or from the file
+queue) hold the card too.
 
 **An idle job gives its place away.** A job that used less than 0.1 cores (a script: 0.25) for 2 minutes without a new line in its log is
 shown as idle: what it reserved and does not use goes to others. It is not ended, and it counts again as soon as it works.
