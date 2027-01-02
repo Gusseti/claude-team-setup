@@ -561,6 +561,15 @@ mod tests {
             ("bash /d/b/run.sh 141 test -p ui", 9.0),
             ("node /d/b/shot.mjs 2>&1 | tail all", 0.5),
             ("node /d/a/apps.mjs client", 10.75),
+            // The file twice: the word of its first call says nothing about the second.
+            (
+                "bash -c \"node /d/b/apps.mjs server && node /d/b/apps.mjs client\"",
+                10.75,
+            ),
+            (
+                "bash /d/b/run.sh 99 check && bash /d/b/run.sh 99 test -p zz",
+                9.0,
+            ),
         ] {
             let mut req: crate::scheduler::Request = serde_json::from_value(serde_json::json!({
                 "kind": "script", "cwd": r"D:\b", "command": format!("bash /c/x/heavy.sh {command}"),

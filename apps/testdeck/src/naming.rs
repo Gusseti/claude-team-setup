@@ -176,7 +176,7 @@ pub fn is_build(command: &str) -> bool {
 
 /// What a script is known by when the same command never ran: its file name with the first plain word after it
 /// (`server`, `test`), its file name alone, then the folder it lies in. Its RAM is read from the last runs of the first
-/// of these that has any (`Core::expected_ram`).
+/// of these that has any (`Core::expected_ram`). A line that names the file twice has no key with a word.
 pub fn script_family(w: &Work) -> [Option<String>; 3] {
     let line = strip_shell(strip_gate_script(w.command));
     let ends = [".mjs", ".cjs", ".js", ".ts", ".sh", ".py", ".ps1"];
@@ -194,8 +194,10 @@ pub fn script_family(w: &Work) -> [Option<String>; 3] {
     };
     // why: `x.mjs client` may need ten times what `x.mjs server` does; one of them is no guess for the other.
     let word = first_word(line.split_once(file).map_or("", |(_, after)| after));
+    // why: in `x.mjs down && x.mjs run` the word of the first call says nothing about what the second needs.
+    let once = line.matches(name).count() == 1;
     [
-        Some(format!("script\t{name}\t{word}")),
+        once.then(|| format!("script\t{name}\t{word}")),
         Some(format!("script\t{name}")),
         Some(folder),
     ]

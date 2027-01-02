@@ -230,9 +230,9 @@ other job running it starts.
 
 **A script needs less** (owner 2026-12-22). A command through `heavy.sh` that is no build, type check or lint is a script.
 It reserves the highest of the last five runs of the same command, else of the same script file with the same first plain
-word after it (`server` in `apps.mjs server`, `test` in `run.sh 59 test`; in any folder), else of the same script file with
-any arguments, else of the scripts in the same folder; never measured, 1 GB. Measured on 350 scripts: 0.3 GB too much on
-average, where the 3 GB of before were 1.8 GB too much.
+word after it (`server` in `apps.mjs server`, `test` in `run.sh 59 test`; in any folder; not for a line that names the
+file twice), else of the same script file with any arguments, else of the scripts in the same folder; never measured,
+1 GB. Measured on 350 scripts: 0.3 GB too much on average, where the 3 GB of before were 1.8 GB too much.
 
 **The graphics card** (`gpu.rs`, issue #32). A job says it uses the card (`heavy.sh --gpu`, a project's
 `TEAM_TEST_GPU="1"`, Blender, a Godot without `--headless`: `core/gate/gpu-turn.sh`). One such job runs at a time
