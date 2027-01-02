@@ -52,7 +52,7 @@ pub fn is_rdb(flag: bool, command: &str) -> bool {
     flag || command.contains(" --rdb")
 }
 
-/// How many peaks of a lint, type check or build are kept; the highest of them is what it reserves.
+/// How many peaks of a lint, type check, build or script are kept (`Core::expected_ram` says what it reserves).
 const PEAK_RUNS: usize = 5;
 
 /// Adds a peak (GB) to the last ones of the same work.
