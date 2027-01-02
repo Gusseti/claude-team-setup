@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Every task has an issue, assigned to who takes it, 2027-01-02 (owner, #36).** A session creates the issue when none covers the task, assigns `@me` before it builds, leaves one that somebody else has, and takes `@me` off with a note when it stops unfinished. `backlog.sh` says `SKIP:assigned` only for somebody else's issue, also one that waits for an owner decision. No hook enforces it.
 - **The queue knows the graphics card, 2027-01-01 (#32). On where `nvidia-smi` reads a card.** Jobs that use it run one at a time (a setting), others run beside them. A command says so with `heavy.sh --gpu`, a project with `TEAM_TEST_GPU="1"`; Blender and Godot without `--headless` are seen by name. A job waits while other programs fill the card, 10 minutes at most, and says why; `slipway status` and the window show the card's load, memory and holder. The Slipway app has to be installed again for it.
 - **A workflow's blocking verdicts go on the PR, 2026-12-31 (owner).** The reviews of a workflow run inside it, so the merge guard saw only the approval and asked for no check. The lead now posts the `REQUEST CHANGES` verdict too.
 - **A new workflow without an issue number or without steps is refused, 2026-12-31 (owner). On by default.** A hook on the Workflow tool refuses a script whose name has no `issue-<n>` (unless its description says `no issue: <why>`), has no `meta.phases`, or only calls another script with `workflow()`, which puts every agent in one group. Saved workflows and resumed runs pass.

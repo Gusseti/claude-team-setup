@@ -3,7 +3,7 @@
 # usage: bash backlog.sh [ledger-file]     (run from inside the repo)
 # columns: issue, route, severity, epic, labels, title
 # route: GO            = may be dispatched
-#        SKIP:<reason> = do not dispatch (epic, in-pr, blocked, owner-action, assigned)
+#        SKIP:<reason> = do not dispatch (epic, in-pr, blocked, owner-action, assigned = somebody other than you has it)
 #        in-pr         = the text of an open pull request names the issue
 #        SENT:<date>   = dispatched by the master thread less than 48 h ago and still open
 #        SKIP:split    = two batches ended PARTIAL on it (ledger lines "<UTC time> PARTIAL B<n> #<issue> ...") and it has
@@ -18,21 +18,23 @@ NAME=$(gh repo view --json name --jq .name) || exit 1
 
 gh api graphql --paginate -F owner="$OWNER" -F name="$NAME" -f query='
 query($owner:String!,$name:String!,$endCursor:String){
+  viewer{login}
   repository(owner:$owner,name:$name){
     issues(states:OPEN,first:100,after:$endCursor,orderBy:{field:CREATED_AT,direction:DESC}){
       pageInfo{hasNextPage endCursor}
-      nodes{number title parent{number} subIssues{totalCount} assignees(first:1){totalCount} labels(first:40){nodes{name}}}
+      nodes{number title parent{number} subIssues{totalCount} assignees(first:10){nodes{login}} labels(first:40){nodes{name}}}
     }
   }
 }' --jq '
-.data.repository.issues.nodes[]
+.data.viewer.login as $me
+| .data.repository.issues.nodes[]
 | ([.labels.nodes[].name]) as $l
 | ($l | index("risk: critical") != null) as $crit
 | (if   ($l|index("type: epic"))                                        then "SKIP:epic"
    elif ($l|index("status: blocked"))                                    then "SKIP:blocked"
    elif ($l|index("status: owner-action"))                               then "SKIP:owner-action"
+   elif ([.assignees.nodes[].login] - [$me] | length) > 0                then "SKIP:assigned"
    elif ($l|index("status: owner-decision"))                             then "GO"
-   elif .assignees.totalCount > 0                                        then "SKIP:assigned"
    else "GO" end) as $r
 | (if $crit or ($l|index("risk: migration")) or ($l|index("type: security")) or ($l|index("priority: critical")) or ($l|index("status: owner-decision")) then "C"
    elif ($l|index("type: docs")) or ($l|index("type: chore"))            then "S"

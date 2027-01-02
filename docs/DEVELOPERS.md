@@ -9,6 +9,8 @@ How a second or third person joins a project that uses this setup, what they can
 3. The pull request goes into the integration branch (here called `staging`). The developer merges it when the check and the review are green. If it changes a risky file, GitHub asks the owner, and the merge guard waits for their **Approve**. A pull request of the owner that changes risky files is merged by the owner, because GitHub lets nobody approve their own.
 4. The owner releases from the integration branch to production, alone. Only the owner has a Master thread.
 
+The assignee shows who has a piece of work. A session creates an issue when none covers its task, assigns its person before it builds, leaves an issue that somebody else has, and takes its person off, with a note, when it stops unfinished (owner).
+
 Risky files are the ones that `.github/CODEOWNERS` of the project gives to the owner: typically migrations, login and permissions, money, stock or other core data, deployment files and the guards themselves. Keep that list short: a `*` line makes every pull request wait for the owner.
 
 ## What the owner does, once per person

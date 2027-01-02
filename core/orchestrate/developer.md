@@ -2,7 +2,7 @@
 
 Read this when `~/.claude/gate/team-setup.env` does not say `TEAM_ROLE="owner"`. The owner chooses the work, approves risky changes and releases. `orchestrate.md` holds, with these lines on top (owner).
 
-- **Your work is what is assigned to you:** `gh issue list --assignee @me --state open`. An issue assigned to somebody else or to nobody is not yours; ask the owner. A problem you find becomes a new issue without an assignee, not extra work in your PR.
+- **Your work is what is assigned to you:** `gh issue list --assignee "@me" --state open`. A task your person gives you goes by step 1 of `orchestrate.md`; pick no other work. A side problem you find becomes a new issue without an assignee, not extra work in your PR.
 - **Branches** are `batch/<login>-<issue>-<slug>` from the integration branch. Never push to that branch or to `main`.
 - **There is no Master on your computer:** no `master-dispatch`, no batch threads. "Report to the Master" means a comment on the issue. After a merged schema change run `bash ~/.claude/gate/regen-prisma-clients.sh` yourself.
 - **Merging.** You merge your own PR into the integration branch by `orchestrate.md`. Files that `.github/CODEOWNERS` gives to the owner need their approval on GitHub first: finish the review, then `gh pr edit <n> --add-reviewer <owner>` with a comment on what the risky part does and how it was tested. A later change of those files needs a new approval.
