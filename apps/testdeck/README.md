@@ -189,11 +189,13 @@ first five minutes it stands first in line. After that only quick jobs still pas
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
 **A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
-as the RAM carries them: every thread is counted with 3 GB, so 9 threads need 27 GB free above the reserve and 10 need
-30 GB (the most on a PC with 31 GB), and a job that was measured to need over 24 GB gets its extra threads from what is
-above that. It stays at 8 while another job waits or a build or a script works, since a script may run cargo unseen. The
-3 GB are a careful guess, not a measured cost of a thread: the heaviest cargo run peaked at 20.9 GB with 8 threads
-(history.db id 91019, 2027-01-02), and none with more was measured.
+as the RAM carries them: the job is counted with its expected peak, at least 16 GB, and each thread above 8 with 3 GB
+more. An idle PC of 32 threads with 31 GB (1 GB reserve) so starts it with 8 threads below 20 GB free, 9 from 20 GB, 10
+from 23 GB, 11 from 26 GB and 12, the most there, from 29 GB. A job that was measured to need over 16 GB gets its extra
+threads from what is above its peak. It stays at 8 while another job waits or a build or a script works, since a script
+may run cargo unseen. The measured peaks do not follow the thread count (8.4 to 8.9 GB for the same kind of `cargo test`
+run with 3 to 8 threads); the heaviest cargo run peaked at 20.9 GB with 8 threads (history.db id 91019, 2027-01-02).
+The 3 GB are a careful guess, not a measured cost of a thread: no run with more than 8 was measured.
 
 The extra threads are lent, not held: no core counts and no RAM is reserved for them. A job that comes later is admitted
 as beside a job with 8, except that the free RAM it sees is what the cargo job really uses by then. The price: RAM that
