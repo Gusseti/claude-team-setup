@@ -459,7 +459,7 @@ impl Core {
     }
 
     /// The RAM to reserve for this lint, type check, build or script: its highest peak of the last runs; for a script
-    /// that never ran, the one of the script with other arguments, else of the scripts in the same folder.
+    /// that never ran, the one of `naming::script_family`.
     fn expected_ram(&self, req: &Request) -> Option<f32> {
         if !flat_ram(req.kind) {
             return None;

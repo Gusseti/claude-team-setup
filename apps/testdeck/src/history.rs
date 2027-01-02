@@ -522,4 +522,62 @@ mod tests {
             assert_eq!(req.ram_gb, want, "{command} in {cwd}");
         }
     }
+
+    #[test]
+    fn a_new_script_borrows_from_runs_with_the_same_first_word_before_other_runs_of_its_file() {
+        let path = std::env::temp_dir().join(format!("td-word-{}.db", std::process::id()));
+        let _scratch_path = crate::mirror::Scratch(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let h = History::open(&path).unwrap();
+        for (command, gb) in [
+            ("node /d/a/apps.mjs server", 1.3),
+            ("node /d/a/apps.mjs client", 10.75),
+            ("bash /d/a/run.sh 59 test -p game", 9.0),
+            ("bash /d/a/run.sh 59 check -p game", 2.0),
+            ("node /d/a/shot.mjs", 0.5),
+            ("node /d/a/shot.mjs all", 7.0),
+        ] {
+            h.record(&FinishedJob {
+                kind: Kind::Script,
+                cwd: r"D:\a".into(),
+                peak_gb: Some(gb),
+                ..job(&format!("bash /c/x/heavy.sh {command}"), 10.0, None)
+            });
+        }
+        let config = crate::config::Config {
+            mirror_dir: crate::mirror::scratch_dir("word"),
+            ..Default::default()
+        };
+        let s = crate::state::AppState::new(config, None, crate::state::Deps::fake());
+        let mut c = s.lock();
+        c.job_peaks = h.job_peaks();
+        for (command, want) in [
+            ("node /d/b/apps.mjs server", 1.3),
+            ("bash -c \"node /d/b/apps.mjs 'server'; echo done\"", 1.3),
+            ("node /d/b/apps.mjs --fast 2 client", 10.75),
+            ("node /d/b/apps.mjs admin", 10.75),
+            ("node /d/b/apps.mjs", 10.75),
+            ("bash /d/b/run.sh 141 check -p game --tests", 2.0),
+            ("bash /d/b/run.sh 141 test -p ui", 9.0),
+            ("node /d/b/shot.mjs 2>&1 | tail all", 0.5),
+            ("node /d/a/apps.mjs client", 10.75),
+            // The file twice: the word of its first call says nothing about the second.
+            (
+                "bash -c \"node /d/b/apps.mjs server && node /d/b/apps.mjs client\"",
+                10.75,
+            ),
+            (
+                "bash /d/b/run.sh 99 check && bash /d/b/run.sh 99 test -p zz",
+                9.0,
+            ),
+        ] {
+            let mut req: crate::scheduler::Request = serde_json::from_value(serde_json::json!({
+                "kind": "script", "cwd": r"D:\b", "command": format!("bash /c/x/heavy.sh {command}"),
+                "requester": "test", "priority": 0
+            }))
+            .unwrap();
+            c.prepare(&mut req);
+            assert_eq!(req.ram_gb, Some(want), "{command}");
+        }
+    }
 }
