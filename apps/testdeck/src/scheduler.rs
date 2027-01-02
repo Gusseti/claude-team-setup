@@ -55,7 +55,7 @@ const WORKERS_PER_CORE: f32 = 1.5;
 const OTHER_WORKER_CAP: u32 = 8;
 /// RAM a thread of a cargo job is counted with when it is to get more than `OTHER_WORKER_CAP`. A careful figure: the
 /// heaviest cargo runs here peaked at 15 GB with 8 threads (history.db, 2027-01-02), 1.9 GB a thread if all of it came
-/// from the threads. No run with more threads was measured.
+/// from the threads. No run with more threads was measured. It only sizes the grant: nothing is reserved with it.
 const CARGO_THREAD_GB: f32 = 2.0;
 /// A first job that does not fit lets a smaller one behind it start, but only this long, counted from when it was first
 /// in line and did not fit (not from when it lined up: in a long queue every job has waited longer, and nothing would
@@ -323,22 +323,29 @@ fn flat_need(cfg: &Config, req: &Request) -> f32 {
     })
 }
 
-/// A build, check or test run of cargo.
-fn is_cargo(req: &Request) -> bool {
-    req.kind == Kind::Build && crate::naming::uses_cargo(&req.command)
-}
-
-/// A cargo job that names no worker count of its own: it may have more than `OTHER_WORKER_CAP` threads.
+/// A cargo build or test run that names no number of its own: it may have more than `OTHER_WORKER_CAP` threads.
 fn widens(req: &Request) -> bool {
-    req.max_workers.is_none() && is_cargo(req)
+    req.max_workers.is_none()
+        && req.kind == Kind::Build
+        && crate::naming::cargo_takes_grant(&req.command)
 }
 
-/// The threads a cargo job has above `OTHER_WORKER_CAP`. Their cores are lent: they count against no other job, so a
-/// job that comes later starts when it would have, and Windows shares the cores (`winproc.rs`).
+/// The threads a cargo job has above `OTHER_WORKER_CAP`. They are lent: their cores count against no other job and no
+/// RAM is reserved for them, so a job that comes later is admitted as beside `OTHER_WORKER_CAP` threads, but for the
+/// RAM they really use by then. Windows shares the cores (`winproc.rs`).
 fn lent_threads(r: &Running) -> u32 {
     match widens(&r.req) {
         true => r.workers.saturating_sub(OTHER_WORKER_CAP),
         false => 0,
+    }
+}
+
+/// The peak to learn from a run: one with lent threads counts as with `OTHER_WORKER_CAP`, in proportion, which is the
+/// least it can have needed with those. Else its next runs would wait for RAM that only the extra threads took.
+pub(crate) fn peak_to_learn(command: &str, workers: u32, gb: f32) -> f32 {
+    match workers > OTHER_WORKER_CAP && crate::naming::cargo_takes_grant(command) {
+        true => gb * OTHER_WORKER_CAP as f32 / workers as f32,
+        false => gb,
     }
 }
 
@@ -429,13 +436,12 @@ fn promised_ram(cfg: &Config, r: &Running, now: Secs) -> f32 {
         return 0.0;
     }
     let measured = r.req.ram_gb.filter(|_| flat_ram(r.req.kind));
-    let lent_gb = lent_threads(r) as f32 * CARGO_THREAD_GB;
-    // A measured peak may come late in a job, and so may the RAM of lent threads: both stay reserved as long as it runs.
-    if measured.is_none() && lent_gb == 0.0 && now - r.granted_at >= RAM_PROMISE_SECS {
+    // A measured peak may come late in a job, so it stays reserved as long as the job runs.
+    if measured.is_none() && now - r.granted_at >= RAM_PROMISE_SECS {
         return 0.0;
     }
     let need = if flat_ram(r.req.kind) {
-        flat_need(cfg, &r.req) + lent_gb
+        flat_need(cfg, &r.req)
     } else if r.req.elastic {
         r.workers as f32 * cfg.ram_per_worker_gb.max(FLOOR_WORKER_GB)
     } else {
@@ -647,12 +653,16 @@ impl Scheduler {
 
     /// The most threads a cargo job starts with: `OTHER_WORKER_CAP`, and one more for each `CARGO_THREAD_GB` of free
     /// RAM above what it needs, counted as at least `OTHER_WORKER_CAP` such threads. No more than `OTHER_WORKER_CAP`
-    /// while another job waits, or while another cargo job works and may not have reached its peak yet.
+    /// while another job waits, or while a build or a script works: it may be cargo (a script hides what it runs) that
+    /// has not reached its peak yet.
     fn cargo_threads(&self, cfg: &Config, env: &Env, q: &Queued, free: &Capacity) -> u32 {
         let waits = self.queue.iter().any(|other| {
             other.ticket != q.ticket && !self.gate_held(other, env) && !self.must_ask(other, env)
         });
-        let beside = self.running.iter().any(|r| !r.idle && is_cargo(&r.req));
+        let beside = self
+            .running
+            .iter()
+            .any(|r| !r.idle && matches!(r.req.kind, Kind::Build | Kind::Script));
         if waits || beside {
             return OTHER_WORKER_CAP;
         }
@@ -2773,14 +2783,65 @@ mod tests {
     }
 
     #[test]
-    fn e3_the_ram_of_the_extra_threads_stays_reserved_as_long_as_the_job_runs() {
-        let (cfg, mut s) = (Config::default(), Scheduler::new());
-        s.enqueue(cargo(), 1000.0, true);
-        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 31.0)), [15]);
-        // 3 GB as for any build that was never measured, and 7 threads of 2 GB.
-        for now in [1001.0, 1600.0] {
-            let free = s.capacity(&cfg, &env(now, 0.0, 31.0));
-            assert_eq!(free.ram_promised_gb, 17.0, "at {now}");
+    fn e2_the_extra_threads_reserve_no_ram() {
+        // As any build: 3 GB for a minute when it was never measured, its measured peak as long as it runs.
+        for (peak, young, old) in [(None, 3.0, 0.0), (Some(11.0), 11.0, 11.0)] {
+            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let job = Request {
+                ram_gb: peak,
+                ..cargo()
+            };
+            s.enqueue(job, 1000.0, true);
+            assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 31.0)), [15]);
+            for (now, want) in [(1001.0, young), (1600.0, old)] {
+                let free = s.capacity(&cfg, &env(now, 0.0, 31.0));
+                assert_eq!(free.ram_promised_gb, want, "{peak:?} at {now}");
+            }
+        }
+    }
+
+    #[test]
+    fn e2_a_job_that_comes_later_starts_as_beside_a_cargo_job_with_8_threads() {
+        let peak = |job: Request, gb: f32| Request {
+            ram_gb: Some(gb),
+            ..job
+        };
+        let npm = Request {
+            command: "heavy.sh npm run build".into(),
+            ..req(Kind::Build)
+        };
+        // Free RAM at the first grant, its threads, and the job that comes when it uses 6 of its 11 GB.
+        for (free, threads, later, want) in [
+            (26.0, 12, peak(cargo(), 11.0), 8),
+            (31.0, 15, peak(req(Kind::Tsc), 6.0), 1),
+            (24.0, 11, peak(npm, 8.0), 8),
+        ] {
+            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            s.enqueue(peak(cargo(), 11.0), 1000.0, true);
+            assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, free)), [threads]);
+            s.running[0].ram_gb = 6.0;
+            s.enqueue(later, 1120.0, true);
+            let now = env(1120.0, 0.0, free - 6.0);
+            assert_eq!(workers(&mut s, &cfg, &now), [want], "{free} GB free");
+        }
+    }
+
+    #[test]
+    fn e2_a_cargo_job_gets_no_extra_thread_while_a_build_or_a_script_works() {
+        for (kind, command) in [
+            (Kind::Script, "heavy.sh bash verify.sh 73 test"),
+            (Kind::Build, "heavy.sh npm run build"),
+        ] {
+            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let other = Request {
+                command: command.into(),
+                ..req(kind)
+            };
+            s.enqueue(other, 1000.0, true);
+            workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0));
+            s.enqueue(cargo(), 1005.0, true);
+            let now = env(1005.0, 0.0, 200.0);
+            assert_eq!(workers(&mut s, &cfg, &now), [8], "beside {command}");
         }
     }
 
@@ -2864,6 +2925,12 @@ mod tests {
             (job(Kind::Lint, "eslint ."), 8),
             (job(Kind::Tsc, "tsc --noEmit"), 1),
             (job(Kind::Jest, "jt.sh --rdb"), 8),
+            (job(Kind::Build, "heavy.sh cargo build -j 4"), 8),
+            (job(Kind::Build, "heavy.sh cargo fmt --check"), 8),
+            (
+                job(Kind::Build, "heavy.sh cd /d/src/cargo && npm run build"),
+                8,
+            ),
             (
                 Request {
                     max_workers: Some(4),

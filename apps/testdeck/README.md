@@ -191,9 +191,15 @@ seconds and needs at most 1 GB, or a test run of one or two files without a data
 **A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
 as the RAM carries them: 2 GB per thread, so 9 threads need 18 GB free above the reserve and 15 need 30 GB, and a job that
 was measured to need over 16 GB gets its extra threads from what is above that. It stays at 8 while another job waits or
-another cargo job works. The figure is careful: the heaviest cargo runs peaked at 15 GB with 8 threads, and none with more
-was measured. The RAM of the extra threads stays reserved while the job runs. Their cores are lent, not held: a job that
-comes later starts as beside a job with 8, and Windows shares the cores. A command that names `-j` keeps its number.
+a build or a script works, since a script may run cargo unseen. The figure is careful: the heaviest cargo runs peaked at
+15 GB with 8 threads, and none with more was measured.
+
+The extra threads are lent, not held: no core counts and no RAM is reserved for them. A job that comes later is admitted
+as beside a job with 8, except that the free RAM it sees is what the cargo job really uses by then. The price: RAM that
+the extra threads take after that job started was checked only when the cargo job started, and the RAM guard stops test
+runs, not builds. A peak of a job with extra threads is learned as with 8, in proportion. Only a cargo command that
+`heavy.sh` holds to the grant (build, check, clippy, test, bench, doc) and that names no `-j` is widened, and none while
+`CARGO_BUILD_JOBS` is set.
 
 **The order: priority, then the thread that started** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first.
 Among equals the first job that came goes first, and when it starts, everything its thread has waiting comes next: a thread

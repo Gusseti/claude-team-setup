@@ -495,8 +495,9 @@ impl Core {
         if f.reason != EndReason::Released || !flat_ram(run.req.kind) || run.peak_gb <= 0.0 {
             return;
         }
+        let peak = crate::scheduler::peak_to_learn(&run.req.command, run.workers, run.peak_gb);
         for key in crate::naming::peak_keys(&(&run.req).into()) {
-            crate::history::add_peak(self.job_peaks.entry(key).or_default(), run.peak_gb);
+            crate::history::add_peak(self.job_peaks.entry(key).or_default(), peak);
         }
         for i in 0..self.sched.queue.len() {
             let ram = self.expected_ram(&self.sched.queue[i].req);
@@ -2338,6 +2339,29 @@ mod tests {
             ..lint("wB3", 24)
         });
         assert_eq!(reserved(&s, other), None, "another package");
+    }
+
+    #[test]
+    fn a_cargo_run_with_extra_threads_teaches_its_peak_as_with_8() {
+        let s = state_with(Arc::new(Recorder::default()));
+        let mut req = Request {
+            kind: Kind::Build,
+            command: "heavy.sh cargo build".into(),
+            suites: None,
+            ..request(None)
+        };
+        s.acquire(req.clone());
+        let mut c = s.lock();
+        let mut run = c.sched.running[0].clone();
+        (run.workers, run.peak_gb) = (15, 15.0);
+        c.learn_peak(&Finished {
+            run,
+            ended_at: 40.0,
+            exit_code: Some(0),
+            reason: EndReason::Released,
+        });
+        c.prepare(&mut req);
+        assert_eq!(req.ram_gb, Some(8.0));
     }
 
     /// Half a minute and 1 GB for a check; one or two files without a database for a test run.

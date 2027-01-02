@@ -163,24 +163,68 @@ pub fn usual_key(w: &Work) -> String {
 /// Whether a command of kind "build" builds something. `heavy.sh` calls every command it does not know a build; what is
 /// none counts as a script, which needs far less RAM.
 pub fn is_build(command: &str) -> bool {
-    words(command).any(|w| {
-        w == "build"
-            || w.starts_with("build:")
-            || w.starts_with("browser-check.")
-            || matches!(w, "cargo" | "msbuild")
-    })
-}
-
-/// Whether the command runs cargo, which takes as many threads as the grant says.
-pub fn uses_cargo(command: &str) -> bool {
-    words(command).any(|w| w == "cargo")
-}
-
-/// The words of a command without the gate script, each path as its file name.
-fn words(command: &str) -> impl Iterator<Item = &str> {
     strip_gate_script(command)
         .split(|c: char| c.is_whitespace() || "\"';&|()".contains(c))
         .map(file_name)
+        .any(|w| {
+            w == "build"
+                || w.starts_with("build:")
+                || w.starts_with("browser-check.")
+                || matches!(w, "cargo" | "msbuild")
+        })
+}
+
+/// Whether the command runs cargo on as many threads as the grant says: it has a cargo command that `heavy.sh` holds to
+/// the grant (build, check, test and the like), and it names no number of jobs for any of them.
+pub fn cargo_takes_grant(command: &str) -> bool {
+    let line = strip_gate_script(command);
+    if line.contains("CARGO_BUILD_JOBS=") {
+        return false;
+    }
+    let mut takes = false;
+    for part in line.split(|c: char| ";&|()\n".contains(c)) {
+        let mut words = part
+            .split(|c: char| c.is_whitespace() || "\"'".contains(c))
+            .filter(|w| !w.is_empty());
+        // why: a folder may be called cargo; only a command after the word makes it the program.
+        if !words.any(|w| matches!(file_name(w), "cargo" | "cargo.exe")) {
+            continue;
+        }
+        let args: Vec<&str> = words.take_while(|w| *w != "--").collect();
+        let mut rest = args.iter().copied();
+        let sub = loop {
+            match rest.next() {
+                Some("--color" | "--config" | "-Z" | "-C") => _ = rest.next(),
+                Some(w) if w.starts_with(['+', '-']) => {}
+                other => break other.unwrap_or_default(),
+            }
+        };
+        let held = matches!(
+            sub,
+            "build"
+                | "b"
+                | "check"
+                | "c"
+                | "clippy"
+                | "test"
+                | "t"
+                | "nextest"
+                | "bench"
+                | "doc"
+                | "d"
+        ) || (sub == "tauri" && rest.next() == Some("build"));
+        if !held {
+            continue;
+        }
+        let named = |w: &&str| {
+            w.starts_with("-j") || w.starts_with("--jobs") || w.starts_with("--build-jobs")
+        };
+        if args.iter().any(named) {
+            return false;
+        }
+        takes = true;
+    }
+    takes
 }
 
 /// What a script is known by when the same command never ran: its file name with the first plain word after it
@@ -954,6 +998,43 @@ mod tests {
                 !is_build(&format!("bash /c/x/gate/heavy.sh {script}")),
                 "{script}"
             );
+        }
+    }
+
+    #[test]
+    fn a_cargo_command_takes_the_grant_unless_it_names_its_jobs() {
+        let takes = |line: &str| cargo_takes_grant(&format!("bash /c/x/gate/heavy.sh {line}"));
+        for line in [
+            "cargo build",
+            "cargo b --release",
+            "cargo check",
+            "cargo clippy --all-targets -- -D warnings",
+            "cargo +nightly --locked test -p game -- --test-threads=1",
+            "cargo --color never bench",
+            "cargo nextest run",
+            "cargo doc",
+            "cargo tauri build",
+            "--gpu cargo test",
+            "bash -c cd /d/src/cargo && cargo t 2>&1 | tail -5",
+            "bash -c cargo fmt --check && cargo clippy",
+            "/c/Users/x/.cargo/bin/cargo.exe build",
+        ] {
+            assert!(takes(line), "{line}");
+        }
+        for line in [
+            "cargo build -j 4",
+            "cargo build -j4",
+            "cargo test --jobs=4",
+            "cargo nextest run --build-jobs 4",
+            "bash -c cargo check && cargo build -j 4",
+            "bash -c CARGO_BUILD_JOBS=4 cargo build",
+            "cargo fmt --check",
+            "cargo run",
+            "cargo metadata",
+            "cd /d/src/cargo && npm run build",
+            "bash verify.sh",
+        ] {
+            assert!(!takes(line), "{line}");
         }
     }
 

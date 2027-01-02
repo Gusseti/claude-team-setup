@@ -287,14 +287,16 @@ impl History {
         let c = self.conn();
         let run = || -> rusqlite::Result<HashMap<String, Vec<f32>>> {
             let mut st = c.prepare_cached(
-                "SELECT kind, command, cwd, requester, rdb, peak_gb FROM jobs
+                "SELECT kind, command, cwd, requester, rdb, peak_gb, workers FROM jobs
                  WHERE end_reason = 'released' AND peak_gb > 0 AND kind IN ('lint', 'tsc', 'build', 'script') ORDER BY id",
             )?;
             let mut rows = st.query([])?;
             let mut peaks: HashMap<String, Vec<f32>> = HashMap::new();
             while let Some(r) = rows.next()? {
+                let command: String = r.get(1)?;
+                let peak = crate::scheduler::peak_to_learn(&command, r.get(6)?, r.get(5)?);
                 for key in row_keys(r, naming::peak_keys)?.unwrap_or_default() {
-                    add_peak(peaks.entry(key).or_default(), r.get(5)?);
+                    add_peak(peaks.entry(key).or_default(), peak);
                 }
             }
             Ok(peaks)
@@ -477,6 +479,25 @@ mod tests {
         assert_eq!(h.recent(0.0, 1)[0].peak_gb, Some(6.0));
         drop(h);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_peak_of_a_cargo_job_with_extra_threads_is_learned_as_with_8() {
+        let path = std::env::temp_dir().join(format!("td-wide-{}.db", std::process::id()));
+        let _scratch_path = crate::mirror::Scratch(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let h = History::open(&path).unwrap();
+        for (command, workers, gb) in [("cargo build", 15, 15.0), ("npm run build", 8, 6.0)] {
+            h.record(&FinishedJob {
+                kind: Kind::Build,
+                workers,
+                peak_gb: Some(gb),
+                ..job(&format!("bash /c/x/heavy.sh {command}"), 10.0, None)
+            });
+        }
+        let mut peaks: Vec<Vec<f32>> = h.job_peaks().into_values().collect();
+        peaks.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(peaks, [vec![6.0], vec![8.0]]);
     }
 
     #[test]
