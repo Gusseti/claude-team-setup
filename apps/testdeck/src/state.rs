@@ -2340,6 +2340,50 @@ mod tests {
         assert_eq!(reserved(&s, other), None, "another package");
     }
 
+    /// The next `cargo build` after one that ran on `workers` threads and peaked at `peak_gb`, as the broker knows it.
+    fn cargo_build_after(workers: u32, peak_gb: f32) -> Request {
+        let s = state_with(Arc::new(Recorder::default()));
+        let mut req = Request {
+            kind: Kind::Build,
+            command: "heavy.sh cargo build".into(),
+            max_workers: None,
+            ..request(None)
+        };
+        s.acquire(req.clone());
+        let mut c = s.lock();
+        let mut run = c.sched.running[0].clone();
+        (run.workers, run.peak_gb) = (workers, peak_gb);
+        c.learn_peak(&Finished {
+            run,
+            ended_at: 40.0,
+            exit_code: Some(0),
+            reason: EndReason::Released,
+        });
+        c.prepare(&mut req);
+        req
+    }
+
+    #[test]
+    fn a_cargo_run_with_extra_threads_teaches_its_peak_as_measured() {
+        assert_eq!(cargo_build_after(15, 15.0).ram_gb, Some(15.0));
+    }
+
+    #[test]
+    fn two_of_three_builds_of_11_gb_start_on_26_gb_after_a_run_with_12_threads() {
+        let build = cargo_build_after(12, 11.0);
+        let mut sched = crate::scheduler::Scheduler::new();
+        for _ in 0..3 {
+            sched.enqueue(build.clone(), 1000.0, true);
+        }
+        let env = crate::scheduler::Env {
+            now: 1000.0,
+            ram_free_gb: 26.0,
+            cores: 32,
+            ..Default::default()
+        };
+        assert_eq!(sched.admit(&Config::default(), &env).len(), 2);
+    }
+
     /// Half a minute and 1 GB for a check; one or two files without a database for a test run.
     #[test]
     fn a_job_is_quick_by_its_last_runs_or_its_few_test_files() {

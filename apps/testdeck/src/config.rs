@@ -32,7 +32,8 @@ pub struct Config {
     /// RAM a script is expected to need when neither it nor one like it was measured.
     #[serde(skip)]
     pub ram_script_gb: f32,
-    /// Most workers one job gets. A real-database run (`rdb`) that names no number of its own gets at most 8.
+    /// Most workers one job gets. A real-database run (`rdb`) that names no number of its own gets at most 8, and so does
+    /// a build or another job that is no jest run; a cargo job gets more when the RAM carries it (`scheduler.rs`).
     #[serde(skip)]
     pub max_workers_per_job: u32,
     /// Cores kept for the owner: no job but the gate runs on them, and none reserves them.

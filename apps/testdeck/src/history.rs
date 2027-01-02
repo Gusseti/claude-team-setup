@@ -480,6 +480,25 @@ mod tests {
     }
 
     #[test]
+    fn a_peak_of_a_cargo_job_with_extra_threads_is_learned_as_measured() {
+        let path = std::env::temp_dir().join(format!("td-wide-{}.db", std::process::id()));
+        let _scratch_path = crate::mirror::Scratch(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let h = History::open(&path).unwrap();
+        for (command, workers, gb) in [("cargo build", 15, 15.0), ("npm run build", 8, 6.0)] {
+            h.record(&FinishedJob {
+                kind: Kind::Build,
+                workers,
+                peak_gb: Some(gb),
+                ..job(&format!("bash /c/x/heavy.sh {command}"), 10.0, None)
+            });
+        }
+        let mut peaks: Vec<Vec<f32>> = h.job_peaks().into_values().collect();
+        peaks.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(peaks, [vec![6.0], vec![15.0]]);
+    }
+
+    #[test]
     fn e1_scripts_of_older_versions_teach_what_a_new_one_of_their_folder_needs() {
         let path = std::env::temp_dir().join(format!("td-family-{}.db", std::process::id()));
         let _scratch_path = crate::mirror::Scratch(path.clone());

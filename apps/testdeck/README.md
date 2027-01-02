@@ -184,9 +184,25 @@ sets the limits itself (`Config::set_limits`, owner 2026-12-22: values set by ha
 0.5 GB for 10 seconds the newest job that can start again goes back to the head of the queue; a gate and a job that could not start
 again are never stopped. Workers per jest run: the threads of the PC, the number of test files, the free cores and the free RAM
 decide; a real-database run (`rdb`), which shares one lane, and a build or another
-job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for the
+job get at most 8 unless they name a number, cargo aside (below). A job that does not fit does not hold back a smaller one behind it for the
 first five minutes it stands first in line. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
+
+**A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
+as the RAM carries them: the job is counted with its expected peak, at least 16 GB, and each thread above 8 with 3 GB
+more. An idle PC of 32 threads with 31 GB (1 GB reserve) so starts it with 8 threads below 20 GB free, 9 from 20 GB, 10
+from 23 GB, 11 from 26 GB and 12, the most there, from 29 GB. A job that was measured to need over 16 GB gets its extra
+threads from what is above its peak. It stays at 8 while another job waits or a build or a script works, since a script
+may run cargo unseen. The measured peaks do not follow the thread count (8.4 to 8.9 GB for the same kind of `cargo test`
+run with 3 to 8 threads); the heaviest cargo run peaked at 20.9 GB with 8 threads (history.db id 91019, 2027-01-02).
+The 3 GB are a careful guess, not a measured cost of a thread: no run with more than 8 was measured.
+
+The extra threads are lent, not held: no core counts and no RAM is reserved for them. A job that comes later is admitted
+as beside a job with 8, except that the free RAM it sees is what the cargo job really uses by then. The price: RAM that
+the extra threads take after that job started was checked only when the cargo job started, and the RAM guard stops test
+runs, not builds. A peak of a job with extra threads is learned as measured, like every peak, so a later run of that
+command reserves it. Only a cargo command that `heavy.sh` holds to the grant (build, check, clippy, test, bench, doc) and
+that names no `-j` is widened, and none while `CARGO_BUILD_JOBS` is set.
 
 **The order: priority, then the thread that started** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first.
 Among equals the first job that came goes first, and when it starts, everything its thread has waiting comes next: a thread

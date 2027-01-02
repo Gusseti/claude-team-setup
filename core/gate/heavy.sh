@@ -10,6 +10,9 @@ builds='(^|[^[:alnum:]_./-])cargo( +([+][^ ]+|(--color|--config)[ =][^ ]+|-Z *[^
 cargo=""; [[ $line =~ $builds ]] && cargo=1
 gpu_mark "$line"
 GPU_LABEL="${PWD##*/}: $line"
+# why: a number of jobs that is set already stays (below), so Slipway is asked for no more than its usual 8 and counts
+# no extra thread that cargo would not start. A `-j` in the command it reads itself.
+[ -z "$cargo" ] || [ -z "${CARGO_BUILD_JOBS:-}" ] || TD_MAX_WORKERS="${TD_MAX_WORKERS:-8}"
 # A cargo build waits for its target folder without holding a place in the queue (cargo-turn.sh).
 if [ -n "$cargo" ]; then . "$(dirname "${BASH_SOURCE[0]}")/cargo-turn.sh"; cargo_slot_take "$(cargo_target_of "$line")"; else slot_take; fi
 export JT_WORKERS="${JT_WORKERS:-$( [ -n "${GATE_EXCL_HELD:-}" ] && echo 4 || slot_workers )}"
