@@ -53,10 +53,11 @@ const WORKERS_PER_CORE: f32 = 1.5;
 /// and a build or another job that has no use for many cores get at most this many. A jest run has no cap but the
 /// setting, its files, the free cores and the free RAM; a cargo job gets more when the RAM carries it (`cargo_threads`).
 const OTHER_WORKER_CAP: u32 = 8;
-/// RAM a thread of a cargo job is counted with when it is to get more than `OTHER_WORKER_CAP`. A careful figure: the
-/// heaviest cargo runs here peaked at 15 GB with 8 threads (history.db, 2027-01-02), 1.9 GB a thread if all of it came
-/// from the threads. No run with more threads was measured. It only sizes the grant: nothing is reserved with it.
-const CARGO_THREAD_GB: f32 = 2.0;
+/// RAM a thread of a cargo job is counted with, the first `OTHER_WORKER_CAP` too, when it is to get more than those. A
+/// careful guess, not a measured cost of a thread: the heaviest cargo run here peaked at 20.9 GB with 8 threads
+/// (history.db id 91019, 2027-01-02), 2.6 GB for each of them, and none with more was measured. It only sizes the grant:
+/// nothing is reserved with it.
+const CARGO_THREAD_GB: f32 = 3.0;
 /// A first job that does not fit lets a smaller one behind it start, but only this long, counted from when it was first
 /// in line and did not fit (not from when it lined up: in a long queue every job has waited longer, and nothing would
 /// pass). Replayed 2026-12-22: the median wait was 115 s with 120 s, 89 s with 300 s and 68 s with 600 s, but the longest grew with 600.
@@ -337,15 +338,6 @@ fn lent_threads(r: &Running) -> u32 {
     match widens(&r.req) {
         true => r.workers.saturating_sub(OTHER_WORKER_CAP),
         false => 0,
-    }
-}
-
-/// The peak to learn from a run: one with lent threads counts as with `OTHER_WORKER_CAP`, in proportion, which is the
-/// least it can have needed with those. Else its next runs would wait for RAM that only the extra threads took.
-pub(crate) fn peak_to_learn(command: &str, workers: u32, gb: f32) -> f32 {
-    match workers > OTHER_WORKER_CAP && crate::naming::cargo_takes_grant(command) {
-        true => gb * OTHER_WORKER_CAP as f32 / workers as f32,
-        false => gb,
     }
 }
 
@@ -2763,23 +2755,24 @@ mod tests {
 
     #[test]
     fn e1_a_cargo_job_on_an_idle_pc_gets_the_threads_that_the_free_ram_and_cores_carry() {
-        // 30 GB above the reserve: 16 for the 8 threads of before, 2 for each thread more.
-        assert_eq!(lone(cargo(), 0.0, 31.0), 15);
-        assert_eq!(lone(cargo(), 21.0, 31.0), 10, "no more than the free cores");
+        // 30 GB above the reserve: 24 for the 8 threads of before, 3 for each thread more.
+        assert_eq!(lone(cargo(), 0.0, 31.0), 10);
+        assert_eq!(lone(cargo(), 22.0, 31.0), 9, "no more than the free cores");
         assert_eq!(lone(cargo(), 0.0, 200.0), 31, "every core but the owner's");
     }
 
     #[test]
     fn e3_a_cargo_job_gets_fewer_extra_threads_with_less_ram_down_to_the_grant_of_before() {
-        assert_eq!(lone(cargo(), 0.0, 23.0), 11);
+        assert_eq!(lone(cargo(), 0.0, 28.0), 9);
+        assert_eq!(lone(cargo(), 0.0, 27.0), 8);
         assert_eq!(lone(cargo(), 0.0, 18.0), 8);
         assert_eq!(lone(cargo(), 0.0, 6.0), 8);
         assert_eq!(lone(cargo(), 27.0, 6.0), 4, "the free cores, as before");
         let heavy = Request {
-            ram_gb: Some(20.0),
+            ram_gb: Some(27.0),
             ..cargo()
         };
-        assert_eq!(lone(heavy, 0.0, 31.0), 13, "it was measured to need more");
+        assert_eq!(lone(heavy, 0.0, 31.0), 9, "it was measured to need more");
     }
 
     #[test]
@@ -2792,7 +2785,7 @@ mod tests {
                 ..cargo()
             };
             s.enqueue(job, 1000.0, true);
-            assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 31.0)), [15]);
+            assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 31.0)), [10]);
             for (now, want) in [(1001.0, young), (1600.0, old)] {
                 let free = s.capacity(&cfg, &env(now, 0.0, 31.0));
                 assert_eq!(free.ram_promised_gb, want, "{peak:?} at {now}");
@@ -2812,9 +2805,9 @@ mod tests {
         };
         // Free RAM at the first grant, its threads, and the job that comes when it uses 6 of its 11 GB.
         for (free, threads, later, want) in [
-            (26.0, 12, peak(cargo(), 11.0), 8),
-            (31.0, 15, peak(req(Kind::Tsc), 6.0), 1),
-            (24.0, 11, peak(npm, 8.0), 8),
+            (28.0, 9, peak(cargo(), 11.0), 8),
+            (31.0, 10, peak(req(Kind::Tsc), 6.0), 1),
+            (31.0, 10, peak(npm, 8.0), 8),
         ] {
             let (cfg, mut s) = (Config::default(), Scheduler::new());
             s.enqueue(peak(cargo(), 11.0), 1000.0, true);

@@ -189,17 +189,18 @@ first five minutes it stands first in line. After that only quick jobs still pas
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
 
 **A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
-as the RAM carries them: 2 GB per thread, so 9 threads need 18 GB free above the reserve and 15 need 30 GB, and a job that
-was measured to need over 16 GB gets its extra threads from what is above that. It stays at 8 while another job waits or
-a build or a script works, since a script may run cargo unseen. The figure is careful: the heaviest cargo runs peaked at
-15 GB with 8 threads, and none with more was measured.
+as the RAM carries them: every thread is counted with 3 GB, so 9 threads need 27 GB free above the reserve and 10 need
+30 GB (the most on a PC with 31 GB), and a job that was measured to need over 24 GB gets its extra threads from what is
+above that. It stays at 8 while another job waits or a build or a script works, since a script may run cargo unseen. The
+3 GB are a careful guess, not a measured cost of a thread: the heaviest cargo run peaked at 20.9 GB with 8 threads
+(history.db id 91019, 2027-01-02), and none with more was measured.
 
 The extra threads are lent, not held: no core counts and no RAM is reserved for them. A job that comes later is admitted
 as beside a job with 8, except that the free RAM it sees is what the cargo job really uses by then. The price: RAM that
 the extra threads take after that job started was checked only when the cargo job started, and the RAM guard stops test
-runs, not builds. A peak of a job with extra threads is learned as with 8, in proportion. Only a cargo command that
-`heavy.sh` holds to the grant (build, check, clippy, test, bench, doc) and that names no `-j` is widened, and none while
-`CARGO_BUILD_JOBS` is set.
+runs, not builds. A peak of a job with extra threads is learned as measured, like every peak, so a later run of that
+command reserves it. Only a cargo command that `heavy.sh` holds to the grant (build, check, clippy, test, bench, doc) and
+that names no `-j` is widened, and none while `CARGO_BUILD_JOBS` is set.
 
 **The order: priority, then the thread that started** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first.
 Among equals the first job that came goes first, and when it starts, everything its thread has waiting comes next: a thread
