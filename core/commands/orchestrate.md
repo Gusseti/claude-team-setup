@@ -5,7 +5,7 @@ argument-hint: [use only threads | use workflow | use agents | do it yourself] <
 
 You lead this task and deliver it. **Task:** $ARGUMENTS
 
-Read the project's `CLAUDE.md` and `.claude/team/orchestrate.md` (commands of the check, critical areas, stack rules); they win over this page. `staging` below is `TEAM_INTEGRATION_BRANCH` of `.claude/team-setup.env`. A message "Master batch B<n>" is run by this page too; the message holds only what is special to it.
+Read the project's `CLAUDE.md` and `.claude/team/orchestrate.md` (commands of the check, critical areas, stack rules); they win over this page. `staging` below is `TEAM_INTEGRATION_BRANCH` of `.claude/team-setup.env`. A message "Master batch B<n>" is run by this page too.
 
 ## Who does the work (owner)
 
@@ -20,7 +20,7 @@ Without a word it is `use workflow` (owner). The owner may name another in the t
 
 ## How much machinery
 
-- A question or a small edit: do it yourself.
+- A question or a small edit: do it yourself. A small edit still needs its issue.
 - A part is one agent's work without its memory being summarised: one issue or one layer. What is left goes to a fresh agent that starts from the pushed commit, never to the old one (owner). Never one agent per small task.
 
 | Model (owner) | For |
@@ -33,9 +33,9 @@ A plan, an issue and a brief say the goal and the checks that must pass, never s
 
 ## The way of a change
 
-1. **Start.** `git fetch`. Read each issue and its comments, and check on `origin/staging` that the problem is still there; if not, say so with the proof, close it and build nothing. Another open PR, or an assignee who is not you, means it is taken. An issue needs a goal and numbered results (`E1. <state> -> <outcome>`); write them into the body when the intent is clear, ask when it is not. Make the worktree: `slipway worktree <name> <branch>`, and run `slipway checklist` in it: without `.claude/team/checks.json` it makes one. Read the script text it prints under each command and take out what changes a database, publishes, rewrites files or never ends. Commit that file and name it in the PR body; a check in it that is red without your change comes out again.
+1. **Start.** `git fetch`. A task that changes the repository has an issue (owner): search first, else `gh issue create --assignee @me`. Read each issue and its comments, and check on `origin/staging` that the problem is still there; if not, say so with the proof, close it and build nothing. Another open PR, or an assignee who is not you, means it is taken: leave it and say so. Else `gh issue edit <n> --add-assignee @me` before you build. An issue needs a goal and numbered results (`E1. <state> -> <outcome>`); write them into the body when the intent is clear, ask when it is not. Make the worktree: `slipway worktree <name> <branch>`, and run `slipway checklist` in it: without `.claude/team/checks.json` it makes one. Read the script text it prints under each command and take out what changes a database, publishes, rewrites files or never ends. Commit that file and name it in the PR body; a check in it that is red without your change comes out again.
 2. **Build.** By `builder-rules.md`. One commit per issue. Push and open a draft PR as soon as the first commit stands. After each builder check that `HEAD` equals `origin/<branch>` and nothing is uncommitted.
-3. **Quick checks, before the review (owner).** `slipway test`, then `slipway check` in the worktree: diff guard, cheap guards, type checks and lint, one to two minutes. Fix everything it lists. Nothing bigger runs now, and you do not merge staging now.
+3. **Quick checks, before the review (owner).** `slipway test`, then `slipway check` in the worktree. Fix everything it lists. Nothing bigger runs now, and you do not merge staging now.
 4. **Review.** Make the PR body final first. Look at `git diff --stat` and the hunks against the critical areas of `review.md`.
    - **Path R**, it touches one: ONE Opus agent at high with `review.md`. It built none of it.
    - **Path S**, it touches none: read your own final diff against `review.md` and comment `No-review (head <sha>): self (no critical area)`. In doubt: R.
@@ -43,13 +43,13 @@ A plan, an issue and a brief say the goal and the checks that must pass, never s
 5. **One fix round (owner).** Collect every finding of the review and the live check, fix them in one go, repeat step 3, then ONE delta review (Opus, medium) that reads only `git diff <reviewed head>..HEAD`. A fix of only text or only tests, with no `check:` line, gets `No-review (head <sha>): text-only` or `test-only`. Still a fault that meets the blocking bar: revert that commit, let the reviewer confirm it on the new head and ship the rest, or report it to the Master, who may order another small fix.
 6. **Land, with the ONE full check (owner).** `gh pr ready <PR>`, start this in the background with `timeout: 7200000` and end your turn:
    `slipway land <PR> --close <issue> --note '<what is done>'`
-   It takes `origin/staging` in, runs the full check (the project's checks, the related tests, the PR's own tests), waits for its turn, asks the merge guard, merges, waits for the deploy and closes the issues. Add `--check '<command>'` only for tests these do not reach: a proof suite of the brief, a test that reads the file as text. You merge staging by hand only after a conflict or a red that came from staging. An APPROVE, a `No-review` and a `No-check` stay good over a clean merge. Leave out `--close` for an issue that is only partly fixed or still needs a look on staging. The last line says what happened: `LAND: DONE`, `LAND: STOPPED at <step>` (nothing merged: fix it and start again) or `LAND: MERGED, NOT LIVE` (read the deployment, then close by hand).
-   - A red: ask `slipway why` in the worktree first; it says which tests failed, where, and whether clean staging fails the same way. Collect all reds, fix them in one commit, delta review when code changed, land again. A red that needs no code change: start the same command again; what passed on this head is kept, and staging is then taken in only at the end.
-   - After a passed full check, clean staging merges get only the quick checks (owner). It does that by itself.
+   It takes `origin/staging` in, runs the full check, asks the merge guard, merges, waits for the deploy and closes the issues. Add `--check '<command>'` only for tests these do not reach: a proof suite of the brief, a test that reads the file as text. You merge staging by hand only after a conflict or a red that came from staging. An APPROVE, a `No-review` and a `No-check` stay good over a clean merge. Leave out `--close` for an issue that is only partly fixed or still needs a look on staging. The last line says what happened: `LAND: DONE`, `LAND: STOPPED at <step>` (nothing merged: fix it and start again) or `LAND: MERGED, NOT LIVE` (read the deployment, then close by hand).
+   - A red: `slipway why` in the worktree first. Collect all reds, fix them in one commit, delta review when code changed, land again. A red that needs no code change: start the same command again; what passed on this head is kept, and staging is then taken in only at the end.
+   - After a passed full check, clean staging merges get only the quick checks (owner).
    - A test that an open flake issue names is run once more alone; both runs go in the PR.
    - A red that `origin/staging` has too, in files you do not touch: tell the Master, do not repair it twice. Wait for that fix, merge `origin/staging` by hand, push and land.
    - A migration or `.env` path is refused by the script: merge `origin/staging` by hand, run `slipway check --full` on the final head, follow the project's migration rules, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=merge -f sha=<checked head>` and close the issues. Never merge a real `.env` file, a secret or production data.
-7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Save nothing else. Send the report.
+7. **Close.** Close each issue that is fully done; on any other write what is missing. An E line nobody proved keeps the issue open. Stopping with an issue unfinished (owner): comment where it stands and `gh issue edit <n> --remove-assignee @me`. Save nothing else. Send the report.
 
 ## The PR
 
