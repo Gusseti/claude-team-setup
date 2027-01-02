@@ -4,11 +4,12 @@
 //
 //   node scripts/check.mjs
 //
-// All at once: the syntax of every shell and JavaScript file of core/, scripts/, settings/ and install.sh; the test that a hook or
-// gate script brings itself (*.selftest.js, and --self-test of test-queue-wrap.js); no secrets, no project names,
+// All at once: the syntax of every shell and JavaScript file of core/, scripts/, settings/ and install.sh; no secrets, no project names,
 // the rule-text phrases and size budgets (check-docs.sh --text); the installer of the Slipway app with a fake cargo
 // (check-testdeck.sh; the app itself is checked by cargo, in apps/testdeck); and one real install into a temporary folder, which must then
 // report 0 differences. Prints one line per failure and one summary line; exit 0 when everything passes, else 1.
+// It runs no selftest of a hook or gate script (owner 2027-01-02, #47: too slow). When you change a script that brings one, run it by
+// hand: node <file>.selftest.js, or node core/hooks/test-queue-wrap.js --self-test.
 // It does not run the gate scripts for real. Try a changed script once by hand on the case you changed, and say so in the commit.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,7 +23,6 @@ const files = ['core', 'scripts', 'settings'].flatMap((d) => fs.readdirSync(path
   .filter((f) => !f.includes('node_modules/') && fs.statSync(path.join(root, f)).isFile());
 const sh = [...files.filter((f) => f.endsWith('.sh')), 'install.sh'];
 const js = files.filter((f) => /\.(js|mjs|cjs)$/.test(f));
-const own = files.filter((f) => f.startsWith('core/') && f.endsWith('.selftest.js'));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
 const fwd = (p) => p.replace(/\\/g, '/');
 
@@ -53,8 +53,6 @@ const jobs = [
   () => run('no project names', 'bash', ['scripts/check-generic.sh']),
   () => run('rule text', 'bash', ['scripts/check-docs.sh', '--text']),
   () => run('installer of the Slipway app (never builds it)', 'bash', ['scripts/check-testdeck.sh']),
-  () => run('core/hooks/test-queue-wrap.js --self-test', 'node', ['core/hooks/test-queue-wrap.js', '--self-test']),
-  ...own.map((f) => () => run(f, 'node', [f])),
   // One shell reads a group of files: starting one shell per file is what made the old selftest slow on Windows.
   ...chunk(sh, 12).map((g) => () => run('shell syntax', 'bash', ['-c', 'r=0; for f; do bash -n "$f" || r=1; done; exit $r', '_', ...g])),
   ...js.map((f) => () => run(`syntax of ${f}`, 'node', ['--check', f])),
