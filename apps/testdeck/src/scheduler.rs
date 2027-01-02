@@ -51,8 +51,12 @@ const FLOOR_WORKER_GB: f32 = 0.4;
 const WORKERS_PER_CORE: f32 = 1.5;
 /// With no number of its own (`max_workers`), a real-database run, which shares one database lane between its workers,
 /// and a build or another job that has no use for many cores get at most this many. A jest run has no cap but the
-/// setting, its files, the free cores and the free RAM.
+/// setting, its files, the free cores and the free RAM; a cargo job gets more when the RAM carries it (`cargo_threads`).
 const OTHER_WORKER_CAP: u32 = 8;
+/// RAM a thread of a cargo job is counted with when it is to get more than `OTHER_WORKER_CAP`. A careful figure: the
+/// heaviest cargo runs here peaked at 15 GB with 8 threads (history.db, 2027-01-02), 1.9 GB a thread if all of it came
+/// from the threads. No run with more threads was measured.
+const CARGO_THREAD_GB: f32 = 2.0;
 /// A first job that does not fit lets a smaller one behind it start, but only this long, counted from when it was first
 /// in line and did not fit (not from when it lined up: in a long queue every job has waited longer, and nothing would
 /// pass). Replayed 2026-12-22: the median wait was 115 s with 120 s, 89 s with 300 s and 68 s with 600 s, but the longest grew with 600.
@@ -319,6 +323,33 @@ fn flat_need(cfg: &Config, req: &Request) -> f32 {
     })
 }
 
+/// A build, check or test run of cargo.
+fn is_cargo(req: &Request) -> bool {
+    req.kind == Kind::Build && crate::naming::uses_cargo(&req.command)
+}
+
+/// A cargo job that names no worker count of its own: it may have more than `OTHER_WORKER_CAP` threads.
+fn widens(req: &Request) -> bool {
+    req.max_workers.is_none() && is_cargo(req)
+}
+
+/// The threads a cargo job has above `OTHER_WORKER_CAP`. Their cores are lent: they count against no other job, so a
+/// job that comes later starts when it would have, and Windows shares the cores (`winproc.rs`).
+fn lent_threads(r: &Running) -> u32 {
+    match widens(&r.req) {
+        true => r.workers.saturating_sub(OTHER_WORKER_CAP),
+        false => 0,
+    }
+}
+
+/// The most cores of a running job that count against the others.
+fn counted_cores(r: &Running) -> f32 {
+    match lent_threads(r) {
+        0 => f32::MAX,
+        _ => OTHER_WORKER_CAP as f32,
+    }
+}
+
 /// The most workers a request can use.
 fn worker_cap(cfg: &Config, req: &Request) -> u32 {
     if req.kind == Kind::Tsc {
@@ -326,9 +357,11 @@ fn worker_cap(cfg: &Config, req: &Request) -> u32 {
     }
     let suites = req.suites.filter(|_| req.kind == Kind::Jest);
     let open = req.kind == Kind::Jest && !crate::history::is_rdb(req.rdb, &req.command);
-    let own = req
-        .max_workers
-        .unwrap_or(if open { u32::MAX } else { OTHER_WORKER_CAP });
+    let own = req.max_workers.unwrap_or(if open || widens(req) {
+        u32::MAX
+    } else {
+        OTHER_WORKER_CAP
+    });
     cfg.max_workers_per_job
         .min(own)
         .min(suites.unwrap_or(u32::MAX))
@@ -396,12 +429,13 @@ fn promised_ram(cfg: &Config, r: &Running, now: Secs) -> f32 {
         return 0.0;
     }
     let measured = r.req.ram_gb.filter(|_| flat_ram(r.req.kind));
-    // A measured peak may come late in a job, so it stays reserved as long as the job runs.
-    if measured.is_none() && now - r.granted_at >= RAM_PROMISE_SECS {
+    let lent_gb = lent_threads(r) as f32 * CARGO_THREAD_GB;
+    // A measured peak may come late in a job, and so may the RAM of lent threads: both stay reserved as long as it runs.
+    if measured.is_none() && lent_gb == 0.0 && now - r.granted_at >= RAM_PROMISE_SECS {
         return 0.0;
     }
     let need = if flat_ram(r.req.kind) {
-        flat_need(cfg, &r.req)
+        flat_need(cfg, &r.req) + lent_gb
     } else if r.req.elastic {
         r.workers as f32 * cfg.ram_per_worker_gb.max(FLOOR_WORKER_GB)
     } else {
@@ -541,15 +575,16 @@ impl Scheduler {
     /// name count in full. Windows and short-lived processes count only above the cores that are set aside anyway: the
     /// ones kept for the owner, where no job runs, and the ones a young job has reserved and does not use yet, at most
     /// as many as it uses, since a job that uses nothing causes no such work either. So the cores that are busy now plus
-    /// the workers of the next job never pass the cores of the PC.
+    /// the workers of the next job never pass the cores of the PC, lent threads aside (`lent_threads`).
     /// RAM: free, minus the reserve and the promises.
     pub fn capacity(&self, cfg: &Config, env: &Env) -> Capacity {
         let cores_owner = owner_cores(cfg, env.user_mode, env.cores);
         let cores_usable = env.cores - cores_owner;
         let (mut reserved, mut unused, mut unused_rdb, mut own_windows) = (0.0, 0.0, 0.0, 0.0);
         for r in &self.running {
-            let used = r.used_cores.unwrap_or(0.0);
-            let keeps = reserved_cores(r, env.now);
+            let most = counted_cores(r);
+            let used = r.used_cores.unwrap_or(0.0).min(most);
+            let keeps = reserved_cores(r, env.now).min(most);
             reserved += keeps;
             unused += keeps - used;
             own_windows += used.min(keeps - used);
@@ -580,7 +615,7 @@ impl Scheduler {
         let closed = self.paused
             || self.gate_runs_alone(cfg)
             || jobs >= MAX_RUNNING
-            || env.cpu_avg >= cfg.cpu_threshold
+            || self.cpu_without_lent(env) >= cfg.cpu_threshold
             || ram_free_gb < 2.0 * cfg.ram_per_worker_gb;
         Capacity {
             cores_owner,
@@ -600,6 +635,31 @@ impl Scheduler {
         }
     }
 
+    /// The CPU average that holds new jobs: without what runs use of their lent cores.
+    fn cpu_without_lent(&self, env: &Env) -> f32 {
+        let lent: f32 = self
+            .running
+            .iter()
+            .map(|r| (r.used_cores.unwrap_or(0.0) - counted_cores(r)).max(0.0))
+            .sum();
+        env.cpu_avg - lent * 100.0 / env.cores.max(1) as f32
+    }
+
+    /// The most threads a cargo job starts with: `OTHER_WORKER_CAP`, and one more for each `CARGO_THREAD_GB` of free
+    /// RAM above what it needs, counted as at least `OTHER_WORKER_CAP` such threads. No more than `OTHER_WORKER_CAP`
+    /// while another job waits, or while another cargo job works and may not have reached its peak yet.
+    fn cargo_threads(&self, cfg: &Config, env: &Env, q: &Queued, free: &Capacity) -> u32 {
+        let waits = self.queue.iter().any(|other| {
+            other.ticket != q.ticket && !self.gate_held(other, env) && !self.must_ask(other, env)
+        });
+        let beside = self.running.iter().any(|r| !r.idle && is_cargo(&r.req));
+        if waits || beside {
+            return OTHER_WORKER_CAP;
+        }
+        let need = flat_need(cfg, &q.req).max(OTHER_WORKER_CAP as f32 * CARGO_THREAD_GB);
+        OTHER_WORKER_CAP + ((free.ram_free_gb - need) / CARGO_THREAD_GB).max(0.0) as u32
+    }
+
     fn gate_runs_alone(&self, cfg: &Config) -> bool {
         cfg.gate_exclusive && self.running.iter().any(|r| r.req.kind == Kind::Gate)
     }
@@ -616,7 +676,9 @@ impl Scheduler {
         let kind = q.req.kind;
         let cap = worker_cap(cfg, &q.req);
         let per_worker = cfg.ram_per_worker_gb.max(0.1);
-        let ram_workers = if flat_ram(kind) {
+        let ram_workers = if widens(&q.req) {
+            self.cargo_threads(cfg, env, q, &free)
+        } else if flat_ram(kind) {
             cap
         } else if q.req.elastic {
             // It may start small: it grows when the RAM of its first workers shows that more fit.
@@ -648,7 +710,7 @@ impl Scheduler {
                 .running
                 .iter()
                 .all(|r| env.now - r.granted_at >= STARVATION_SECS);
-        let cpu_ok = env.cpu_avg < cfg.cpu_threshold;
+        let cpu_ok = self.cpu_without_lent(env) < cfg.cpu_threshold;
         let busy_cpu = || {
             format!(
                 "CPU is at {:.0} %; new jobs wait from {:.0} %.",
@@ -712,7 +774,7 @@ impl Scheduler {
             return Err(waits_for_memory(cfg, ram_need, free.ram_free_gb));
         }
         let at_work = self.running.iter().filter(|r| !r.idle);
-        let held: u32 = at_work.map(|r| r.workers).sum();
+        let held: u32 = at_work.map(|r| r.workers - lent_threads(r)).sum();
         let most = (WORKERS_PER_CORE * free.cores_usable as f32) as u32;
         if !alone && held + floor > most {
             return Err(format!(
@@ -2672,5 +2734,146 @@ mod tests {
         let before = counts(&s);
         s.rebalance(&cfg, &with_card(1100.0, 3.0, 9.5));
         assert!(counts(&s)[0] >= before[0], "{before:?} -> {:?}", counts(&s));
+    }
+
+    fn cargo() -> Request {
+        Request {
+            command: "bash /c/Users/x/.claude/gate/heavy.sh cargo test".into(),
+            ..req(Kind::Build)
+        }
+    }
+
+    /// The threads `job` starts with alone on a PC of 32 threads and 32 GB where other programs keep `busy` cores.
+    fn lone(job: Request, busy: f32, ram_free_gb: f32) -> u32 {
+        let mut s = Scheduler::new();
+        s.enqueue(job, 1000.0, true);
+        let at = env(1000.0, busy / 32.0 * 100.0, ram_free_gb);
+        s.admit(&Config::default(), &at)[0].1
+    }
+
+    #[test]
+    fn e1_a_cargo_job_on_an_idle_pc_gets_the_threads_that_the_free_ram_and_cores_carry() {
+        // 30 GB above the reserve: 16 for the 8 threads of before, 2 for each thread more.
+        assert_eq!(lone(cargo(), 0.0, 31.0), 15);
+        assert_eq!(lone(cargo(), 21.0, 31.0), 10, "no more than the free cores");
+        assert_eq!(lone(cargo(), 0.0, 200.0), 31, "every core but the owner's");
+    }
+
+    #[test]
+    fn e3_a_cargo_job_gets_fewer_extra_threads_with_less_ram_down_to_the_grant_of_before() {
+        assert_eq!(lone(cargo(), 0.0, 23.0), 11);
+        assert_eq!(lone(cargo(), 0.0, 18.0), 8);
+        assert_eq!(lone(cargo(), 0.0, 6.0), 8);
+        assert_eq!(lone(cargo(), 27.0, 6.0), 4, "the free cores, as before");
+        let heavy = Request {
+            ram_gb: Some(20.0),
+            ..cargo()
+        };
+        assert_eq!(lone(heavy, 0.0, 31.0), 13, "it was measured to need more");
+    }
+
+    #[test]
+    fn e3_the_ram_of_the_extra_threads_stays_reserved_as_long_as_the_job_runs() {
+        let (cfg, mut s) = (Config::default(), Scheduler::new());
+        s.enqueue(cargo(), 1000.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 31.0)), [15]);
+        // 3 GB as for any build that was never measured, and 7 threads of 2 GB.
+        for now in [1001.0, 1600.0] {
+            let free = s.capacity(&cfg, &env(now, 0.0, 31.0));
+            assert_eq!(free.ram_promised_gb, 17.0, "at {now}");
+        }
+    }
+
+    #[test]
+    fn e2_a_cargo_job_gets_no_extra_thread_while_a_job_waits() {
+        let mut s = Scheduler::new();
+        s.enqueue(cargo(), 1000.0, true);
+        s.enqueue(req(Kind::Lint), 1000.0, true);
+        let cfg = Config::default();
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0))[0], 8);
+    }
+
+    #[test]
+    fn e2_a_job_that_comes_later_finds_the_cores_it_found_before() {
+        let (cfg, mut s) = (Config::default(), Scheduler::new());
+        s.enqueue(cargo(), 1000.0, true);
+        let first = env(1000.0, 21.0 / 32.0 * 100.0, 31.0);
+        assert_eq!(workers(&mut s, &cfg, &first), [10]);
+        s.running[0].used_cores = Some(10.0);
+        s.enqueue(req(Kind::Lint), 1030.0, true);
+        let later = Env {
+            jobs_avg: 10.0,
+            named_cores: 21.0,
+            ..env(1030.0, 31.0 / 32.0 * 100.0, 31.0)
+        };
+        // 31 cores less 21 of other programs and the 8 of the cargo job: 2, its 2 more are lent.
+        assert_eq!(workers(&mut s, &cfg, &later), [2]);
+    }
+
+    #[test]
+    fn e2_lent_threads_that_fill_the_processor_hold_no_new_job() {
+        let (cfg, mut s) = (Config::default(), Scheduler::new());
+        s.enqueue(cargo(), 1000.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0)), [31]);
+        s.running[0].used_cores = Some(31.0);
+        s.enqueue(req(Kind::Lint), 1030.0, true);
+        let full = Env {
+            jobs_avg: 31.0,
+            named_cores: 0.0,
+            ..env(1030.0, 100.0, 200.0)
+        };
+        assert_eq!(workers(&mut s, &cfg, &full), [8]);
+    }
+
+    #[test]
+    fn e2_a_cargo_job_gets_no_extra_thread_while_another_cargo_job_works() {
+        let (cfg, mut s) = (Config::default(), Scheduler::new());
+        s.enqueue(cargo(), 1000.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0)), [31]);
+        s.enqueue(cargo(), 1001.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1001.0, 0.0, 200.0)), [8]);
+        // Beside a job that is none, it does.
+        let (mut s, lint) = (Scheduler::new(), req(Kind::Lint));
+        s.enqueue(lint, 1000.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0)), [8]);
+        s.enqueue(cargo(), 1001.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1001.0, 0.0, 200.0)), [23]);
+    }
+
+    #[test]
+    fn e2_lent_threads_hold_back_no_test_run() {
+        let (cfg, mut s) = (Config::default(), Scheduler::new());
+        s.enqueue(cargo(), 1000.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, 200.0)), [31]);
+        s.enqueue(elastic(40), 1001.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1001.0, 0.0, 200.0)), [23]);
+        // 8 of the cargo job, 23 and the floor of 12 are at most 1.5 workers a core.
+        s.enqueue(elastic(40), 1002.0, true);
+        assert_eq!(workers(&mut s, &cfg, &env(1002.0, 0.0, 200.0)), [12]);
+    }
+
+    #[test]
+    fn e4_every_other_job_is_granted_as_before() {
+        let job = |kind, command: &str| Request {
+            command: command.into(),
+            ..req(kind)
+        };
+        for (job, want) in [
+            (job(Kind::Build, "heavy.sh npm run build"), 8),
+            (job(Kind::Script, "heavy.sh bash verify.sh"), 8),
+            (job(Kind::Lint, "eslint ."), 8),
+            (job(Kind::Tsc, "tsc --noEmit"), 1),
+            (job(Kind::Jest, "jt.sh --rdb"), 8),
+            (
+                Request {
+                    max_workers: Some(4),
+                    ..cargo()
+                },
+                4,
+            ),
+        ] {
+            let command = job.command.clone();
+            assert_eq!(lone(job, 0.0, 200.0), want, "{command}");
+        }
     }
 }

@@ -184,9 +184,16 @@ sets the limits itself (`Config::set_limits`, owner 2026-12-22: values set by ha
 0.5 GB for 10 seconds the newest job that can start again goes back to the head of the queue; a gate and a job that could not start
 again are never stopped. Workers per jest run: the threads of the PC, the number of test files, the free cores and the free RAM
 decide; a real-database run (`rdb`), which shares one lane, and a build or another
-job get at most 8 unless they name a number. A job that does not fit does not hold back a smaller one behind it for the
+job get at most 8 unless they name a number, cargo aside (below). A job that does not fit does not hold back a smaller one behind it for the
 first five minutes it stands first in line. After that only quick jobs still pass it, three at a time: a check that usually ends within 30
 seconds and needs at most 1 GB, or a test run of one or two files without a database. Gates run alone and are never passed.
+
+**A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
+as the RAM carries them: 2 GB per thread, so 9 threads need 18 GB free above the reserve and 15 need 30 GB, and a job that
+was measured to need over 16 GB gets its extra threads from what is above that. It stays at 8 while another job waits or
+another cargo job works. The figure is careful: the heaviest cargo runs peaked at 15 GB with 8 threads, and none with more
+was measured. The RAM of the extra threads stays reserved while the job runs. Their cores are lent, not held: a job that
+comes later starts as beside a job with 8, and Windows shares the cores. A command that names `-j` keeps its number.
 
 **The order: priority, then the thread that started** (`Scheduler::arrange`, owner 2026-12-22). A higher priority goes first.
 Among equals the first job that came goes first, and when it starts, everything its thread has waiting comes next: a thread

@@ -163,15 +163,24 @@ pub fn usual_key(w: &Work) -> String {
 /// Whether a command of kind "build" builds something. `heavy.sh` calls every command it does not know a build; what is
 /// none counts as a script, which needs far less RAM.
 pub fn is_build(command: &str) -> bool {
+    words(command).any(|w| {
+        w == "build"
+            || w.starts_with("build:")
+            || w.starts_with("browser-check.")
+            || matches!(w, "cargo" | "msbuild")
+    })
+}
+
+/// Whether the command runs cargo, which takes as many threads as the grant says.
+pub fn uses_cargo(command: &str) -> bool {
+    words(command).any(|w| w == "cargo")
+}
+
+/// The words of a command without the gate script, each path as its file name.
+fn words(command: &str) -> impl Iterator<Item = &str> {
     strip_gate_script(command)
         .split(|c: char| c.is_whitespace() || "\"';&|()".contains(c))
         .map(file_name)
-        .any(|w| {
-            w == "build"
-                || w.starts_with("build:")
-                || w.starts_with("browser-check.")
-                || matches!(w, "cargo" | "msbuild")
-        })
 }
 
 /// What a script is known by when the same command never ran: its file name with the first plain word after it
