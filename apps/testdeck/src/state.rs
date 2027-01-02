@@ -2420,7 +2420,7 @@ mod tests {
     }
 
     /// Before #44 a PC of 31 GB kept 1 GB free and a script reserved its highest peak. Beside one script whose peaks are
-    /// all equal, no new job starts now that did not start then, whatever memory is free.
+    /// all equal, a new job that needs the same as before does not start now if it did not start then.
     #[test]
     fn a_pc_short_of_memory_starts_no_job_that_it_held_before() {
         let s = state_with(Arc::new(Recorder::default()));
