@@ -245,10 +245,11 @@ measured counts 3 GB for its first minute. A job whose RAM does not fit waits; w
 other job running it starts.
 
 **A script needs less** (owner 2026-12-22). A command through `heavy.sh` that is no build, type check or lint is a script.
-It reserves the highest of the last five runs of the same command, else of the same script file with the same first plain
+It reserves the median of the peaks of the last five runs (of two middle ones the higher) of the same command, else of the same script file with the same first plain
 word after it (`server` in `apps.mjs server`, `test` in `run.sh 59 test`; in any folder; not for a line that names the
 file twice), else of the same script file with any arguments, else of the scripts in the same folder; never measured,
-1 GB. Measured on 350 scripts: 0.3 GB too much on average, where the 3 GB of before were 1.8 GB too much.
+1 GB. A job that waits only because of memory reserved for running jobs says how much is reserved and how much
+is free.
 
 **The graphics card** (`gpu.rs`, issue #32). A job says it uses the card (`heavy.sh --gpu`, a project's
 `TEAM_TEST_GPU="1"`, Blender, a Godot without `--headless`: `core/gate/gpu-turn.sh`). One such job runs at a time
