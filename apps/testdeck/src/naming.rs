@@ -174,16 +174,17 @@ pub fn is_build(command: &str) -> bool {
         })
 }
 
-/// What a script is known by when the same command never ran: its file name without the arguments, then the folder it
-/// lies in. Its RAM is read from the last runs of either (`Core::expected_ram`).
-pub fn script_family(w: &Work) -> [Option<String>; 2] {
+/// What a script is known by when the same command never ran: its file name with the first plain word after it
+/// (`server`, `test`), its file name alone, then the folder it lies in. Its RAM is read from the last runs of the first
+/// of these that has any (`Core::expected_ram`). A line that names the file twice has no key with a word.
+pub fn script_family(w: &Work) -> [Option<String>; 3] {
     let line = strip_shell(strip_gate_script(w.command));
     let ends = [".mjs", ".cjs", ".js", ".ts", ".sh", ".py", ".ps1"];
     let file = line
         .split(|c: char| c.is_whitespace() || "\"';&|()=".contains(c))
         .find(|word| ends.iter().any(|end| word.ends_with(end)));
     let Some(file) = file else {
-        return [None, Some(folder_key(w.cwd))];
+        return [None, None, Some(folder_key(w.cwd))];
     };
     let name = file_name(file);
     let dir = file[..file.len() - name.len()].trim_end_matches(['/', '\\']);
@@ -191,7 +192,34 @@ pub fn script_family(w: &Work) -> [Option<String>; 2] {
         true => folder_key(dir),
         false => folder_key(&format!("{}/{dir}", w.cwd)),
     };
-    [Some(format!("script\t{name}")), Some(folder)]
+    // why: `x.mjs client` may need ten times what `x.mjs server` does; one of them is no guess for the other.
+    let word = first_word(line.split_once(file).map_or("", |(_, after)| after));
+    // why: in `x.mjs down && x.mjs run` the word of the first call says nothing about what the second needs.
+    let once = line.matches(name).count() == 1;
+    [
+        once.then(|| format!("script\t{name}\t{word}")),
+        Some(format!("script\t{name}")),
+        Some(folder),
+    ]
+}
+
+/// The first argument of lower-case letters and `-` that is no option, before the command ends; else empty.
+fn first_word(args: &str) -> &str {
+    for word in args.lines().next().unwrap_or_default().split_whitespace() {
+        if word.starts_with(['|', '&', ';', '<', '>']) || word.starts_with("2>") {
+            break;
+        }
+        let bare = word.trim_end_matches([';', ')']);
+        let plain = bare.trim_matches(['"', '\'']);
+        let letters = plain.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+        if letters && !plain.is_empty() && !plain.starts_with('-') {
+            return plain;
+        }
+        if bare.len() < word.len() {
+            break;
+        }
+    }
+    ""
 }
 
 /// `/d/a/b`, `D:\a\b\` and `d:/a/b` are one folder.
@@ -935,14 +963,21 @@ mod tests {
         };
         let hunt = r"D:\repo\hunt\b1086";
         let a = family("node c9-lostbin.mjs R5 6", hunt);
-        assert_eq!(a, ["script\tc9-lostbin.mjs", "folder\td:/repo/hunt/b1086"]);
+        assert_eq!(
+            a,
+            [
+                "script\tc9-lostbin.mjs\t",
+                "script\tc9-lostbin.mjs",
+                "folder\td:/repo/hunt/b1086"
+            ]
+        );
         assert_eq!(a, family("bash -c \"node ./c9-lostbin.mjs R7\"", hunt));
         assert_eq!(
             a,
             family("node /d/repo/hunt/b1086/c9-lostbin.mjs", r"D:\other")
         );
-        assert_eq!(family("node t3/map.mjs", r"D:\s")[1], "folder\td:/s/t3");
-        assert_eq!(family("npx playwright test", r"D:\s\")[1], "folder\td:/s");
+        assert_eq!(family("node t3/map.mjs", r"D:\s")[2], "folder\td:/s/t3");
+        assert_eq!(family("npx playwright test", r"D:\s\")[2], "folder\td:/s");
     }
 
     #[test]
