@@ -14,6 +14,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { slash } from './why-note.mjs';
+import { tally } from './cargo-test.mjs';
 
 // A build takes more per worker than jest (700 MB): `cargo test --no-run -j 4` of a middle-sized app peaked at 4.5 GB.
 const WORKER_MB = 1200;
@@ -287,13 +288,15 @@ function read(step, text) {
   for (let i = 0; i < all.length; i++) {
     const line = all[i];
     let m;
-    if ((m = STATUS.exec(line))) {
+    const summary = tally(line);
+    if (summary) {
+      // The `test result:` line behind it says the same totals (cargo-test.mjs): no program is open for it.
+      close();
+      total.passed += summary.passed;
+      total.failed += summary.failed;
+      total.skipped += summary.skipped;
+    } else if ((m = STATUS.exec(line))) {
       if (!GREEN.test(m[1])) nextest(i, m[2], m[3]);
-    } else if ((m = /^\s+Summary \[[^\]]*\] \d+(?:\/\d+)? tests? run: (.+)$/.exec(line))) {
-      const count = (words) => [...m[1].matchAll(new RegExp(`(\\d+) (?:${words})\\b`, 'g'))].reduce((n, x) => n + Number(x[1]), 0);
-      total.passed += count('passed');
-      total.failed += count('failed|exec failed|timed out');
-      total.skipped += count('skipped');
     } else if ((m = /^\s+Running (?:unittests )?(.+) \((.+)\)\s*$/.exec(line))) {
       const file = slash(m[1]);
       const program = path.basename(slash(m[2])).replace(/(-[0-9a-f]{16})?(\.exe)?$/, '').replace(/-/g, '_');

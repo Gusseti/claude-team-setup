@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 
 if (spawnSync('cargo', ['nextest', '--version']).status !== 0) {
   console.log('cargo-test: no cargo-nextest here, so nothing ran');
@@ -188,6 +189,54 @@ async function slipwayRun(ws, app, none) {
   check(await ws.run('slipway-why.mjs', [saved]), 1, [/a::red planted/, /panicked at crates.a.tests.red\.rs:3/, /two is not three/], 'why on a saved output');
 }
 
+// A workspace whose root is itself a package without a library: cargo takes its default-members there.
+async function rootPackage(ws, app) {
+  ws.write('Cargo.toml', manifest('app', '\n[workspace]\nmembers = ["crates/*"]\ndefault-members = [".", "crates/a"]\nresolver = "2"\n'));
+  ws.write('src/main.rs', 'fn main() {}\n#[test]\nfn in_app() {}\n#[test]\n#[ignore]\nfn later() {}\n');
+  ws.write('crates/a/src/lib.rs', LIB.replace('assert_eq!(a::two(), 2);', 'assert_eq!(a::two(), 9);'));
+  check(await ws.typed('cargo test --no-fail-fast', app), 101, [/6 tests run: 6 passed/, /src.lib\.rs - two \(line 1\)/], 'the doc test of a default member');
+  for (const left of ["--workspace --exclude '?'", "-p 'ap*'"]) {
+    const r = await ws.typed(`cargo test ${left} --no-fail-fast`, app);
+    check(r, 0, /1 tests? run: 1 passed/, `a pattern that leaves no library: ${left}`);
+    assert.doesNotMatch(r.out, /Doc-tests|no library targets/);
+  }
+  check(await ws.typed('cargo test -p app 2>&1 | grep "test result"', app), 0, /^test result: ok\. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;/m, 'an ignored test');
+  check(await ws.typed('cargo test -p app in_app 2>&1 | grep "test result"', app), 0, /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out;/m, 'a name filter');
+}
+
+// Agents filter for the `test result:` line, and the pipe's exit code is the filter's.
+async function filtered(ws, app) {
+  const programs = 'cargo test -p a --no-fail-fast --test one --test two --test three';
+  for (const command of [programs, `${programs} -q`]) {
+    check(await ws.typed(`${command} 2>&1 | grep 'test result: ok'`, app), 0, /^test result: ok\. 3 passed; 0 failed; 0 ignored; /m, command);
+  }
+  check(await ws.typed(`${programs} | grep 'test result: ok'`, app), 0, /^test result: ok\. 3 passed;/m, 'on stdout, as cargo prints it');
+  check(await ws.typed("cargo test -p a --no-fail-fast --test one --test red 2>&1 | grep 'test result'", { ...app, RED: '1' }), 0, /^test result: FAILED\. 1 passed; 1 failed; /m, 'a red run');
+
+  const { default: runner } = await import(pathToFileURL(`${gate}/runner-cargo.mjs`).href);
+  const log = ['     Running tests/one.rs (target/debug/deps/one-0123456789abcdef.exe)', '     Summary [   0.500s] 3 tests run: 3 passed, 0 skipped', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.500s'];
+  assert.strictEqual(runner.read({ top: dir, cwd: dir, targets: [] }, log.join('\n')).passed, 3, 'the total line is not counted a second time');
+}
+
+async function typedNextest(ws, two) {
+  const run = 'cargo nextest run -p a --no-fail-fast';
+  const peak = async (command, more, most, jobs = 2) => {
+    const r = await ws.typed(command, { ...two, ...more });
+    assert.deepStrictEqual([r.rc, r.peak, r.ran, r.jobs], [0, most, 4, jobs], `${command} ${JSON.stringify(more)}\n${r.out}`);
+  };
+  await peak(run, {}, 2);
+  await peak(`${run} -j 64 --build-jobs=64`, {}, 2);
+  await peak(`${run} --test-threads=num-cpus`, { NEXTEST_TEST_THREADS: '64' }, 2);
+  await peak(`${run} -j1 --build-jobs 1`, {}, 1, 1);
+  await peak(run, { NEXTEST_TEST_THREADS: '1' }, 1);
+  ws.write('.config/nextest.toml', '[profile.solo]\ntest-threads = 1\n');
+  await peak(`${run} -P solo`, {}, 1);
+  await peak(run, {}, 2);
+  ws.write('.config/nextest.toml', '[profile.default]\ntest-threads = 1\n');
+  await peak(run, { NEXTEST_TEST_THREADS: '64' }, 1);
+  ws.remove('.config');
+}
+
 (async () => { try {
   fs.mkdirSync(fwd('tmp'));
   write('gitconfig', '[user]\n name = t\n email = t@t\n[core]\n autocrlf = false\n');
@@ -198,6 +247,9 @@ async function slipwayRun(ws, app, none) {
     verdict(workspace('verdict'), app),
     asCargo(workspace('plain'), app),
     slipwayRun(workspace('slipway'), app, none),
+    rootPackage(workspace('root'), app),
+    filtered(workspace('filtered'), app),
+    typedNextest(workspace('nextest'), two),
   ]);
   console.log('cargo-test: ok');
 } catch (e) {
