@@ -12,10 +12,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { slash } from './why-note.mjs';
 
 // A build takes more per worker than jest (700 MB): `cargo test --no-run -j 4` of a middle-sized app peaked at 4.5 GB.
 const WORKER_MB = 1200;
+const CARGO_TEST = fileURLToPath(new URL('./cargo-test.mjs', import.meta.url));
 const VALUED = new Set(['-p', '--package', '--test', '--bin', '--example', '--bench', '--features', '-F', '--profile', '--target', '--target-dir', '--exclude', '-j', '--jobs', '--manifest-path', '--color', '--config', '-Z', '--message-format']);
 const CHOOSES = /^(-p.*|--package|--workspace|--all-targets|--test|--tests|--lib|--bins|--bin|--doc|--example|--examples|--bench|--benches|--manifest-path)(=|$)/;
 const WHOLE = /^(?:(.*)\/)?(?:Cargo\.lock|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
@@ -227,6 +229,8 @@ function plan(ctx) {
 // --- what failed, from libtest's and rustc's own words ---
 
 const PANIC = /^thread '.*'(?: \(\d+\))? panicked at (.+?):(\d+):\d+:\s*$/;
+const STATUS = /^\s*([A-Z][A-Z0-9 +_-]*?) \[[^\]]*\d+s\]\s+(?:\(\s*\d+\/\d+\)\s+)?(\S+) (\S+)$/;
+const GREEN = /^(PASS|SLOW|LEAK|SKIP|FLAKY)$/;
 
 function read(step, text) {
   const all = text.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/);
@@ -238,6 +242,35 @@ function read(step, text) {
     return { file: rel.startsWith('..') || path.isAbsolute(rel) ? slash(file) : rel, line: Number(line) };
   };
   const add = (f) => { if (!failures.some((x) => x.suite === f.suite && x.name === f.name && x.message === f.message && x.at?.file === f.at?.file && x.at?.line === f.at?.line)) failures.push(f); };
+
+  const failure = (name, block) => {
+    const panic = block.findIndex((l) => PANIC.test(l));
+    let said = panic < 0 ? block : block.slice(panic + 1);
+    // why: other notes say what is wrong (a #[should_panic] that did not panic).
+    const note = said.findIndex((l) => /^note: (run with|Some details)|^stack backtrace:/.test(l));
+    if (note >= 0) said = said.slice(0, note);
+    said = said.filter((l) => l.trim());
+    const found = panic < 0 ? block.map((l) => /did not panic as expected at (.+?):(\d+):\d+/.exec(l)).find(Boolean) : PANIC.exec(block[panic]);
+    const doc = /^(.+?) - .*\(line (\d+)\)$/.exec(name);
+    return { name: name.replace(/ - compile( fail)?$/, ''), message: (panic < 0 ? said.slice(-6) : said.slice(0, 8)).join('\n') || 'failed, and said nothing', ...(doc ? { at: at(doc[1], doc[2]) } : found ? { at: at(found[1], found[2]) } : {}) };
+  };
+
+  const source = (id) => {
+    const [pkg, program] = id.split('::');
+    const [kind, name] = program?.includes('/') ? program.split('/') : ['test', program];
+    return step.targets.find((t) => t.pkg === pkg && (program ? t.name === name && t.kind.includes(kind) : !t.kind.some((k) => /^(bin|test|example|bench|custom-build)$/.test(k))))?.src ?? id;
+  };
+  // why: nextest indents what a red test wrote, so its block ends at the next status line or unindented one.
+  const nextest = (i, id, name) => {
+    const block = [];
+    while (++i < all.length && !STATUS.test(all[i]) && !/^\S|^\s+(Summary \[|Doc-tests )/.test(all[i])) block.push(all[i].replace(/^ {1,4}/, ''));
+    const err = block.findIndex((l) => /^\s*stderr (───|---)/.test(l));
+    const panicked = block.some((l) => PANIC.test(l) || l.includes('did not panic as expected'));
+    const how = block.filter((l) => /^\s*- with /.test(l)).map((l) => l.trim());
+    const rest = panicked || err < 0 ? block : block.slice(err + 1);
+    const found = failure(name, rest.filter((l) => !/^\s*(stdout|stderr) (───|---)/.test(l)));
+    add({ suite: source(id), ...found, ...(how.length && !panicked ? { message: [...how, found.message].join('\n') } : {}) });
+  };
 
   let part = null; // the test program whose output this is
   const close = () => {
@@ -254,7 +287,14 @@ function read(step, text) {
   for (let i = 0; i < all.length; i++) {
     const line = all[i];
     let m;
-    if ((m = /^\s+Running (?:unittests )?(.+) \((.+)\)\s*$/.exec(line))) {
+    if ((m = STATUS.exec(line))) {
+      if (!GREEN.test(m[1])) nextest(i, m[2], m[3]);
+    } else if ((m = /^\s+Summary \[[^\]]*\] \d+(?:\/\d+)? tests? run: (.+)$/.exec(line))) {
+      const count = (words) => [...m[1].matchAll(new RegExp(`(\\d+) (?:${words})\\b`, 'g'))].reduce((n, x) => n + Number(x[1]), 0);
+      total.passed += count('passed');
+      total.failed += count('failed|exec failed|timed out');
+      total.skipped += count('skipped');
+    } else if ((m = /^\s+Running (?:unittests )?(.+) \((.+)\)\s*$/.exec(line))) {
       const file = slash(m[1]);
       const program = path.basename(slash(m[2])).replace(/(-[0-9a-f]{16})?(\.exe)?$/, '').replace(/-/g, '_');
       open(file, step.targets.filter((t) => t.name.replace(/-/g, '_') === program && (t.src === file || t.src.endsWith(`/${file}`))));
@@ -283,15 +323,7 @@ function read(step, text) {
       const name = m[1];
       const block = [];
       while (i + 1 < all.length && !/^---- .+ stdout ----$|^failures:$|^test result: /.test(all[i + 1])) block.push(all[++i]);
-      const panic = block.findIndex((l) => PANIC.test(l));
-      let said = panic < 0 ? block : block.slice(panic + 1);
-      // Other notes say why a test is red (a #[should_panic] that did not).
-      const note = said.findIndex((l) => /^note: (run with|Some details)|^stack backtrace:/.test(l));
-      if (note >= 0) said = said.slice(0, note);
-      said = said.filter((l) => l.trim());
-      const found = panic < 0 ? block.map((l) => /did not panic as expected at (.+?):(\d+):\d+/.exec(l)).find(Boolean) : PANIC.exec(block[panic]);
-      const doc = /^(.+?) - .*\(line (\d+)\)$/.exec(name);
-      part.found.push({ name: name.replace(/ - compile( fail)?$/, ''), message: (panic < 0 ? said.slice(-6) : said.slice(0, 8)).join('\n') || 'failed, and said nothing', ...(doc ? { at: at(doc[1], doc[2]) } : found ? { at: at(found[1], found[2]) } : {}) });
+      part.found.push(failure(name, block));
     }
   }
   close();
@@ -303,13 +335,4 @@ function workers(n, env) {
   return { CARGO_BUILD_JOBS: most('CARGO_BUILD_JOBS'), RUST_TEST_THREADS: most('RUST_TEST_THREADS'), CARGO_TERM_COLOR: 'never' };
 }
 
-/** The caller's own -j and --test-threads, held to the workers the run was given. */
-function argv(list, n) {
-  const held = (v) => (Number(v) > 0 ? String(Math.min(n, Number(v))) : v);
-  return list.map((a, i) => {
-    if (/^(-j|--jobs|--test-threads)$/.test(list[i - 1] ?? '')) return held(a);
-    return a.replace(/^(-j|--jobs=|--test-threads=)(\d+)$/, (_, flag, v) => flag + held(v));
-  });
-}
-
-export default { tool: 'cargo', used: (ctx) => manifests(ctx.top).length > 0, plan, workers, argv, read };
+export default { tool: 'cargo', used: (ctx) => manifests(ctx.top).length > 0, plan, workers, argv: (list) => [process.execPath, CARGO_TEST, ...list.slice(1)], read };

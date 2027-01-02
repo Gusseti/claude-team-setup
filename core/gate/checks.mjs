@@ -46,13 +46,19 @@ export function told(message) {
   return (got.length ? got : lines).slice(0, 12).map((l) => l.trim().slice(0, 300));
 }
 
-/** Of output that is no jest result: the error lines of tsc and the linters (with the file they stand under), else the last 20. */
+/** why: output that is no jest result gets the error lines of tsc, the linters and Rust tests, else its last 20. */
 function plainFaults(out) {
   const rows = bare(out).split(/\r?\n/).filter((l) => l.trim() && !/^(queue|testdeck|slipway|nap): /.test(l));
   const bad = [];
   let file = '';
-  for (const l of rows) {
-    if (/^\S.*\.[cm]?[jt]sx?$/.test(l)) file = l;
+  for (const [i, l] of rows.entries()) {
+    if (/panicked at .+:\d+:\d+:$/.test(l)) {
+      const said = rows.slice(i + 1, i + 4);
+      const end = said.findIndex((x) => /^\s*note: /.test(x));
+      if (!bad.includes(l)) bad.push(l, ...said.slice(0, end < 0 ? 3 : end));
+    } else if (/^\s*FAIL \[|^\s*---- .+ stdout ----$/.test(l)) {
+      if (!bad.includes(l)) bad.push(l);
+    } else if (/^\S.*\.[cm]?[jt]sx?$/.test(l)) file = l;
     else if (/error TS\d+|^\s+\d+:\d+\s+error\s|^\s*[×✖]\s|╭─\[/.test(l)) {
       if (file && /^\s+\d+:\d+/.test(l)) { bad.push(file); file = ''; }
       bad.push(l);
