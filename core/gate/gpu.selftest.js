@@ -187,7 +187,8 @@ for ((i = 0; i < 600; i++)); do [ ! -e "$TMPDIR/go-$1" ] || break; sleep 0.1; do
 echo "$1-" >> "$TMPDIR/order"
 `, { mode: 0o755 });
   const key = Object.keys(it.env).find((k) => k.toUpperCase() === 'PATH');
-  it.env[key] = bin + path.delimiter + it.env[key];
+  const real = it.env[key].split(path.delimiter).filter((d) => !['cargo-nextest', 'cargo-nextest.exe'].some((n) => fs.existsSync(path.join(d, n))));
+  it.env[key] = [bin, ...real].join(path.delimiter);
   return it;
 }
 

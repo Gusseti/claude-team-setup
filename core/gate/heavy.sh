@@ -20,6 +20,12 @@ if [ -n "$cargo" ] && [ -n "${TD_WORKERS:-}" ]; then
     { [ "${!v:-0}" -gt 0 ] && [ "${!v}" -le "$TD_WORKERS" ]; } 2>/dev/null || export "$v=$TD_WORKERS"
   done
 fi
+# why: an exported function reaches `bash -c` too: a typed `cargo test` runs its test programs side by side, and a typed
+# `cargo nextest` is held to the grant (it does not read RUST_TEST_THREADS).
+if [ -n "$cargo" ] && command -v cargo-nextest >/dev/null 2>&1; then
+  TD_CARGO_TEST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && { pwd -W 2>/dev/null || pwd; })/cargo-test.mjs"; export TD_CARGO_TEST
+  cargo() { case " $* " in *" test "*|*" t "*|*" nextest "*) node "$TD_CARGO_TEST" "$@" ;; *) command cargo "$@" ;; esac; }; export -f cargo
+fi
 # Vitest takes every core but one, and these variables beat its config and its command line: hold it to the grant. Where
 # one file at a time, or fewer workers, are asked for anywhere in the repository, the run gets that number: an npm script
 # hides which of them it is, so the smallest counts. Vitest 2 reads the older names.
