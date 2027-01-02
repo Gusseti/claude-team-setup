@@ -204,5 +204,5 @@ async function slipwayRun(ws, app, none) {
   console.error(e.message);
   process.exitCode = 1;
 } finally {
-  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* left in the temp folder */ }
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
 } })();
