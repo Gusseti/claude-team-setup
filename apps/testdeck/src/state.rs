@@ -458,21 +458,15 @@ impl Core {
         self.job_stats.get(&key).map(|(secs, runs)| secs / runs)
     }
 
-    /// The RAM to reserve for this lint, type check or build: its highest peak of the last runs. For a script the median
-    /// of them (of the two middle ones the upper), since one script may do light and heavy work; for a script that never
-    /// ran, from the runs of `naming::script_family`.
+    /// The RAM to reserve for this lint, type check, build or script: its highest peak of the last runs; for a script
+    /// that never ran, the one of `naming::script_family`.
     fn expected_ram(&self, req: &Request) -> Option<f32> {
         if !flat_ram(req.kind) {
             return None;
         }
         let keys = crate::naming::peak_keys(&req.into());
         let peaks = keys.iter().find_map(|key| self.job_peaks.get(key))?;
-        if req.kind != Kind::Script {
-            return peaks.iter().copied().reduce(f32::max);
-        }
-        let mut sorted = peaks.clone();
-        sorted.sort_by(f32::total_cmp);
-        sorted.get(sorted.len() / 2).copied()
+        peaks.iter().copied().reduce(f32::max)
     }
 
     /// Usually done within half a minute with at most 1 GB, or a test run of one or two files without a database.
@@ -2388,35 +2382,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(sched.admit(&Config::default(), &env).len(), 2);
-    }
-
-    #[test]
-    fn a_script_reserves_the_median_of_its_peaks_and_a_build_the_highest() {
-        let s = state_with(Arc::new(Recorder::default()));
-        let mut c = s.lock();
-        for (kind, peaks, gb) in [
-            (Kind::Script, vec![0.4, 5.0, 0.6, 0.5, 4.0], 0.6),
-            (Kind::Script, vec![4.0, 0.5, 2.0, 1.0], 2.0),
-            (Kind::Script, vec![3.0], 3.0),
-            (Kind::Build, vec![0.4, 5.0, 0.6], 5.0),
-            (Kind::Lint, vec![0.4, 5.0, 0.6], 5.0),
-        ] {
-            let mut req = Request {
-                kind,
-                command: match kind {
-                    Kind::Script => "heavy.sh bash warm.sh",
-                    Kind::Lint => "heavy.sh npx oxlint .",
-                    _ => "heavy.sh cargo build",
-                }
-                .into(),
-                ..request(None)
-            };
-            c.job_peaks.clear();
-            c.job_peaks
-                .insert(crate::naming::usual_key(&(&req).into()), peaks.clone());
-            c.prepare(&mut req);
-            assert_eq!(req.ram_gb, Some(gb), "{kind:?} {peaks:?}");
-        }
     }
 
     /// Half a minute and 1 GB for a check; one or two files without a database for a test run.
