@@ -2,7 +2,7 @@
 //! and `hold` in `/status`), and whether the PC has room for another agent team (`room_for_team`).
 use crate::guard::IDLE_SECS;
 use crate::others::Part;
-use crate::scheduler::{Kind, Running, Secs};
+use crate::scheduler::{Kind, Running, Secs, RESERVED_END};
 use crate::state::Core;
 
 /// Memory another agent team needs: its own programs (about 1 GB, measured 2026-12-22) and one job. Free RAM is the
@@ -161,6 +161,11 @@ fn cause(c: &Core, why: &str) -> String {
     if why.starts_with("Waits for the graphics card") {
         return why.into();
     }
+    if why.ends_with(RESERVED_END) {
+        if let Some((_, numbers)) = why.split_once(". ") {
+            return format!("Memory is reserved, not full: {numbers}");
+        }
+    }
     let others = &c.load.others.groups;
     if why.contains("GB") {
         let jobs: f32 = c.sched.running.iter().map(|r| r.ram_gb).sum();
@@ -201,6 +206,7 @@ fn cause(c: &Core, why: &str) -> String {
 mod tests {
     use super::*;
     use crate::others::Group;
+    use crate::scheduler::{Env, Request};
     use crate::state::{AppState, Deps, LoadPoint, Shared};
 
     fn state() -> Shared {
@@ -255,6 +261,60 @@ mod tests {
         assert!(sentence(&s.lock()).contains(near));
         s.lock().sched.paused = true;
         assert_eq!(sentence(&s.lock()), "The queue is paused.");
+    }
+
+    #[test]
+    fn the_sentence_says_that_memory_is_reserved_and_not_full() {
+        let s = state();
+        wait(
+            &s,
+            "b1",
+            1,
+            "Waits for memory: needs 4.8 GB. 10.5 GB is free, but 7.0 GB of it is reserved for running jobs that do not use it yet.",
+        );
+        assert_eq!(
+            sentence(&s.lock()),
+            "Memory is reserved, not full: 10.5 GB is free, but 7.0 GB of it is reserved for running jobs that do not use it yet."
+        );
+    }
+
+    /// More is reserved than is free: no number of GB "of it" is named, by the job or by the header.
+    #[test]
+    fn no_more_memory_is_said_to_be_reserved_than_is_free() {
+        for (kept, said) in [
+            (0.0, "6.0 GB is free, but all of it is"),
+            (
+                3.0,
+                "6.0 GB is free (3.0 GB of it always stays free), but all the rest is",
+            ),
+        ] {
+            let s = state();
+            let mut c = s.lock();
+            let cfg = crate::config::Config {
+                ram_free_min_gb: kept,
+                ..Default::default()
+            };
+            let at = |ram_free_gb| Env {
+                ram_free_gb,
+                cores: 32,
+                ..Default::default()
+            };
+            for (gb, free) in [(7.0, 30.0), (2.0, 6.0)] {
+                let mut req: Request =
+                    serde_json::from_value(serde_json::json!({ "kind": "script",
+                    "cwd": "", "command": "node a.mjs", "requester": "x", "priority": 0 }))
+                    .unwrap();
+                req.ram_gb = Some(gb);
+                c.sched.enqueue(req, 0.0, true);
+                c.sched.admit(&cfg, &at(free));
+            }
+            let why = format!("{said} reserved for running jobs that do not use it yet.");
+            assert_eq!(
+                c.sched.queue[0].why,
+                format!("Waits for memory: needs 2.0 GB. {why}")
+            );
+            assert_eq!(sentence(&c), format!("Memory is reserved, not full: {why}"));
+        }
     }
 
     #[test]

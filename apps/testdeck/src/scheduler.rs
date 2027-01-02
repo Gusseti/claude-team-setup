@@ -397,7 +397,34 @@ fn least_workers(cfg: &Config, r: &Running) -> u32 {
         .max(1)
 }
 
-fn waits_for_memory(cfg: &Config, need: f32, free: f32) -> String {
+/// How `why` ends when the job would fit without what is reserved; `hold.rs` knows it by this.
+pub const RESERVED_END: &str = "reserved for running jobs that do not use it yet.";
+
+fn reserved_memory(cfg: &Config, need: f32, free: &Capacity) -> Option<String> {
+    let unreserved = free.ram_free_gb + free.ram_promised_gb;
+    (free.ram_promised_gb > 0.0 && unreserved >= need).then(|| {
+        let kept = match cfg.ram_free_min_gb > 0.0 {
+            true => format!(" ({:.1} GB of it always stays free)", cfg.ram_free_min_gb),
+            false => String::new(),
+        };
+        // Running jobs may have more reserved than is free: then no number of GB "of it" is true.
+        let reserved = match free.ram_promised_gb > unreserved {
+            false => format!("{:.1} GB of it", free.ram_promised_gb),
+            true if kept.is_empty() => "all of it".into(),
+            true => "all the rest".into(),
+        };
+        format!(
+            "Waits for memory: needs {need:.1} GB. {:.1} GB is free{kept}, but {reserved} is {RESERVED_END}",
+            unreserved + cfg.ram_free_min_gb
+        )
+    })
+}
+
+fn waits_for_memory(cfg: &Config, need: f32, capacity: &Capacity) -> String {
+    if let Some(why) = reserved_memory(cfg, need, capacity) {
+        return why;
+    }
+    let free = capacity.ram_free_gb;
     let above = if cfg.ram_free_min_gb > 0.0 {
         format!(" above the {:.1} GB reserve", cfg.ram_free_min_gb)
     } else {
@@ -748,13 +775,13 @@ impl Scheduler {
             return Ok(min);
         }
         Err(if !ram_ok && flat_ram(kind) {
-            waits_for_memory(cfg, ram_need, free.ram_free_gb)
+            waits_for_memory(cfg, ram_need, &free)
         } else if !ram_ok {
-            format!(
+            reserved_memory(cfg, ram_need, &free).unwrap_or_else(|| format!(
                 "Needs {ram_need:.1} GB of RAM above the {:.1} GB reserve; {:.1} GB is free for it.",
                 cfg.ram_free_min_gb,
                 free.ram_free_gb.max(0.0)
-            )
+            ))
         } else if !cpu_ok {
             busy_cpu()
         } else {
@@ -776,7 +803,7 @@ impl Scheduler {
         let ram_need = floor as f32 * FLOOR_WORKER_GB;
         let ram_fits = free.ram_free_gb >= ram_need;
         if !ram_fits && !alone {
-            return Err(waits_for_memory(cfg, ram_need, free.ram_free_gb));
+            return Err(waits_for_memory(cfg, ram_need, free));
         }
         let at_work = self.running.iter().filter(|r| !r.idle);
         let held: u32 = at_work.map(|r| r.workers - lent_threads(r)).sum();
@@ -1567,7 +1594,10 @@ mod tests {
         let mut s = queued(&[Kind::Jest; 3]);
         // 10.5 GB: 7.5 above the reserve. 8 workers take 6, the next gets 2 workers from the 1.5 left.
         assert_eq!(workers(&mut s, &cfg(), &env(1000.0, 0.0, 10.5)), [8, 2]);
-        assert!(s.queue[0].why.contains("RAM"), "{}", s.queue[0].why);
+        assert_eq!(
+            s.queue[0].why,
+            "Waits for memory: needs 1.5 GB. 10.5 GB is free (3.0 GB of it always stays free), but 7.5 GB of it is reserved for running jobs that do not use it yet."
+        );
         // What a job uses already is gone from the free RAM, so it is no longer promised.
         s.running[0].ram_gb = 6.0;
         let promised =
@@ -2170,7 +2200,7 @@ mod tests {
         assert_eq!(s.running[1].req.suites, Some(1));
         assert_eq!(
             s.queue[0].why,
-            "Waits for memory: needs 4.8 GB, 3.1 GB is free."
+            "Waits for memory: needs 4.8 GB. 8.0 GB is free, but 4.9 GB of it is reserved for running jobs that do not use it yet."
         );
         s.enqueue(small_job(), 1100.0, true);
         assert_eq!(s.admit(&cfg, &env(1300.0, 0.0, 3.2)).len(), 1);
@@ -2267,7 +2297,7 @@ mod tests {
         assert_eq!(s.admit(&cfg, &env(1000.0, 0.0, 5.0)).len(), 1);
         assert_eq!(
             s.queue[0].why,
-            "Waits for memory: needs 3.0 GB, 2.0 GB is free."
+            "Waits for memory: needs 3.0 GB. 5.0 GB is free, but 3.0 GB of it is reserved for running jobs that do not use it yet."
         );
         let mut s = Scheduler::new();
         s.enqueue(lint(Some(11.7)), 1000.0, true);
@@ -2276,7 +2306,7 @@ mod tests {
         assert!(s.admit(&cfg, &env(1001.0, 0.0, 13.0)).is_empty());
         assert_eq!(
             s.queue[0].why,
-            "Waits for memory: needs 11.7 GB, 1.3 GB is free."
+            "Waits for memory: needs 11.7 GB. 13.0 GB is free, but 11.7 GB of it is reserved for running jobs that do not use it yet."
         );
         // A measured peak stays reserved while the job runs, not only for its first minute.
         s.running[0].ram_gb = 4.0;
@@ -2452,6 +2482,32 @@ mod tests {
         let urgent = s.enqueue(urgent, 1007.0, true);
         s.admit(&modern(), &full(1008.0));
         assert_eq!(order(&s), [urgent, 4, 6, 5, 3]);
+    }
+
+    #[test]
+    fn a_job_that_only_reservations_hold_says_how_much_is_reserved_and_free() {
+        let cfg = Config {
+            ram_free_min_gb: 0.0,
+            ..Config::default()
+        };
+        let mut s = Scheduler::new();
+        let env = Env {
+            now: 0.0,
+            ram_free_gb: 10.5,
+            cores: 32,
+            ..Default::default()
+        };
+        let script = |gb| Request {
+            ram_gb: Some(gb),
+            ..req(Kind::Script)
+        };
+        s.enqueue(script(7.0), 0.0, true);
+        s.enqueue(script(4.8), 0.0, true);
+        assert_eq!(s.admit(&cfg, &env).len(), 1);
+        assert_eq!(
+            s.queue[0].why,
+            "Waits for memory: needs 4.8 GB. 10.5 GB is free, but 7.0 GB of it is reserved for running jobs that do not use it yet."
+        );
     }
 
     /// The set of a cannot start for memory: the others fill the PC, and a's job keeps the first place.
@@ -2748,17 +2804,25 @@ mod tests {
         }
     }
 
+    /// The numbers of the cargo tests are written for 1 GB kept free.
+    fn cargo_cfg() -> Config {
+        Config {
+            ram_free_min_gb: 1.0,
+            ..Config::default()
+        }
+    }
+
     /// The threads `job` starts with alone on a PC of 32 threads and 32 GB where other programs keep `busy` cores.
     fn lone(job: Request, busy: f32, ram_free_gb: f32) -> u32 {
         let mut s = Scheduler::new();
         s.enqueue(job, 1000.0, true);
         let at = env(1000.0, busy / 32.0 * 100.0, ram_free_gb);
-        s.admit(&Config::default(), &at)[0].1
+        s.admit(&cargo_cfg(), &at)[0].1
     }
 
     #[test]
     fn e1_a_cargo_job_on_an_idle_pc_gets_the_threads_that_the_free_ram_and_cores_carry() {
-        // The reserve of this PC is 1 GB. 16 GB for the 8 threads of before, 3 for each thread more.
+        // 1 GB kept free. 16 GB for the 8 threads of before, 3 for each thread more.
         assert_eq!(lone(cargo(), 0.0, 25.0), 10);
         assert_eq!(lone(cargo(), 0.0, 29.0), 12);
         assert_eq!(lone(cargo(), 22.0, 29.0), 9, "no more than the free cores");
@@ -2784,7 +2848,7 @@ mod tests {
     fn e2_the_extra_threads_reserve_no_ram() {
         // As any build: 3 GB for a minute when it was never measured, its measured peak as long as it runs.
         for (peak, young, old) in [(None, 3.0, 0.0), (Some(11.0), 11.0, 11.0)] {
-            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let (cfg, mut s) = (cargo_cfg(), Scheduler::new());
             let job = Request {
                 ram_gb: peak,
                 ..cargo()
@@ -2814,7 +2878,7 @@ mod tests {
             (31.0, 12, peak(req(Kind::Tsc), 6.0), 1),
             (31.0, 12, peak(npm, 8.0), 8),
         ] {
-            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let (cfg, mut s) = (cargo_cfg(), Scheduler::new());
             s.enqueue(peak(cargo(), 11.0), 1000.0, true);
             assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, free)), [threads]);
             s.running[0].ram_gb = 6.0;

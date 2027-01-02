@@ -1327,7 +1327,7 @@ mod tests {
                     "Changes apply at once",
                     "How hard tests may work",
                     "Slipway decides this by itself",
-                    "1 core and 1.0 GB of memory stay free",
+                    "1 core and 3.2 GB of memory stay free",
                     "Release gates",
                     "A gate takes the whole PC",
                     "A gate goes first",

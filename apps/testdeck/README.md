@@ -180,7 +180,8 @@ tray or `slipway allow`) gives it its place, and it runs alone as always. Nobody
 
 A job starts when its cores fit in the free cores and its RAM fits above the reserve (`scheduler.rs`). Slipway
 sets the limits itself (`Config::set_limits`, owner 2026-12-22: values set by hand went wrong), so Settings and
-`config.toml` have none: 1 core and 1 GB of RAM stay free (more RAM on a PC with over 32 GB), and when free RAM stays under
+`config.toml` have none: 1 core and a tenth of the RAM, at least 1 and at most 4 GB (3.1 GB on a PC with 31 GB),
+stay free (#44: more room after the PC froze, cause not proven; the price is longer waits), and when free RAM stays under
 0.5 GB for 10 seconds the newest job that can start again goes back to the head of the queue; a gate and a job that could not start
 again are never stopped. Workers per jest run: the threads of the PC, the number of test files, the free cores and the free RAM
 decide; a real-database run (`rdb`), which shares one lane, and a build or another
@@ -190,8 +191,8 @@ seconds and needs at most 1 GB, or a test run of one or two files without a data
 
 **A cargo job may get more than 8 threads** (`Scheduler::cargo_threads`, issue #42). Alone it gets the free cores, as far
 as the RAM carries them: the job is counted with its expected peak, at least 16 GB, and each thread above 8 with 3 GB
-more. An idle PC of 32 threads with 31 GB (1 GB reserve) so starts it with 8 threads below 20 GB free, 9 from 20 GB, 10
-from 23 GB, 11 from 26 GB and 12, the most there, from 29 GB. A job that was measured to need over 16 GB gets its extra
+more. An idle PC of 32 threads with 31 GB (3.1 GB reserve) so starts it with 8 threads below 22 GB free, 9 from about
+22 GB, 10 from about 25 GB and 11 from about 28 GB; 12 would need about 31 GB free. A job that was measured to need over 16 GB gets its extra
 threads from what is above its peak. It stays at 8 while another job waits or a build or a script works, since a script
 may run cargo unseen. The measured peaks do not follow the thread count (8.4 to 8.9 GB for the same kind of `cargo test`
 run with 3 to 8 threads); the heaviest cargo run peaked at 20.9 GB with 8 threads (history.db id 91019, 2027-01-02).
@@ -245,10 +246,11 @@ measured counts 3 GB for its first minute. A job whose RAM does not fit waits; w
 other job running it starts.
 
 **A script needs less** (owner 2026-12-22). A command through `heavy.sh` that is no build, type check or lint is a script.
-It reserves the highest of the last five runs of the same command, else of the same script file with the same first plain
+It reserves the median of the peaks of the last five runs (of two middle ones the higher) of the same command, else of the same script file with the same first plain
 word after it (`server` in `apps.mjs server`, `test` in `run.sh 59 test`; in any folder; not for a line that names the
 file twice), else of the same script file with any arguments, else of the scripts in the same folder; never measured,
-1 GB. Measured on 350 scripts: 0.3 GB too much on average, where the 3 GB of before were 1.8 GB too much.
+1 GB. A job that waits only because of memory reserved for running jobs says how much is reserved and how much
+is free; when more is reserved than is free, it says that all of it is.
 
 **The graphics card** (`gpu.rs`, issue #32). A job says it uses the card (`heavy.sh --gpu`, a project's
 `TEAM_TEST_GPU="1"`, Blender, a Godot without `--headless`: `core/gate/gpu-turn.sh`). One such job runs at a time
@@ -273,9 +275,9 @@ gave the smaller job about two fifths, against one fifth without the weight.
 **A test run grows and shrinks while it runs** (`Scheduler::rebalance`, owner 2026-12-19). Such a run asks
 `POST /workers` every second and a half how many workers it may use (`core/gate/testdeck-runner.js`). Free cores go to
 these runs, the smallest first; while a job waits, each gives back what is above its floor, and a worker ends between two
-test files. Growth above the floor needs 0.5 GB of free RAM per worker above 2 GB, half of it at a time; below 1 GB the
-largest run above its floor gives one worker back every 10 seconds. With "Cores kept for you" at 0 the jobs run at low
-priority, so the programs you use come first.
+test files. Growth above the floor needs 0.5 GB of free RAM per worker above what is kept free (at least 2 GB), half of it at a
+time; below half of that the largest run above its floor gives one worker back every 10 seconds. With "Cores kept for
+you" at 0 the jobs run at low priority, so the programs you use come first.
 
 Free cores are the cores of the PC, minus:
 
