@@ -407,10 +407,15 @@ fn reserved_memory(cfg: &Config, need: f32, free: &Capacity) -> Option<String> {
             true => format!(" ({:.1} GB of it always stays free)", cfg.ram_free_min_gb),
             false => String::new(),
         };
+        // Running jobs may have more reserved than is free: then no number of GB "of it" is true.
+        let reserved = match free.ram_promised_gb > unreserved {
+            false => format!("{:.1} GB of it", free.ram_promised_gb),
+            true if kept.is_empty() => "all of it".into(),
+            true => "all the rest".into(),
+        };
         format!(
-            "Waits for memory: needs {need:.1} GB. {:.1} GB is free{kept}, but {:.1} GB of it is {RESERVED_END}",
-            unreserved + cfg.ram_free_min_gb,
-            free.ram_promised_gb
+            "Waits for memory: needs {need:.1} GB. {:.1} GB is free{kept}, but {reserved} is {RESERVED_END}",
+            unreserved + cfg.ram_free_min_gb
         )
     })
 }
@@ -2799,17 +2804,25 @@ mod tests {
         }
     }
 
+    /// The numbers of the cargo tests are written for 1 GB kept free.
+    fn cargo_cfg() -> Config {
+        Config {
+            ram_free_min_gb: 1.0,
+            ..Config::default()
+        }
+    }
+
     /// The threads `job` starts with alone on a PC of 32 threads and 32 GB where other programs keep `busy` cores.
     fn lone(job: Request, busy: f32, ram_free_gb: f32) -> u32 {
         let mut s = Scheduler::new();
         s.enqueue(job, 1000.0, true);
         let at = env(1000.0, busy / 32.0 * 100.0, ram_free_gb);
-        s.admit(&Config::default(), &at)[0].1
+        s.admit(&cargo_cfg(), &at)[0].1
     }
 
     #[test]
     fn e1_a_cargo_job_on_an_idle_pc_gets_the_threads_that_the_free_ram_and_cores_carry() {
-        // The reserve of this PC is 1 GB. 16 GB for the 8 threads of before, 3 for each thread more.
+        // 1 GB kept free. 16 GB for the 8 threads of before, 3 for each thread more.
         assert_eq!(lone(cargo(), 0.0, 25.0), 10);
         assert_eq!(lone(cargo(), 0.0, 29.0), 12);
         assert_eq!(lone(cargo(), 22.0, 29.0), 9, "no more than the free cores");
@@ -2835,7 +2848,7 @@ mod tests {
     fn e2_the_extra_threads_reserve_no_ram() {
         // As any build: 3 GB for a minute when it was never measured, its measured peak as long as it runs.
         for (peak, young, old) in [(None, 3.0, 0.0), (Some(11.0), 11.0, 11.0)] {
-            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let (cfg, mut s) = (cargo_cfg(), Scheduler::new());
             let job = Request {
                 ram_gb: peak,
                 ..cargo()
@@ -2865,7 +2878,7 @@ mod tests {
             (31.0, 12, peak(req(Kind::Tsc), 6.0), 1),
             (31.0, 12, peak(npm, 8.0), 8),
         ] {
-            let (cfg, mut s) = (Config::default(), Scheduler::new());
+            let (cfg, mut s) = (cargo_cfg(), Scheduler::new());
             s.enqueue(peak(cargo(), 11.0), 1000.0, true);
             assert_eq!(workers(&mut s, &cfg, &env(1000.0, 0.0, free)), [threads]);
             s.running[0].ram_gb = 6.0;

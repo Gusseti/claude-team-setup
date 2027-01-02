@@ -164,9 +164,10 @@ impl Config {
         // Only a processor that is full for 10 seconds holds a new job, and for at most 2 minutes. The workers of all jobs are at
         // most 1.5 per core anyway, and the replay of 2026-12-22 waited as long with 85.
         self.cpu_threshold = 100.0;
-        // Replay of 675 jobs on 31 GB: with 2 GB the median wait was 245 s instead of 89 s; with 0.5 GB it was 54 s, but no memory
-        // was left for 10 minutes instead of 5.
-        self.ram_free_min_gb = (ram_gb / 32.0).clamp(1.0, 4.0);
+        // A tenth of the RAM, 3.1 GB on 31 GB: the owner wants more room after the PC froze (#44, cause not proven). It costs
+        // waiting: in a replay of 675 jobs on 31 GB, made before this, the median wait was 89 s with 1 GB kept free and 245 s
+        // with 2 GB; with 0.5 GB it was 54 s, but no memory was left for 10 minutes instead of 5. 3.1 GB was not replayed.
+        self.ram_free_min_gb = (ram_gb / 10.0).clamp(1.0, 4.0);
         self.ram_kill_free_gb = 0.5;
         // Measured: a jest worker and its share of the parent.
         self.ram_per_worker_gb = 0.4;
@@ -301,8 +302,9 @@ mod tests {
             let cores = (c.cores_reserved, c.cores_reserved_user);
             (cores, c.max_workers_per_job, c.ram_free_min_gb)
         };
-        assert_eq!(limits(8, 16.0), ((1, 2), 8, 1.0));
-        assert_eq!(limits(32, 31.2), ((1, 4), 32, 1.0));
+        assert_eq!(limits(4, 8.0), ((1, 2), 4, 1.0));
+        assert_eq!(limits(8, 16.0), ((1, 2), 8, 1.6));
+        assert_eq!(limits(32, 31.0), ((1, 4), 32, 3.1));
         assert_eq!(limits(64, 128.0), ((1, 8), 64, 4.0));
     }
 }

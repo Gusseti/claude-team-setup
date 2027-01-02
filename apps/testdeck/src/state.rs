@@ -2419,6 +2419,65 @@ mod tests {
         }
     }
 
+    /// Before #44 a PC of 31 GB kept 1 GB free and a script reserved its highest peak. Beside one script whose peaks are
+    /// all equal, no new job starts now that did not start then, whatever memory is free.
+    #[test]
+    fn a_pc_short_of_memory_starts_no_job_that_it_held_before() {
+        let s = state_with(Arc::new(Recorder::default()));
+        let mut c = s.lock();
+        let script = |command: &str| Request {
+            kind: Kind::Script,
+            command: command.into(),
+            ..request(None)
+        };
+        let mut running = script("heavy.sh bash warm.sh");
+        c.job_peaks
+            .insert(crate::naming::usual_key(&(&running).into()), vec![4.0; 5]);
+        c.prepare(&mut running);
+        let mut now_cfg = Config::default();
+        now_cfg.set_limits(32, 31.0);
+        let before_cfg = Config {
+            ram_free_min_gb: 1.0,
+            ..now_cfg.clone()
+        };
+        let starts = |cfg: &Config, running: &Request, job: &Request, free: f32| {
+            let env = |ram_free_gb| crate::scheduler::Env {
+                ram_free_gb,
+                cores: 32,
+                ..Default::default()
+            };
+            let mut sched = crate::scheduler::Scheduler::new();
+            sched.enqueue(running.clone(), 0.0, true);
+            assert_eq!(sched.admit(cfg, &env(31.0)).len(), 1);
+            sched.enqueue(job.clone(), 0.0, true);
+            !sched.admit(cfg, &env(free)).is_empty()
+        };
+        let before = Request {
+            ram_gb: Some(4.0),
+            ..running.clone()
+        };
+        for kind in [Kind::Script, Kind::Lint, Kind::Build, Kind::Jest] {
+            let job = Request {
+                kind,
+                ram_gb: flat_ram(kind).then_some(2.0),
+                max_workers: None,
+                ..request(None)
+            };
+            let mut held_now_only = 0;
+            for tenth in 0..=310 {
+                let free = tenth as f32 / 10.0;
+                let old = starts(&before_cfg, &before, &job, free);
+                let new = starts(&now_cfg, &running, &job, free);
+                assert!(old || !new, "{kind:?} at {free} GB");
+                held_now_only += u32::from(old && !new);
+            }
+            assert!(
+                held_now_only > 0,
+                "{kind:?}: the reserve makes no difference"
+            );
+        }
+    }
+
     /// Half a minute and 1 GB for a check; one or two files without a database for a test run.
     #[test]
     fn a_job_is_quick_by_its_last_runs_or_its_few_test_files() {
